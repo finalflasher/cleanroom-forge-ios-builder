@@ -1,6 +1,6 @@
 name: SpheroCam
 options:
-  bundleId: com.sphere.cam
+  bundleIdPrefix: com.sphere
   iosVersion: 16.0
   language: swift
 targets:
@@ -10,7 +10,7 @@ targets:
       - Sources
     platform: iOS
     settings:
-      INFOPLIST_FILE: Info.plist
+      INFOPLIST_FILE: Sources/Info.plist
   SpheroCamTests:
     type: bundle.unit-test
     sources:
@@ -19,7 +19,7 @@ targets:
     dependencies:
       - target: SpheroCam
     settings:
-      INFOPLIST_FILE: Info.plist
+      INFOPLIST_FILE: Sources/Info.plist
       ENABLE_TESTABILITY: YES
       LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @loader_path/Frameworks"
     info:
