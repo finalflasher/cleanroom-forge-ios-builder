@@ -23,3 +23,10 @@ targets:
       INFOPLIST_FILE: Sources/Info.plist
       ENABLE_TESTABILITY: YES
       LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @loader_path/Frameworks"
+    configs:
+      Debug: {}
+      Release: {}
+    settings:
+      INFOPLIST_FILE: Sources/Info.plist
+      ENABLE_TESTABILITY: YES
+      LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @loader_path/Frameworks"
