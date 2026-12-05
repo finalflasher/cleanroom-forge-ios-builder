@@ -1,26 +1,25 @@
 name: SpheroCam
 options:
   bundleIdPrefix: com.sphere
-  iosVersion: 16.0
+  deploymentTarget:
+    ios: "16.0"
   language: swift
 targets:
   SpheroCam:
     type: application
+    platform: iOS
     sources:
       - Sources
-    platform: iOS
     settings:
       INFOPLIST_FILE: Sources/Info.plist
   SpheroCamTests:
     type: bundle.unit-test
+    platform: iOS
     sources:
       - Sources/Tests
-    platform: iOS
     dependencies:
       - target: SpheroCam
     settings:
       INFOPLIST_FILE: Sources/Info.plist
       ENABLE_TESTABILITY: YES
       LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @loader_path/Frameworks"
-    info:
-      CFBundlePackageType: BNDL
