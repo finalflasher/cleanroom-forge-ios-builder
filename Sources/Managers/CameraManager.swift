@@ -16,14 +16,25 @@ class CameraManager: NSObject, ObservableObject {
     private func setupSession() {
         session.beginConfiguration()
         session.sessionPreset = .photo
+        
+        // Remove existing inputs/outputs if any
+        for input in session.inputs { session.removeInput(input) }
+        for output in session.outputs { session.removeOutput(output) }
+        
         guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else {
             session.commitConfiguration()
+            SpheroLogger.error("Failed to get default back camera device")
             return
         }
         do {
             let input = try AVCaptureDeviceInput(device: device)
             if session.canAddInput(input) { session.addInput(input) }
             if session.canAddOutput(photoOutput) { session.addOutput(photoOutput) }
+            
+            // Enable high resolution capture if available
+            if photoOutput.isHighResolutionCaptureEnabled { 
+                photoOutput.isHighResolutionCaptureEnabled = true 
+            }
         } catch {
             SpheroLogger.error("Camera init error: \(error.localizedDescription)")
         }

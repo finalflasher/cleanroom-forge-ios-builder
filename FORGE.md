@@ -1,7 +1,7 @@
 # FORGE.md — Project Memory
 
 - **Platform**: iOS App (.ipa)
-- **Original Goal**: still same situation, please do deep research and fix it
+- **Original Goal**: i can see the viewport ui but not camera view, also the gyro guide isnt moving properly like it should do for 360 degree captures, kindly do deep research how it works on android and how it should work here
 
 ## Live File & Symbol Map
 - project.yml: (config/view file)
@@ -26,3 +26,4 @@
 - [2026-12-05 17:54] Fix requested: app is crashing immediately after tapping on it
 - [2026-12-05 17:57] Fix requested: all i can see is black screen with capture button, no camera view and no gyroscope circle guides
 - [2026-12-05 18:00] Fix requested: still same situation, please do deep research and fix it
+- [2026-12-05 18:05] Fix requested: i can see the viewport ui but not camera view, also the gyro guide isnt moving properly like it should do for 360 degree

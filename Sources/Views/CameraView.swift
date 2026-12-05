@@ -54,17 +54,24 @@ struct CameraView: View {
                         .fill(Color.orange)
                         .frame(width: 16, height: 16)
                     
-                    // Dynamic Gyro Target guided by motion attitude
-                    if let attitude = motionManager.attitude {
-                        let yawOffset = CGFloat(attitude.yaw * 30)
-                        let pitchOffset = CGFloat(attitude.pitch * 30)
-                        
-                        Circle()
-                            .stroke(Color.cyan, lineWidth: 3)
-                            .frame(width: 40, height: 40)
-                            .offset(x: yawOffset, y: pitchOffset)
-                            .animation(.easeOut(duration: 0.1), value: yawOffset)
-                            .animation(.easeOut(duration: 0.1), value: pitchOffset)
+                    // Dynamic Gyro Target guided by motion attitude (Google Camera Photosphere 360 mapping)
+                    Group {
+                        if let attitude = motionManager.attitude {
+                            // Map radians to 360 degree viewport movement (multiplier scales sensitivity for full sphere navigation)
+                            let yawOffset = CGFloat(attitude.yaw * 80)
+                            let pitchOffset = CGFloat(-attitude.pitch * 80)
+                            
+                            Circle()
+                                .stroke(Color.cyan, lineWidth: 3)
+                                .frame(width: 48, height: 48)
+                                .offset(x: yawOffset, y: pitchOffset)
+                                .animation(.linear(duration: 0.05), value: yawOffset)
+                                .animation(.linear(duration: 0.05), value: pitchOffset)
+                        } else {
+                            Circle()
+                                .stroke(Color.cyan.opacity(0.5), lineWidth: 3)
+                                .frame(width: 48, height: 48)
+                        }
                     }
                 }
                 .frame(height: 220)
