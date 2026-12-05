@@ -7,15 +7,14 @@ targets:
   SpheroCam:
     type: application
     sources:
-      - path: Sources
-    exclude: Sources/Tests
+      - Sources
     platform: iOS
     settings:
       INFOPLIST_FILE: Info.plist
   SpheroCamTests:
     type: bundle.unit-test
     sources:
-      - path: Sources/Tests
+      - Sources/Tests
     platform: iOS
     dependencies:
       - target: SpheroCam
