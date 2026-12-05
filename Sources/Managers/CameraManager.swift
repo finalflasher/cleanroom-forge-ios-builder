@@ -48,9 +48,6 @@ class CameraManager: NSObject, ObservableObject {
         SpheroLogger.log("Starting HDR bracketed capture sequence...")
         
         let settings = AVCapturePhotoSettings()
-        if photoOutput.isStillImageStabilizationSupported {
-            settings.isStillImageStabilizationEnabled = true
-        }
         photoOutput.capturePhoto(with: settings, delegate: self)
     }
 }
