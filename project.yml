@@ -17,6 +17,7 @@ targets:
     platform: iOS
     dependencies:
       - target: SpheroCam
+      - sdk: XCTest.framework
     settings:
       INFOPLIST_FILE: Info.plist
       ENABLE_TESTABILITY: YES
