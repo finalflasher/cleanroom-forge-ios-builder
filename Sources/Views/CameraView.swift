@@ -1,8 +1,6 @@
 import SwiftUI
 import AVFoundation
 
-import AVFoundation
-
 struct CameraView: View {
     @StateObject private var cameraManager = CameraManager()
     @StateObject private var motionManager = MotionManager()

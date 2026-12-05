@@ -20,4 +20,3 @@ targets:
     settings:
       INFOPLIST_FILE: Info.plist
       ENABLE_TESTABILITY: YES
-      OTHER_LDFLAGS: "$(inherited) -framework XCTest"
