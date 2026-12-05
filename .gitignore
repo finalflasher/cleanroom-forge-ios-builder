@@ -1,0 +1,6 @@
+dist/
+.forge_checkpoints/
+build_out/
+Payload/
+toolchain/
+*.zip

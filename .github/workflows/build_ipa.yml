@@ -1,0 +1,42 @@
+name: Build Unsigned iOS IPA
+on:
+  push:
+  workflow_dispatch:
+
+concurrency:
+  group: cleanroom-ios-ipa
+  cancel-in-progress: true
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode Project
+        run: xcodegen generate
+      - name: Build Unsigned ARM64 .app
+        run: |
+          PROJ=$(ls -d *.xcodeproj | head -n 1)
+          SCHEME="${PROJ%.xcodeproj}"
+          xcodebuild -project "$PROJ" -scheme "$SCHEME" -sdk iphoneos -configuration Release             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGNING_IDENTITY=""             CONFIGURATION_BUILD_DIR="$PWD/build_out" clean build
+      - name: Package .ipa
+        run: |
+          mkdir -p Payload dist
+          APP_DIR=$(find build_out -maxdepth 2 -name "*.app" | head -n 1)
+          APP_NAME=$(basename "$APP_DIR" .app)
+          SAFE_ID=$(echo "$APP_NAME" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9')
+          PLIST="$APP_DIR/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string com.cleanroom.${SAFE_ID:-app}" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleExecutable string ${APP_NAME}" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string 1.0" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$PLIST" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string 1" "$PLIST"
+          cp -R "$APP_DIR" Payload/
+          zip -r "dist/${APP_NAME}.ipa" Payload
+          ls -lh "dist/${APP_NAME}.ipa"
+      - name: Upload .ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-ipa
+          path: dist/*.ipa

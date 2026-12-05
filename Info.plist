@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>com.sphere.cam</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Camera access is required to capture spherical HDR photos.</string>
+    <key>NSMotionUsageDescription</key>
+    <string>Motion tracking is required for stitching alignment.</string>
+    <key>UILaunchStoryboardName</key>
+    <string>LaunchScreen</string>
+</dict>
+</plist>
