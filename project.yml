@@ -9,6 +9,15 @@ targets:
     type: application
     platform: iOS
     sources:
-      - Sources
+      - path: Sources
+        excludes:
+          - Tests
     settings:
       INFOPLIST_FILE: Sources/Info.plist
+  SpheroCamTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Sources/Tests
+    dependencies:
+      - target: SpheroCam
