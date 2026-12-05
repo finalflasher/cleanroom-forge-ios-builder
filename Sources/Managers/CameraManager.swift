@@ -10,6 +10,7 @@ class CameraManager: NSObject, ObservableObject {
     override init() {
         super.init()
         setupSession()
+        start()
     }
     
     private func setupSession() {
