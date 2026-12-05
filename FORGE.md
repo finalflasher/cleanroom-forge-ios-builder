@@ -1,7 +1,7 @@
 # FORGE.md — Project Memory
 
 - **Platform**: iOS App (.ipa)
-- **Original Goal**: app is crashing immediately after tapping on it
+- **Original Goal**: all i can see is black screen with capture button, no camera view and no gyroscope circle guides
 
 ## Live File & Symbol Map
 - project.yml: (config/view file)
@@ -24,3 +24,4 @@
 ## Fix & Build History
 - [2026-12-05 16:01] Build verified -> project.yml
 - [2026-12-05 17:54] Fix requested: app is crashing immediately after tapping on it
+- [2026-12-05 17:57] Fix requested: all i can see is black screen with capture button, no camera view and no gyroscope circle guides
