@@ -17,10 +17,6 @@ targets:
     platform: iOS
     dependencies:
       - target: SpheroCam
-      - sdk: XCTest.framework
     settings:
       INFOPLIST_FILE: Info.plist
       ENABLE_TESTABILITY: YES
-      TEST_HOST: "$(BUILT_PRODUCTS_DIR)/SpheroCam.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/SpheroCam"
-      BUNDLE_LOADER: "$(TEST_HOST)"
-      SDKROOT: iphoneos
