@@ -1,7 +1,7 @@
 # FORGE.md — Project Memory
 
 - **Platform**: iOS App (.ipa)
-- **Original Goal**: make an hdr photosphere app like google street view and photosphere feature of google camera, but do a deep research online first how it works and implement it here, make no mistakes.
+- **Original Goal**: app is crashing immediately after tapping on it
 
 ## Live File & Symbol Map
 - project.yml: (config/view file)
@@ -23,3 +23,4 @@
 
 ## Fix & Build History
 - [2026-12-05 16:01] Build verified -> project.yml
+- [2026-12-05 17:54] Fix requested: app is crashing immediately after tapping on it
