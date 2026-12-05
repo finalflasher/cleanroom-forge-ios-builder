@@ -28,6 +28,7 @@ struct CameraView: View {
                     Spacer()
                     Button(action: {
                         appState.reset()
+                        motionManager.resetReference()
                     }) {
                         Image(systemName: "arrow.counterclockwise.circle.fill")
                         .font(.title2)

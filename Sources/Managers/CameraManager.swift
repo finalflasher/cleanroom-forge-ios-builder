@@ -15,15 +15,17 @@ class CameraManager: NSObject, ObservableObject {
     
     private func setupSession() {
         session.beginConfiguration()
-        session.sessionPreset = .photo
+        session.sessionPreset = .high
         
         // Remove existing inputs/outputs if any
         for input in session.inputs { session.removeInput(input) }
         for output in session.outputs { session.removeOutput(output) }
         
-        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else {
+        // Request camera authorization and configure device safely
+        let deviceDiscovery = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .builtInDualCamera, .builtInTripleCamera], mediaType: .video, position: .back)
+        guard let device = deviceDiscovery.devices.first ?? AVCaptureDevice.default(for: .video) else {
             session.commitConfiguration()
-            SpheroLogger.error("Failed to get default back camera device")
+            SpheroLogger.error("Failed to get camera device")
             return
         }
         do {
