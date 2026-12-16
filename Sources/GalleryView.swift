@@ -81,14 +81,13 @@ struct GalleryView: View {
             }
             .navigationTitle("360° Library")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
                         showSettings = true
                     } label: {
                         Image(systemName: "gearshape.fill")
-                            .foregroundStyle(.white.opacity(0.82))
+                            .foregroundStyle(settings.primaryText.opacity(0.85))
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -121,6 +120,7 @@ struct GalleryView: View {
                 SettingsView()
             }
         }
+        .preferredColorScheme(settings.preferredColorScheme)
     }
 
     @ViewBuilder
@@ -474,7 +474,6 @@ private struct RawRestitchSheet: View {
             }
             .navigationTitle("Raw Re-Stitch Studio")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Close") { dismiss() }

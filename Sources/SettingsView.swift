@@ -60,6 +60,7 @@ struct SettingsView: View {
                 Button("Cancel", role: .cancel) {}
             }
         }
+        .preferredColorScheme(settings.preferredColorScheme)
     }
 
     // MARK: - Appearance & Color Theme Presets
@@ -130,21 +131,28 @@ struct SettingsView: View {
                 }
 
                 if settings.themePreset == .custom {
-                    Divider().overlay(Color.white.opacity(0.08))
+                    Divider().overlay(settings.dividerColor)
                     ColorPicker("Match Wallpaper / Custom Accent", selection: customColorBinding, supportsOpacity: false)
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(settings.primaryText)
                 }
 
-                Divider().overlay(Color.white.opacity(0.08))
+                Divider().overlay(settings.dividerColor)
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("App Surface")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(settings.primaryText)
-                    Picker("Surface", selection: $settings.surfaceThemeRaw) {
+                    Picker("Surface", selection: Binding(
+                        get: { settings.surfaceTheme },
+                        set: { newVal in
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                settings.surfaceTheme = newVal
+                            }
+                        }
+                    )) {
                         ForEach(SurfaceTheme.allCases) { s in
-                            Text(s.rawValue).tag(s.rawValue)
+                            Text(s.rawValue).tag(s)
                         }
                     }
                     .pickerStyle(.segmented)
@@ -180,7 +188,7 @@ struct SettingsView: View {
                 .tint(settings.accentColor)
                 .padding(14)
 
-                Divider().overlay(Color.white.opacity(0.08))
+                Divider().overlay(settings.dividerColor)
 
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -237,7 +245,7 @@ struct SettingsView: View {
                 .padding(14)
 
                 if settings.showTelemetryPill {
-                    Divider().overlay(Color.white.opacity(0.08))
+                    Divider().overlay(settings.dividerColor)
 
                     Toggle(isOn: $settings.showStabilityGraph) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -284,7 +292,7 @@ struct SettingsView: View {
                 }
                 .padding(14)
 
-                Divider().overlay(Color.white.opacity(0.08))
+                Divider().overlay(settings.dividerColor)
 
                 VStack(alignment: .leading, spacing: 10) {
                     Toggle(isOn: $settings.dynamicIslandEnabled) {
@@ -337,7 +345,7 @@ struct SettingsView: View {
                 }
                 .padding(14)
 
-                Divider().overlay(Color.white.opacity(0.08))
+                Divider().overlay(settings.dividerColor)
 
                 Toggle(isOn: $settings.silentShutter) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -421,7 +429,7 @@ struct SettingsView: View {
                 .tint(settings.accentColor)
                 .padding(14)
 
-                Divider().overlay(Color.white.opacity(0.08))
+                Divider().overlay(settings.dividerColor)
 
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -452,7 +460,7 @@ struct SettingsView: View {
 
     private var footerView: some View {
         VStack(spacing: 3) {
-            Text("SphereHDR v9.2.0 · Gyro-Stabilized + Manual Start")
+            Text("SphereHDR v9.3.0 · Seamless Stitch + Dynamic Island")
                 .font(.caption2.monospaced())
                 .foregroundStyle(settings.secondaryText.opacity(0.7))
         }

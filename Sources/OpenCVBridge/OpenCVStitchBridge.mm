@@ -3,6 +3,7 @@
 #undef NO
 #import <opencv2/core.hpp>
 #import <opencv2/imgproc.hpp>
+#import <opencv2/photo.hpp>
 #import <opencv2/features2d.hpp>
 #import <opencv2/calib3d.hpp>
 #import <opencv2/stitching.hpp>
@@ -96,7 +97,7 @@ bool runGyroStabilizedDetailStitch(
     };
 
     const double workMegapix = 0.65;
-    const double seamMegapix = 0.12;
+    const double seamMegapix = 0.30;
     const double composeMegapix = -1.0; // full resolution
 
     // 1. Scale working images & detect SIFT features (rotation-invariant for tilted shots)
@@ -358,7 +359,7 @@ bool runGyroStabilizedDetailStitch(
     report(0.70, @"5/6 Exposure & GraphCut seams…");
 
     cv::Ptr<cv::detail::ExposureCompensator> compensator =
-        cv::detail::ExposureCompensator::createDefault(cv::detail::ExposureCompensator::GAIN_BLOCKS);
+        cv::detail::ExposureCompensator::createDefault(cv::detail::ExposureCompensator::GAIN);
     compensator->feed(corners, imagesWarped, masksWarped);
 
     cv::Ptr<cv::detail::SeamFinder> seamFinder =
@@ -422,6 +423,8 @@ bool runGyroStabilizedDetailStitch(
     }
     blender->prepare(composeCorners, composeSizes);
 
+    cv::Mat dilateKernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(7, 7));
+    cv::Mat unionCoverage = cv::Mat::zeros(dstRoi.size(), CV_8U);
     cv::Mat dilatedMask, seamMask, maskWarped, imgWarped, imgWarpedS;
     for (int i = 0; i < nUsed; i++) {
         cv::Mat img;
@@ -438,11 +441,21 @@ bool runGyroStabilizedDetailStitch(
         cv::Mat mask(img.size(), CV_8U, cv::Scalar::all(255));
         warper->warp(mask, K, cameras[i].R, cv::INTER_NEAREST, cv::BORDER_CONSTANT, maskWarped);
 
+        // Track full union of all warped input coverage so we can detect & heal any internal seam gaps!
+        cv::Point relTL = composeCorners[i] - dstRoi.tl();
+        cv::Rect targetRect(relTL.x, relTL.y, maskWarped.cols, maskWarped.rows);
+        cv::Rect validRect = targetRect & cv::Rect(0, 0, unionCoverage.cols, unionCoverage.rows);
+        if (validRect.width > 0 && validRect.height > 0) {
+            cv::Rect srcRect(validRect.x - relTL.x, validRect.y - relTL.y, validRect.width, validRect.height);
+            cv::bitwise_or(unionCoverage(validRect), maskWarped(srcRect), unionCoverage(validRect));
+        }
+
         compensator->apply(i, composeCorners[i], imgWarped, maskWarped);
 
         imgWarped.convertTo(imgWarpedS, CV_16S);
-        cv::dilate(masksWarped[i], dilatedMask, cv::Mat());
-        cv::resize(dilatedMask, seamMask, maskWarped.size(), 0, 0, cv::INTER_LINEAR_EXACT);
+        cv::dilate(masksWarped[i], dilatedMask, dilateKernel);
+        cv::resize(dilatedMask, seamMask, maskWarped.size(), 0, 0, cv::INTER_LINEAR);
+        cv::threshold(seamMask, seamMask, 1, 255, cv::THRESH_BINARY);
         maskWarped = seamMask & maskWarped;
 
         blender->feed(imgWarpedS, maskWarped, composeCorners[i]);
@@ -451,6 +464,17 @@ bool runGyroStabilizedDetailStitch(
     cv::Mat result16S, resultMask;
     blender->blend(result16S, resultMask);
     result16S.convertTo(outPanoBGR, CV_8U);
+
+    // Heal any residual internal seam gaps (pixels covered by unionCoverage where blend mask dropped to 0)
+    if (!outPanoBGR.empty() && !resultMask.empty() && resultMask.size() == unionCoverage.size()) {
+        cv::Mat seamHoles;
+        cv::bitwise_and(unionCoverage, (resultMask == 0), seamHoles);
+        if (cv::countNonZero(seamHoles) > 0) {
+            cv::Mat inpainted;
+            cv::inpaint(outPanoBGR, seamHoles, inpainted, 5.0, cv::INPAINT_TELEA);
+            inpainted.copyTo(outPanoBGR, seamHoles);
+        }
+    }
 
     if (outPanoBGR.empty()) {
         outStatusCode = (int)cv::Stitcher::ERR_CAMERA_PARAMS_ADJUST_FAIL;

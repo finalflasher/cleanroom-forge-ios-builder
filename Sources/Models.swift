@@ -202,17 +202,21 @@ final class AppSettings: ObservableObject {
     var surfaceBackground: Color {
         switch surfaceTheme {
         case .system:   return Color(.systemGroupedBackground)
-        case .obsidian: return Color(red: 0.04, green: 0.05, blue: 0.08)
-        case .oled:     return .black
+        case .obsidian: return Color(red: 0.06, green: 0.09, blue: 0.16) // Distinct Deep Slate-Blue
+        case .oled:     return .black                                     // Pure 0-nit OLED Black
         }
     }
 
     var cardBackground: Color {
         switch surfaceTheme {
         case .system:   return Color(.secondarySystemGroupedBackground)
-        case .obsidian: return Color.white.opacity(0.06)
-        case .oled:     return Color.white.opacity(0.08)
+        case .obsidian: return Color(red: 0.11, green: 0.15, blue: 0.25)
+        case .oled:     return Color(red: 0.07, green: 0.07, blue: 0.09)
         }
+    }
+
+    var dividerColor: Color {
+        surfaceTheme == .system ? Color(.separator).opacity(0.45) : Color.white.opacity(0.10)
     }
 
     var primaryText: Color {
@@ -220,7 +224,7 @@ final class AppSettings: ObservableObject {
     }
 
     var secondaryText: Color {
-        surfaceTheme == .system ? Color(.secondaryLabel) : Color.white.opacity(0.6)
+        surfaceTheme == .system ? Color(.secondaryLabel) : Color.white.opacity(0.64)
     }
 
     var qualityTierLabel: String {

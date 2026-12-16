@@ -135,8 +135,8 @@ struct CaptureView: View {
                         .padding(.top, 10)
                 }
 
-                // Non-Blocking Minimized Background Stitch Status Pill!
-                if let job = jobManager.currentJob, job.isMinimized {
+                // Non-Blocking Minimized Background Stitch Status Pill (when Dynamic Island pill is off)
+                if let job = jobManager.currentJob, job.isMinimized, !settings.dynamicIslandEnabled {
                     backgroundStitchPill(job: job)
                         .padding(.top, 8)
                         .padding(.horizontal, 18)
@@ -173,6 +173,19 @@ struct CaptureView: View {
                 bottomDeck
                     .padding(.horizontal, 22)
                     .padding(.bottom, 22)
+            }
+
+            // In-App Dynamic Island Expansion Pill (merges cleanly around the physical Dynamic Island while app is open!)
+            if let job = jobManager.currentJob, job.isMinimized, settings.dynamicIslandEnabled {
+                VStack(spacing: 0) {
+                    inAppDynamicIslandPill(job: job)
+                        .padding(.top, 11)
+                        .padding(.horizontal, 16)
+                    Spacer()
+                }
+                .ignoresSafeArea(edges: .top)
+                .transition(.scale(scale: 0.75, anchor: .top).combined(with: .opacity))
+                .animation(.spring(response: 0.36, dampingFraction: 0.82), value: job.progress)
             }
 
             // Foreground Stitching Overlay (ONLY when Background Stitching is OFF & not minimized!)
@@ -216,6 +229,95 @@ struct CaptureView: View {
         }
         .sheet(isPresented: $showSettings) {
             SettingsView()
+        }
+    }
+
+    // MARK: - In-App Dynamic Island Merged Progress Pill (Foreground Companion to System Live Activity)
+    @ViewBuilder
+    private func inAppDynamicIslandPill(job: StitchJob) -> some View {
+        let pct = Int(max(0, min(100, round(job.progress * 100))))
+        if let err = job.errorMessage {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.red)
+                Text(err)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Button {
+                    jobManager.dismissCurrentJob()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .padding(5)
+                        .background(Color.white.opacity(0.16), in: Circle())
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 42)
+            .padding(.bottom, 12)
+            .background(Color.black, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(Color.red.opacity(0.55), lineWidth: 1))
+            .shadow(color: .black.opacity(0.6), radius: 14, y: 6)
+        } else if job.isCompleted && job.result != nil {
+            HStack(spacing: 10) {
+                Button {
+                    jobManager.openCompletedJob()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(accentGold)
+                        Text("PhotoSphere Ready · Tap to View")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                }
+                Spacer(minLength: 4)
+                Button {
+                    jobManager.dismissCurrentJob()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .padding(5)
+                        .background(Color.white.opacity(0.14), in: Circle())
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 42)
+            .padding(.bottom, 12)
+            .background(Color.black, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(accentGold.opacity(0.65), lineWidth: 1.1))
+            .shadow(color: .black.opacity(0.6), radius: 14, y: 6)
+        } else {
+            VStack(spacing: 6) {
+                HStack(spacing: 8) {
+                    Image(systemName: "globe.americas.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(accentGold)
+                    Text(job.stageText)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text("\(pct)%")
+                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                        .foregroundStyle(accentGold)
+                }
+                ProgressView(value: max(0.02, min(1.0, job.progress)))
+                    .progressViewStyle(.linear)
+                    .tint(accentGold)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 42)
+            .padding(.bottom, 12)
+            .background(Color.black, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(accentGold.opacity(0.45), lineWidth: 0.9))
+            .shadow(color: .black.opacity(0.6), radius: 14, y: 6)
         }
     }
 
