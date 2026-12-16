@@ -1,10 +1,11 @@
 import Foundation
 import UIKit
 import Photos
+import CoreImage
 
 enum GPanoMetadataWriter {
-    /// Injects Google PhotoSphere GPano XMP metadata into a JPEG Data blob so Google Photos,
-    /// Facebook, and 360° viewers recognize it natively as an interactive 360° PhotoSphere.
+    /// Injects Google PhotoSphere GPano XMP metadata into a JPEG Data blob (right after SOI 0xFF 0xD8)
+    /// while keeping Apple's trailing ISO HDR Gain Map MPF segment 100% intact!
     static func embedGPanoXMP(jpegData: Data, width: Int, height: Int, headingDegrees: Double = 0.0) -> Data {
         guard jpegData.count > 4, jpegData[0] == 0xFF, jpegData[1] == 0xD8 else {
             return jpegData
@@ -51,7 +52,7 @@ enum GPanoMetadataWriter {
         app1.append(payload)
 
         var output = Data(capacity: jpegData.count + app1.count)
-        output.append(jpegData.prefix(2)) // SOI (0xFF 0xD8)
+        output.append(jpegData.prefix(2)) // SOI
         output.append(app1)
         output.append(jpegData.dropFirst(2))
         return output
@@ -64,29 +65,28 @@ enum GPanoMetadataWriter {
         return dir
     }
 
-    static func saveLocally(image: UIImage, headingDegrees: Double = 0.0) -> (SavedSphereItem, Data)? {
-        guard let rawJPEG = image.jpegData(compressionQuality: 0.92),
-              let cg = image.cgImage else { return nil }
-
-        let xmpJPEG = embedGPanoXMP(jpegData: rawJPEG, width: cg.width, height: cg.height, headingDegrees: headingDegrees)
+    static func saveLocally(jpegData: Data, width: Int, height: Int) -> SavedSphereItem? {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd_HHmmss"
-        let filename = "SphereHDR_\(formatter.string(from: Date()))_\(cg.width)x\(cg.height).jpg"
+        let filename = "SphereHDR_\(formatter.string(from: Date()))_\(width)x\(height).jpg"
         let url = spheresDirectory.appendingPathComponent(filename)
 
         do {
-            try xmpJPEG.write(to: url, options: .atomic)
-            let item = SavedSphereItem(
-                id: filename,
-                url: url,
-                createdAt: Date(),
-                width: cg.width,
-                height: cg.height
-            )
-            return (item, xmpJPEG)
+            try jpegData.write(to: url, options: .atomic)
+            return SavedSphereItem(id: filename, url: url, createdAt: Date(), width: width, height: height)
         } catch {
             return nil
         }
+    }
+
+    /// Loads a saved Gain-Map HDR JPEG back as a true 10-bit HLG EDR UIImage for .allowedDynamicRange(.high)!
+    static func loadEDRUIImage(from url: URL) -> UIImage? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        if let ci = CIImage(data: data, options: [.expandToHDR: true]),
+           let cg = HDRProcessor.ciContext.createCGImage(ci, from: ci.extent, format: .RGB10, colorSpace: HDRProcessor.hlg2100) {
+            return UIImage(cgImage: cg)
+        }
+        return UIImage(data: data)
     }
 
     static func saveToPhotosLibrary(jpegData: Data) async -> Bool {
@@ -116,7 +116,6 @@ enum GPanoMetadataWriter {
             .compactMap { url -> SavedSphereItem? in
                 let values = try? url.resourceValues(forKeys: [.creationDateKey])
                 let date = values?.creationDate ?? Date()
-                // Parse WxH from filename if present
                 let parts = url.deletingPathExtension().lastPathComponent.split(separator: "_")
                 var w = 4096, h = 2048
                 if let dim = parts.last, dim.contains("x") {

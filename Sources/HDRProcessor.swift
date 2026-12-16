@@ -3,161 +3,282 @@ import UIKit
 import CoreImage
 
 enum HDRProcessor {
-    private static let ciContext = CIContext(options: [
+    static let extendedLinearP3 = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)!
+    static let displayP3 = CGColorSpace(name: CGColorSpace.displayP3)!
+    static let hlg2100 = CGColorSpace(name: CGColorSpace.itur_2100_HLG)!
+
+    static let ciContext = CIContext(options: [
         .useSoftwareRenderer: false,
-        .workingColorSpace: CGColorSpace(name: CGColorSpace.displayP3) as Any
+        .workingColorSpace: extendedLinearP3,
+        .workingFormat: CIFormat.RGBAf
     ])
 
-    /// Normalizes a captured UIImage to upright portrait orientation and caps size for fast stitching.
-    static func normalizePortrait(_ image: UIImage, maxDimension: CGFloat = 1600) -> UIImage {
-        let origSize = image.size
-        let maxSide = max(origSize.width, origSize.height)
-        let scale = maxSide > maxDimension ? (maxDimension / maxSide) : 1.0
-        let targetSize = CGSize(
-            width: floor(origSize.width * scale),
-            height: floor(origSize.height * scale)
+    /// Decodes a single captured photo Data into a portrait-oriented Linear Display P3 Float32 HDRBuffer.
+    /// When `expandToHDR` is true, Apple's embedded Smart HDR Gain Map is expanded to > 1.0 EDR headroom!
+    static func decodeToLinearHDR(data: Data, expandToHDR: Bool, maxDimension: CGFloat = 1400) -> HDRBuffer? {
+        let options: [CIImageOption: Any] = [
+            .applyOrientationProperty: true,
+            .expandToHDR: expandToHDR
+        ]
+        guard var ci = CIImage(data: data, options: options) else { return nil }
+
+        let extent = ci.extent
+        let maxSide = max(extent.width, extent.height)
+        if maxSide > maxDimension {
+            let scale = maxDimension / maxSide
+            ci = ci.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        }
+
+        let normExtent = ci.extent.integral
+        let w = Int(normExtent.width)
+        let h = Int(normExtent.height)
+        guard w > 0, h > 0 else { return nil }
+
+        // Shift origin to (0, 0)
+        if normExtent.origin != .zero {
+            ci = ci.transformed(by: CGAffineTransform(translationX: -normExtent.origin.x, y: -normExtent.origin.y))
+        }
+
+        var rgba = [Float](repeating: 0, count: w * h * 4)
+        let rowBytes = w * 4 * MemoryLayout<Float>.size
+        rgba.withUnsafeMutableBytes { ptr in
+            ciContext.render(
+                ci,
+                toBitmap: ptr.baseAddress!,
+                rowBytes: rowBytes,
+                bounds: CGRect(x: 0, y: 0, width: w, height: h),
+                format: .RGBAf,
+                colorSpace: extendedLinearP3
+            )
+        }
+
+        var rgb = [Float](repeating: 0, count: w * h * 3)
+        var maxVal: Float = 0
+        for i in 0..<(w * h) {
+            let r = max(0, rgba[i * 4])
+            let g = max(0, rgba[i * 4 + 1])
+            let b = max(0, rgba[i * 4 + 2])
+            rgb[i * 3] = r
+            rgb[i * 3 + 1] = g
+            rgb[i * 3 + 2] = b
+            if r > maxVal { maxVal = r }
+            if g > maxVal { maxVal = g }
+            if b > maxVal { maxVal = b }
+        }
+
+        // If Smart HDR expanded values > 1.05, preserve true EDR; if Apple didn't embed a gain map on this shot,
+        // apply a gentle specular headroom lift only on bright highlights (> 0.85) so HDR pops naturally.
+        if expandToHDR && maxVal <= 1.05 {
+            liftSpecularHeadroom(&rgb, boost: 1.65)
+        }
+
+        return HDRBuffer(width: w, height: h, rgb: rgb, isEDR: expandToHDR)
+    }
+
+    /// True Radiance HDR Merge of 3 bracketed exposures (-2 EV, 0 EV, +2 EV) in Linear Display P3 Float32!
+    /// Unlike old Android SDR tone-mapping that squashes highlights into 0..1, this preserves TRUE > 1.0
+    /// radiance (up to 4.5x linear EDR headroom) so skies, sun, and lights genuinely pop off iPhone 16 Pro OLED!
+    static func mergeBracketToLinearHDR(dataList: [Data], evBiases: [Float], maxDimension: CGFloat = 1400) -> HDRBuffer? {
+        guard dataList.count == evBiases.count, !dataList.isEmpty else { return nil }
+        if dataList.count == 1 {
+            return decodeToLinearHDR(data: dataList[0], expandToHDR: true, maxDimension: maxDimension)
+        }
+
+        var decoded: [(HDRBuffer, Float)] = []
+        for (idx, d) in dataList.enumerated() {
+            if let buf = decodeToLinearHDR(data: d, expandToHDR: false, maxDimension: maxDimension) {
+                decoded.append((buf, evBiases[idx]))
+            }
+        }
+        guard !decoded.isEmpty else { return nil }
+        if decoded.count == 1 {
+            var b = decoded[0].0
+            liftSpecularHeadroom(&b.rgb, boost: 1.8)
+            return HDRBuffer(width: b.width, height: b.height, rgb: b.rgb, isEDR: true)
+        }
+
+        let w = decoded[0].0.width
+        let h = decoded[0].0.height
+        let count = w * h
+
+        var sumR = [Float](repeating: 0, count: count)
+        var sumG = [Float](repeating: 0, count: count)
+        var sumB = [Float](repeating: 0, count: count)
+        var sumW = [Float](repeating: 0, count: count)
+
+        for (buf, ev) in decoded {
+            guard buf.width == w && buf.height == h else { continue }
+            // Scale linear irradiance by 2^(-ev):
+            //  -2 EV shot has scale 4.0 -> bright highlights at 0.85 become 3.40 linear EDR!
+            //   0 EV shot has scale 1.0 -> anchors natural midtones
+            //  +2 EV shot has scale 0.25 -> clean noise-free shadows
+            let invGain = powf(2.0, -ev)
+
+            buf.rgb.withUnsafeBufferPointer { src in
+                for i in 0..<count {
+                    let o = i * 3
+                    let r = src[o]
+                    let g = src[o + 1]
+                    let b = src[o + 2]
+                    let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+                    // Hat weighting function (Debevec & Malik): highest trust in well-exposed 0.15..0.85 linear range,
+                    // rejects clipped whites (>0.96) from bright shots and noisy blacks (<0.02) from dark shots.
+                    let wHat: Float
+                    if ev < -0.5 {
+                        // Dark (-2 EV) shot: trust strongly in highlights, down-weight darks to avoid noise
+                        wHat = lum > 0.04 ? min(1.0, lum * 2.2) : 0.005
+                    } else if ev > 0.5 {
+                        // Bright (+2 EV) shot: trust strongly in shadows, zero weight if clipped
+                        wHat = lum < 0.88 ? max(0.01, (0.92 - lum) * 1.4) : 0.0001
+                    } else {
+                        // Base (0 EV) shot: strong anchor for midtones, taper off near clip
+                        wHat = lum < 0.92 ? (0.35 + 1.0 - abs(lum - 0.45)) : 0.02
+                    }
+
+                    sumR[i] += (r * invGain) * wHat
+                    sumG[i] += (g * invGain) * wHat
+                    sumB[i] += (b * invGain) * wHat
+                    sumW[i] += wHat
+                }
+            }
+        }
+
+        var merged = [Float](repeating: 0, count: count * 3)
+        for i in 0..<count {
+            let invW = 1.0 / max(0.0001, sumW[i])
+            // Clamp extreme outliers at 5.0 linear EDR headroom (iPhone 16 Pro OLED peaks ~4.0-5.0x SDR white)
+            merged[i * 3]     = min(5.0, max(0.0, sumR[i] * invW))
+            merged[i * 3 + 1] = min(5.0, max(0.0, sumG[i] * invW))
+            merged[i * 3 + 2] = min(5.0, max(0.0, sumB[i] * invW))
+        }
+
+        return HDRBuffer(width: w, height: h, rgb: merged, isEDR: true)
+    }
+
+    /// Subtle specular headroom expansion (> 1.0) for single shots without an Apple Gain Map.
+    private static func liftSpecularHeadroom(_ rgb: inout [Float], boost: Float) {
+        let count = rgb.count / 3
+        for i in 0..<count {
+            let o = i * 3
+            let lum = 0.2126 * rgb[o] + 0.7152 * rgb[o + 1] + 0.0722 * rgb[o + 2]
+            if lum > 0.78 {
+                let t = min(1.0, (lum - 0.78) / 0.22)
+                let gain = 1.0 + (boost - 1.0) * t * t
+                rgb[o] *= gain
+                rgb[o + 1] *= gain
+                rgb[o + 2] *= gain
+            }
+        }
+    }
+
+    /// Generates BOTH:
+    /// 1) A crisp Display P3 SDR UIImage (for fallback / thumbnail)
+    /// 2) A true 10-bit HLG EDR UIImage (for .allowedDynamicRange(.high) & SceneKit HDR)
+    /// 3) A true Apple ISO HDR Gain-Map JPEG Data (lights up > 1.0 EDR natively in Apple Photos!)
+    static func exportHDRBundle(from buffer: HDRBuffer) -> (sdr: UIImage, edr: UIImage, gainMapJPEG: Data)? {
+        let w = buffer.width
+        let h = buffer.height
+        let count = w * h
+
+        // Pack into RGBAf for CoreImage
+        var hdrRGBA = [Float](repeating: 1.0, count: count * 4)
+        var sdrRGBA = [Float](repeating: 1.0, count: count * 4)
+
+        buffer.rgb.withUnsafeBufferPointer { src in
+            for i in 0..<count {
+                let s = i * 3
+                let d = i * 4
+                let r = max(0, src[s])
+                let g = max(0, src[s + 1])
+                let b = max(0, src[s + 2])
+
+                // Full linear EDR image (> 1.0 highlights preserved!)
+                hdrRGBA[d]     = r
+                hdrRGBA[d + 1] = g
+                hdrRGBA[d + 2] = b
+                hdrRGBA[d + 3] = 1.0
+
+                // Filmic highlight roll-off for SDR base image (smooth shoulder above 0.85 -> 1.0)
+                let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                if lum > 0.82 {
+                    let mappedLum = 0.82 + 0.18 * (1.0 - exp(-(lum - 0.82) * 1.6))
+                    let scale = mappedLum / max(0.0001, lum)
+                    sdrRGBA[d]     = min(1.0, r * scale)
+                    sdrRGBA[d + 1] = min(1.0, g * scale)
+                    sdrRGBA[d + 2] = min(1.0, b * scale)
+                } else {
+                    sdrRGBA[d]     = min(1.0, r)
+                    sdrRGBA[d + 1] = min(1.0, g)
+                    sdrRGBA[d + 2] = min(1.0, b)
+                }
+                sdrRGBA[d + 3] = 1.0
+            }
+        }
+
+        let rowBytes = w * 4 * MemoryLayout<Float>.size
+        let hdrData = hdrRGBA.withUnsafeBytes { Data($0) }
+        let sdrData = sdrRGBA.withUnsafeBytes { Data($0) }
+
+        let hdrCI = CIImage(
+            bitmapData: hdrData,
+            bytesPerRow: rowBytes,
+            size: CGSize(width: w, height: h),
+            format: .RGBAf,
+            colorSpace: extendedLinearP3
+        )
+        let sdrCI = CIImage(
+            bitmapData: sdrData,
+            bytesPerRow: rowBytes,
+            size: CGSize(width: w, height: h),
+            format: .RGBAf,
+            colorSpace: extendedLinearP3
         )
 
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1.0
-        format.opaque = true
-        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
-        return renderer.image { _ in
-            image.draw(in: CGRect(origin: .zero, size: targetSize))
+        let rect = CGRect(x: 0, y: 0, width: w, height: h)
+
+        guard let sdrCG = ciContext.createCGImage(sdrCI, from: rect, format: .RGBA8, colorSpace: displayP3) else {
+            return nil
         }
+        let sdrUI = UIImage(cgImage: sdrCG)
+
+        // True 10-bit HLG EDR CGImage for SwiftUI .allowedDynamicRange(.high) & SceneKit
+        let edrCG = ciContext.createCGImage(hdrCI, from: rect, format: .RGB10, colorSpace: hlg2100) ?? sdrCG
+        let edrUI = UIImage(cgImage: edrCG)
+
+        // True Apple ISO HDR Gain-Map JPEG (iOS 17+ CIImageRepresentationOption.hdrImage)
+        var jpegData: Data?
+        if buffer.isEDR {
+            jpegData = ciContext.jpegRepresentation(
+                of: sdrCI,
+                colorSpace: displayP3,
+                options: [
+                    kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.92,
+                    CIImageRepresentationOption.hdrImage: hdrCI
+                ]
+            )
+        }
+        if jpegData == nil {
+            jpegData = ciContext.jpegRepresentation(
+                of: sdrCI,
+                colorSpace: displayP3,
+                options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.92]
+            )
+        }
+        guard let finalJPEG = jpegData else { return nil }
+        return (sdrUI, edrUI, finalJPEG)
     }
 
-    /// Fuses 3 bracketed exposures (-2 EV, 0 EV, +2 EV) using Mertens-style Exposure Fusion
-    /// (well-exposedness + local saturation weights) plus subtle CoreImage tone refinement.
-    static func fuseBracket(_ images: [UIImage]) -> UIImage {
-        let normalized = images.map { normalizePortrait($0, maxDimension: 1500) }
-        guard normalized.count >= 2 else {
-            return enhanceSingleHDR(normalized.first ?? UIImage())
+    /// Crops an HDRBuffer to a sub-rectangle (for auto-cropped flat HDR export of partial spheres).
+    static func crop(_ buffer: HDRBuffer, bounds: CaptureBounds) -> HDRBuffer {
+        let cw = bounds.width
+        let ch = bounds.height
+        var out = [Float](repeating: 0, count: cw * ch * 3)
+        for y in 0..<ch {
+            let srcRow = ((bounds.minY + y) * buffer.width + bounds.minX) * 3
+            let dstRow = (y * cw) * 3
+            out.replaceSubrange(dstRow..<(dstRow + cw * 3), with: buffer.rgb[srcRow..<(srcRow + cw * 3)])
         }
-
-        guard let firstCG = normalized[0].cgImage else { return normalized[0] }
-        let width = firstCG.width
-        let height = firstCG.height
-        let pixelCount = width * height
-        let bytesPerRow = width * 4
-
-        var buffers: [[UInt8]] = []
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
-
-        for img in normalized {
-            guard let cg = img.cgImage else { continue }
-            var buf = [UInt8](repeating: 0, count: pixelCount * 4)
-            buf.withUnsafeMutableBytes { ptr in
-                if let ctx = CGContext(
-                    data: ptr.baseAddress,
-                    width: width,
-                    height: height,
-                    bitsPerComponent: 8,
-                    bytesPerRow: bytesPerRow,
-                    space: colorSpace,
-                    bitmapInfo: bitmapInfo
-                ) {
-                    ctx.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
-                }
-            }
-            buffers.append(buf)
-        }
-
-        guard buffers.count >= 2 else { return normalized[0] }
-
-        var accumR = [Float](repeating: 0, count: pixelCount)
-        var accumG = [Float](repeating: 0, count: pixelCount)
-        var accumB = [Float](repeating: 0, count: pixelCount)
-        var accumW = [Float](repeating: 0, count: pixelCount)
-
-        // Well-exposedness Gaussian sigma = 0.22 around mid-tone 0.5
-        let invTwoSigmaSq: Float = 1.0 / (2.0 * 0.22 * 0.22)
-        let inv255: Float = 1.0 / 255.0
-
-        for buf in buffers {
-            buf.withUnsafeBufferPointer { src in
-                for i in 0..<pixelCount {
-                    let o = i * 4
-                    let r = Float(src[o]) * inv255
-                    let g = Float(src[o + 1]) * inv255
-                    let b = Float(src[o + 2]) * inv255
-
-                    let dr = r - 0.5
-                    let dg = g - 0.5
-                    let db = b - 0.5
-                    let wellExposed = exp(-(dr * dr + dg * dg + db * db) * invTwoSigmaSq * 0.35)
-
-                    // Saturation weight rewards colorful non-clipped highlights/shadows
-                    let mean = (r + g + b) * (1.0 / 3.0)
-                    let sat = sqrt(((r - mean) * (r - mean) + (g - mean) * (g - mean) + (b - mean) * (b - mean)) * (1.0 / 3.0))
-
-                    // Avoid clipped pure white / crushed black unless all exposures are clipped
-                    let w = max(0.0001, wellExposed * (0.25 + sat))
-
-                    accumR[i] += r * w
-                    accumG[i] += g * w
-                    accumB[i] += b * w
-                    accumW[i] += w
-                }
-            }
-        }
-
-        var outBytes = [UInt8](repeating: 255, count: pixelCount * 4)
-        for i in 0..<pixelCount {
-            let invW = 1.0 / max(0.0001, accumW[i])
-            let r = min(1.0, max(0.0, accumR[i] * invW))
-            let g = min(1.0, max(0.0, accumG[i] * invW))
-            let b = min(1.0, max(0.0, accumB[i] * invW))
-
-            // Gentle S-curve micro-contrast boost
-            let o = i * 4
-            outBytes[o]     = UInt8(min(255.0, max(0.0, r * 255.0)))
-            outBytes[o + 1] = UInt8(min(255.0, max(0.0, g * 255.0)))
-            outBytes[o + 2] = UInt8(min(255.0, max(0.0, b * 255.0)))
-            outBytes[o + 3] = 255
-        }
-
-        let fused: UIImage? = outBytes.withUnsafeMutableBytes { ptr -> UIImage? in
-            guard let ctx = CGContext(
-                data: ptr.baseAddress,
-                width: width,
-                height: height,
-                bitsPerComponent: 8,
-                bytesPerRow: bytesPerRow,
-                space: colorSpace,
-                bitmapInfo: bitmapInfo
-            ), let cg = ctx.makeImage() else {
-                return nil
-            }
-            return UIImage(cgImage: cg)
-        }
-
-        guard let fusedImg = fused else { return normalized[0] }
-        return enhanceSingleHDR(fusedImg, subtle: true)
-    }
-
-    /// Subtle CoreImage highlight/shadow & vibrance polish for Smart HDR / fused frames.
-    static func enhanceSingleHDR(_ image: UIImage, subtle: Bool = false) -> UIImage {
-        guard let ciInput = CIImage(image: image) else { return image }
-        var current = ciInput
-
-        if let hs = CIFilter(name: "CIHighlightShadowAdjust") {
-            hs.setValue(current, forKey: kCIInputImageKey)
-            hs.setValue(subtle ? 0.85 : 0.72, forKey: "inputHighlightAmount")
-            hs.setValue(subtle ? 0.14 : 0.24, forKey: "inputShadowAmount")
-            if let out = hs.outputImage { current = out }
-        }
-
-        if let vib = CIFilter(name: "CIVibrance") {
-            vib.setValue(current, forKey: kCIInputImageKey)
-            vib.setValue(subtle ? 0.10 : 0.14, forKey: "inputAmount")
-            if let out = vib.outputImage { current = out }
-        }
-
-        guard let cg = ciContext.createCGImage(current, from: current.extent) else {
-            return image
-        }
-        return UIImage(cgImage: cg, scale: 1.0, orientation: .up)
+        return HDRBuffer(width: cw, height: ch, rgb: out, isEDR: buffer.isEDR)
     }
 }

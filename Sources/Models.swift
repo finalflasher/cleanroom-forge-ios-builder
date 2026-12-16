@@ -20,9 +20,9 @@ enum HDRMode: String, CaseIterable, Identifiable {
 
     var subtitle: String {
         switch self {
-        case .bracket3: return "-2 / 0 / +2 EV Bracket Fusion"
-        case .smartHDR: return "Apple Smart HDR"
-        case .standard: return "Standard Single Exposure"
+        case .bracket3: return "True EDR · -2 / 0 / +2 EV Radiance"
+        case .smartHDR: return "True EDR · Apple Gain Map"
+        case .standard: return "Standard SDR"
         }
     }
 }
@@ -50,6 +50,37 @@ enum OutputResolution: String, CaseIterable, Identifiable {
     var height: Int { width / 2 }
 }
 
+/// Linear Display P3 Float32 HDR buffer (values > 1.0 represent real EDR luminance headroom).
+struct HDRBuffer {
+    let width: Int
+    let height: Int
+    /// Interleaved RGB Float32 (count = width * height * 3) in extended linear Display P3.
+    var rgb: [Float]
+    let isEDR: Bool
+}
+
+struct CaptureBounds {
+    let minX: Int
+    let maxX: Int
+    let minY: Int
+    let maxY: Int
+
+    var width: Int { max(1, maxX - minX + 1) }
+    var height: Int { max(1, maxY - minY + 1) }
+}
+
+struct StitchedResult {
+    let sdrImage: UIImage
+    let edrImage: UIImage
+    let hdrBuffer: HDRBuffer
+    let jpegDataWithGainMapAndGPano: Data
+    let savedItem: SavedSphereItem?
+    let centerPitchRad: Float
+    let bounds: CaptureBounds
+    let isPartialSphere: Bool
+    let isEDR: Bool
+}
+
 struct CameraBasis: Codable, Equatable {
     let right: SIMD3<Float>
     let up: SIMD3<Float>
@@ -67,12 +98,8 @@ struct CameraBasis: Codable, Equatable {
         self.forward = simd_normalize(forward)
     }
 
-    /// Apple CoreMotion CMRotationMatrix M maps vectors from Reference (World) -> Device frame:
-    ///   v_device = M * v_world
-    /// Because M is orthonormal, its ROWS are the device's (+X, +Y, +Z) axes expressed in World coordinates:
-    ///   Device +X (Right)         = ( m11,  m12,  m13)
-    ///   Device +Y (Top / Up)      = ( m21,  m22,  m23)
-    ///   Device -Z (Rear Camera)   = (-m31, -m32, -m33)
+    /// Apple CoreMotion CMRotationMatrix M maps Reference (World) -> Device frame:
+    /// Rows are the device's (+X, +Y, +Z) axes in World coordinates.
     init(rotationMatrix m: CMRotationMatrix) {
         let r = SIMD3<Float>(Float(m.m11), Float(m.m12), Float(m.m13))
         let u = SIMD3<Float>(Float(m.m21), Float(m.m22), Float(m.m23))
@@ -80,19 +107,36 @@ struct CameraBasis: Codable, Equatable {
         self.init(right: r, up: u, forward: f)
     }
 
-    /// World-space yaw in radians (-pi...pi), where forward=(0,1,0) is 0.
     var yaw: Float {
         atan2(forward.x, forward.y)
     }
 
-    /// World-space pitch in radians (-pi/2...pi/2), +pi/2 is straight up (+Z).
     var pitch: Float {
         asin(max(-1.0, min(1.0, forward.z)))
     }
 
-    /// Roll angle in radians (0 when portrait horizon is perfectly level).
     var roll: Float {
         atan2(right.z, up.z)
+    }
+
+    /// Returns a basis rotated by small world yaw/pitch offsets (used by alignment optimizer).
+    func adjusted(deltaYaw: Float, deltaPitch: Float) -> CameraBasis {
+        let cy = cos(deltaYaw), sy = sin(deltaYaw)
+        func rotZ(_ v: SIMD3<Float>) -> SIMD3<Float> {
+            SIMD3<Float>(v.x * cy + v.y * sy, -v.x * sy + v.y * cy, v.z)
+        }
+        var r = rotZ(right)
+        var u = rotZ(up)
+        var f = rotZ(forward)
+
+        // Pitch around local right axis
+        let cp = cos(deltaPitch), sp = sin(deltaPitch)
+        let f2 = simd_normalize(f * cp + u * sp)
+        let u2 = simd_normalize(simd_cross(r, f2))
+        r = simd_normalize(simd_cross(f2, u2))
+        f = f2
+        u = u2
+        return CameraBasis(right: r, up: u, forward: f)
     }
 }
 
@@ -168,7 +212,7 @@ struct SphereTarget: Identifiable, Equatable {
 struct CapturedShot: Identifiable {
     let id = UUID()
     let targetID: Int?
-    let image: UIImage
+    let hdrBuffer: HDRBuffer
     let basis: CameraBasis
     let hFovRad: Float
     let vFovRad: Float

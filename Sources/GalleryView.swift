@@ -7,6 +7,8 @@ struct GalleryView: View {
     @State private var selectedURL: URL?
     @State private var showViewer = false
 
+    private let accentGold = Color(red: 1.0, green: 0.84, blue: 0.04)
+
     private let columns = [
         GridItem(.flexible(), spacing: 12),
         GridItem(.flexible(), spacing: 12)
@@ -15,19 +17,19 @@ struct GalleryView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color(red: 0.05, green: 0.07, blue: 0.11).ignoresSafeArea()
+                Color(red: 0.04, green: 0.05, blue: 0.08).ignoresSafeArea()
 
                 if items.isEmpty {
                     VStack(spacing: 12) {
                         Image(systemName: "globe.americas.fill")
-                            .font(.system(size: 46))
-                            .foregroundStyle(.cyan.opacity(0.75))
+                            .font(.system(size: 42, weight: .light))
+                            .foregroundStyle(accentGold.opacity(0.8))
                         Text("No PhotoSpheres Yet")
                             .font(.headline)
                             .foregroundStyle(.white)
-                        Text("Align the center ring over the blue target dots to capture your first 360° HDR PhotoSphere.")
+                        Text("Capture your first 360° EDR PhotoSphere and it will appear here.")
                             .font(.subheadline)
-                            .foregroundStyle(.white.opacity(0.65))
+                            .foregroundStyle(.white.opacity(0.6))
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 36)
                     }
@@ -35,8 +37,8 @@ struct GalleryView: View {
                     ScrollView {
                         LazyVGrid(columns: columns, spacing: 14) {
                             ForEach(items) { item in
-                                SphereThumbnailCard(item: item) {
-                                    if let img = UIImage(contentsOfFile: item.url.path) {
+                                SphereThumbnailCard(item: item, accentGold: accentGold) {
+                                    if let img = GPanoMetadataWriter.loadEDRUIImage(from: item.url) {
                                         selectedImage = img
                                         selectedURL = item.url
                                         showViewer = true
@@ -57,13 +59,13 @@ struct GalleryView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
-                        .foregroundStyle(.cyan)
+                        .foregroundStyle(accentGold)
                 }
             }
             .onAppear { reload() }
             .fullScreenCover(isPresented: $showViewer) {
                 if let img = selectedImage {
-                    SphereViewer360Sheet(image: img, fileURL: selectedURL)
+                    SphereViewer360Sheet(edrImage: img, fileURL: selectedURL, isEDR: true)
                 }
             }
         }
@@ -76,32 +78,36 @@ struct GalleryView: View {
 
 private struct SphereThumbnailCard: View {
     let item: SavedSphereItem
+    let accentGold: Color
     let onTap: () -> Void
     let onDelete: () -> Void
+
+    @State private var thumb: UIImage?
 
     var body: some View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 6) {
                 ZStack(alignment: .topTrailing) {
-                    if let uiImage = UIImage(contentsOfFile: item.url.path) {
+                    if let uiImage = thumb {
                         Image(uiImage: uiImage)
                             .resizable()
+                            .allowedDynamicRange(.high)
                             .scaledToFill()
                             .frame(height: 112)
                             .clipped()
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     } else {
-                        RoundedRectangle(cornerRadius: 12)
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .fill(Color.white.opacity(0.08))
                             .frame(height: 112)
                     }
 
-                    Text("360°")
-                        .font(.caption2.bold())
+                    Text("EDR 360°")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
                         .foregroundStyle(.black)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(.cyan, in: Capsule())
+                        .background(accentGold, in: Capsule())
                         .padding(6)
                 }
 
@@ -112,13 +118,21 @@ private struct SphereThumbnailCard: View {
                             .foregroundStyle(.white)
                         Text(item.createdAt.formatted(date: .abbreviated, time: .shortened))
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(.white.opacity(0.55))
                     }
                     Spacer()
                 }
             }
             .padding(8)
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .onAppear {
+            if thumb == nil {
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let loaded = GPanoMetadataWriter.loadEDRUIImage(from: item.url)
+                    DispatchQueue.main.async { self.thumb = loaded }
+                }
+            }
         }
         .contextMenu {
             Button(role: .destructive, action: onDelete) {

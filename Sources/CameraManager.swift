@@ -18,9 +18,9 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var vFovRad: Float = 92.0 * .pi / 180.0
     @Published var statusError: String?
 
-    private var activeCompletion: ((UIImage?) -> Void)?
-    private var expectedBracketCount: Int = 1
-    private var collectedBracketImages: [UIImage] = []
+    private var activeCompletion: ((HDRBuffer?) -> Void)?
+    private var collectedPhotoData: [Data] = []
+    private var activeBiases: [Float] = [0.0]
     private var activeHDRMode: HDRMode = .bracket3
 
     func checkPermissionsAndStart() {
@@ -120,14 +120,10 @@ final class CameraManager: NSObject, ObservableObject {
                     self.photoOutput.maxPhotoQualityPrioritization = .quality
                 }
 
-                // Read exact sensor FOV (long edge of 4:3 sensor = vertical FOV in portrait)
-                let gdcFactor: Float = cam.isGeometricDistortionCorrectionEnabled
-                    ? max(0.82, min(1.0, 1.0 - (cam.activeFormat.geometricDistortionCorrectedVideoFieldOfView > 0 ? 0 : 0)))
-                    : 1.0
                 let rawDeg: Float = cam.activeFormat.geometricDistortionCorrectedVideoFieldOfView > 10
                     ? cam.activeFormat.geometricDistortionCorrectedVideoFieldOfView
                     : cam.activeFormat.videoFieldOfView
-                let longEdgeDeg = max(45.0, min(122.0, rawDeg * gdcFactor))
+                let longEdgeDeg = max(45.0, min(122.0, rawDeg))
                 let vRad = longEdgeDeg * .pi / 180.0
                 let hRad = 2.0 * atan(tan(vRad * 0.5) * (3.0 / 4.0))
 
@@ -155,7 +151,7 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
-    func capturePhoto(hdrMode: HDRMode, completion: @escaping (UIImage?) -> Void) {
+    func capturePhoto(hdrMode: HDRMode, completion: @escaping (HDRBuffer?) -> Void) {
         sessionQueue.async { [weak self] in
             guard let self = self else { return }
             guard !self.isCapturing else {
@@ -166,7 +162,7 @@ final class CameraManager: NSObject, ObservableObject {
             DispatchQueue.main.async { self.isCapturing = true }
             self.activeCompletion = completion
             self.activeHDRMode = hdrMode
-            self.collectedBracketImages = []
+            self.collectedPhotoData = []
 
             let canBracket = (hdrMode == .bracket3)
                 && (self.photoOutput.maxBracketedCapturePhotoCount >= 3)
@@ -176,21 +172,25 @@ final class CameraManager: NSObject, ObservableObject {
                 let minBias = device.minExposureTargetBias
                 let maxBias = device.maxExposureTargetBias
                 let biases: [Float] = [max(minBias, -2.0), 0.0, min(maxBias, 2.0)]
+                self.activeBiases = biases
                 let bracketed = biases.map {
                     AVCaptureAutoExposureBracketedStillImageSettings.autoExposureSettings(exposureTargetBias: $0)
                 }
+                // Use HEVC when available for cleaner 10-bit/wide-gamut bracket frames
+                let codec: AVVideoCodecType = self.photoOutput.availablePhotoCodecTypes.contains(.hevc) ? .hevc : .jpeg
                 let settings = AVCapturePhotoBracketSettings(
                     rawPixelFormatType: 0,
-                    processedFormat: [AVVideoCodecKey: AVVideoCodecType.jpeg],
+                    processedFormat: [AVVideoCodecKey: codec],
                     bracketedSettings: bracketed
                 )
                 settings.isLensStabilizationEnabled = self.photoOutput.isLensStabilizationDuringBracketedCaptureSupported
-                self.expectedBracketCount = bracketed.count
                 self.photoOutput.capturePhoto(with: settings, delegate: self)
             } else {
-                let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
+                // HEVC preserves Apple's native Smart HDR Gain Map on iPhone 16 Pro!
+                let codec: AVVideoCodecType = self.photoOutput.availablePhotoCodecTypes.contains(.hevc) ? .hevc : .jpeg
+                let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: codec])
                 settings.photoQualityPrioritization = (hdrMode == .standard) ? .balanced : .quality
-                self.expectedBracketCount = 1
+                self.activeBiases = [0.0]
                 self.photoOutput.capturePhoto(with: settings, delegate: self)
             }
         }
@@ -199,34 +199,35 @@ final class CameraManager: NSObject, ObservableObject {
 
 extension CameraManager: AVCapturePhotoCaptureDelegate {
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
-        if let data = photo.fileDataRepresentation(), let img = UIImage(data: data) {
-            collectedBracketImages.append(img)
+        if let data = photo.fileDataRepresentation() {
+            collectedPhotoData.append(data)
         }
     }
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings, error: Error?) {
-        let images = collectedBracketImages
+        let dataList = collectedPhotoData
+        let biases = activeBiases
         let mode = activeHDRMode
         let completion = activeCompletion
-        collectedBracketImages = []
+        collectedPhotoData = []
         activeCompletion = nil
 
         DispatchQueue.global(qos: .userInitiated).async {
-            let finalImage: UIImage?
-            if images.isEmpty {
-                finalImage = nil
-            } else if mode == .bracket3 && images.count >= 2 {
-                finalImage = HDRProcessor.fuseBracket(images)
+            let finalBuffer: HDRBuffer?
+            if dataList.isEmpty {
+                finalBuffer = nil
+            } else if mode == .bracket3 && dataList.count >= 2 {
+                let usedBiases = Array(biases.prefix(dataList.count))
+                finalBuffer = HDRProcessor.mergeBracketToLinearHDR(dataList: dataList, evBiases: usedBiases, maxDimension: 1400)
             } else if mode == .smartHDR {
-                let norm = HDRProcessor.normalizePortrait(images[0], maxDimension: 1500)
-                finalImage = HDRProcessor.enhanceSingleHDR(norm, subtle: false)
+                finalBuffer = HDRProcessor.decodeToLinearHDR(data: dataList[0], expandToHDR: true, maxDimension: 1400)
             } else {
-                finalImage = HDRProcessor.normalizePortrait(images[0], maxDimension: 1500)
+                finalBuffer = HDRProcessor.decodeToLinearHDR(data: dataList[0], expandToHDR: false, maxDimension: 1400)
             }
 
             DispatchQueue.main.async {
                 self.isCapturing = false
-                completion?(finalImage)
+                completion?(finalBuffer)
             }
         }
     }

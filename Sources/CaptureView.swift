@@ -26,8 +26,8 @@ struct CaptureView: View {
     // Stitching & Viewer state
     @State private var isStitching = false
     @State private var stitchProgress: Double = 0
-    @State private var viewerImage: UIImage?
-    @State private var viewerURL: URL?
+    @State private var stitchStageText: String = "Preparing HDR frames…"
+    @State private var stitchedResult: StitchedResult?
     @State private var showViewer = false
     @State private var showGallery = false
     @State private var toastText: String?
@@ -35,12 +35,16 @@ struct CaptureView: View {
     private let alignmentTimer = Timer.publish(every: 1.0 / 60.0, on: .main, in: .common).autoconnect()
     private let hapticLight = UIImpactFeedbackGenerator(style: .light)
     private let hapticMedium = UIImpactFeedbackGenerator(style: .medium)
+    private let hapticNotify = UINotificationFeedbackGenerator()
 
     private let accentGold = Color(red: 1.0, green: 0.84, blue: 0.04)
     private let targetBlue = Color(red: 0.35, green: 0.78, blue: 0.98)
 
     var capturedCount: Int { shots.count }
     var totalTargets: Int { max(1, targets.count) }
+    var captureFraction: CGFloat {
+        min(1.0, CGFloat(capturedCount) / CGFloat(totalTargets))
+    }
 
     var body: some View {
         ZStack {
@@ -62,21 +66,13 @@ struct CaptureView: View {
                 }
             }
 
-            // Subtle top & bottom vignette so minimal white controls always stay legible
+            // Subtle top & bottom vignette
             VStack(spacing: 0) {
-                LinearGradient(
-                    colors: [.black.opacity(0.52), .clear],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 128)
+                LinearGradient(colors: [.black.opacity(0.52), .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 128)
                 Spacer()
-                LinearGradient(
-                    colors: [.clear, .black.opacity(0.68)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 210)
+                LinearGradient(colors: [.clear, .black.opacity(0.68)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 215)
             }
             .ignoresSafeArea()
             .allowsHitTesting(false)
@@ -102,11 +98,9 @@ struct CaptureView: View {
                         }
                     }
 
-                    // Razor-thin true-gravity horizon level
                     MinimalHorizonBar(rollRad: motion.basis.roll, accentGold: accentGold)
                         .position(x: geo.size.width * 0.5, y: geo.size.height * 0.5)
 
-                    // Minimalist Google-PhotoSphere center reticle + progress arc
                     MinimalReticleView(
                         progress: holdProgress,
                         isCapturing: camera.isCapturing,
@@ -144,22 +138,18 @@ struct CaptureView: View {
 
                 Spacer()
 
-                // Minimalist status text (no heavy box)
                 Text(statusLine)
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .shadow(color: .black.opacity(0.6), radius: 4, y: 1)
+                    .foregroundStyle(.white.opacity(0.88))
+                    .shadow(color: .black.opacity(0.65), radius: 4, y: 1)
                     .padding(.bottom, 12)
 
-                // Apple Camera style lens pill (0.5x | 1x)
                 lensSwitcherPill
                     .padding(.bottom, 16)
 
-                // Clean text-only mode strip (SPHERE · HORIZON · WIDE)
                 modeStrip
                     .padding(.bottom, 18)
 
-                // Bottom Pro Shutter Deck
                 bottomDeck
                     .padding(.horizontal, 28)
                     .padding(.bottom, 20)
@@ -175,6 +165,7 @@ struct CaptureView: View {
             motion.start()
             hapticLight.prepare()
             hapticMedium.prepare()
+            hapticNotify.prepare()
             loadLatestThumbnail()
         }
         .onDisappear {
@@ -187,8 +178,16 @@ struct CaptureView: View {
             handleAlignmentTick(dt: dt)
         }
         .fullScreenCover(isPresented: $showViewer) {
-            if let img = viewerImage {
-                SphereViewer360Sheet(image: img, fileURL: viewerURL)
+            if let res = stitchedResult {
+                SphereViewer360Sheet(
+                    edrImage: res.edrImage,
+                    fileURL: res.savedItem?.url,
+                    initialPitchRad: res.centerPitchRad,
+                    hdrBuffer: res.hdrBuffer,
+                    bounds: res.bounds,
+                    isPartialSphere: res.isPartialSphere,
+                    isEDR: res.isEDR
+                )
             }
         }
         .sheet(isPresented: $showGallery, onDismiss: { loadLatestThumbnail() }) {
@@ -198,21 +197,20 @@ struct CaptureView: View {
 
     private var statusLine: String {
         if camera.isCapturing {
-            return hdrMode == .bracket3 ? "HOLD STEADY · HDR BRACKET" : "CAPTURING"
+            return hdrMode == .bracket3 ? "HOLD STEADY · CAPTURING EDR BRACKET" : "CAPTURING EDR FRAME"
         }
         let remaining = targets.filter { !$0.isCaptured }.count
         if shots.isEmpty {
             return "Align center ring with a dot"
         }
         if remaining == 0 {
-            return "Sphere complete · Tap Done to stitch"
+            return "Sphere complete · Tap ✓ to stitch"
         }
-        return "\(capturedCount) of \(totalTargets) captured"
+        return "\(capturedCount) of \(totalTargets) captured · Tap ✓ anytime to finish"
     }
 
     private var topGlassBar: some View {
         HStack(spacing: 0) {
-            // HDR mode button
             Button {
                 let all = HDRMode.allCases
                 if let idx = all.firstIndex(of: hdrMode) {
@@ -236,7 +234,6 @@ struct CaptureView: View {
                 .frame(height: 14)
                 .overlay(Color.white.opacity(0.2))
 
-            // Resolution toggle (4K / 6K)
             Button {
                 resolution = (resolution == .res4K) ? .res6K : .res4K
                 showToast("Output · \(resolution.width)×\(resolution.height)")
@@ -250,13 +247,11 @@ struct CaptureView: View {
 
             Spacer()
 
-            // Minimal progress pill
             Text("\(capturedCount)/\(totalTargets)")
                 .font(.system(size: 12, weight: .semibold, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.9))
                 .padding(.horizontal, 10)
 
-            // AE/AWB Lock toggle
             Button {
                 autoLockExposure.toggle()
                 if !autoLockExposure {
@@ -272,7 +267,6 @@ struct CaptureView: View {
                     .frame(width: 30, height: 30)
             }
 
-            // Recenter / Reset button
             Button {
                 resetSession()
             } label: {
@@ -338,7 +332,6 @@ struct CaptureView: View {
 
     private var bottomDeck: some View {
         HStack {
-            // Left: Minimal rounded-square Gallery thumbnail
             Button {
                 showGallery = true
             } label: {
@@ -346,6 +339,7 @@ struct CaptureView: View {
                     if let thumb = lastThumbnail {
                         Image(uiImage: thumb)
                             .resizable()
+                            .allowedDynamicRange(.high)
                             .scaledToFill()
                     } else {
                         ZStack {
@@ -366,14 +360,19 @@ struct CaptureView: View {
 
             Spacer()
 
-            // Center: Classic iOS Pro Shutter
+            // Center Shutter with subtle gold coverage ring
             Button {
                 captureCurrentFrame(targetID: nil)
             } label: {
                 ZStack {
                     Circle()
-                        .strokeBorder(.white, lineWidth: 3)
+                        .strokeBorder(.white.opacity(0.35), lineWidth: 3)
                         .frame(width: 72, height: 72)
+                    Circle()
+                        .trim(from: 0, to: max(0.001, captureFraction))
+                        .stroke(accentGold, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .frame(width: 72, height: 72)
+                        .rotationEffect(.degrees(-90))
                     Circle()
                         .fill(camera.isCapturing ? accentGold : .white)
                         .frame(width: 58, height: 58)
@@ -385,7 +384,6 @@ struct CaptureView: View {
 
             Spacer()
 
-            // Right: Done (Stitch) when >= 2 shots, or Undo when 1 shot
             if shots.count >= 2 {
                 HStack(spacing: 10) {
                     Button {
@@ -427,18 +425,18 @@ struct CaptureView: View {
 
     private var stitchingOverlay: some View {
         ZStack {
-            Color.black.opacity(0.86).ignoresSafeArea()
-            VStack(spacing: 16) {
+            Color.black.opacity(0.88).ignoresSafeArea()
+            VStack(spacing: 14) {
                 ProgressView(value: stitchProgress)
                     .progressViewStyle(.linear)
                     .tint(accentGold)
-                    .frame(width: 220)
+                    .frame(width: 230)
 
-                Text("Stitching 360° HDR Sphere")
+                Text(stitchStageText)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
 
-                Text("\(Int(stitchProgress * 100))% · \(resolution.width)×\(resolution.height)")
+                Text("\(Int(stitchProgress * 100))% · \(resolution.width)×\(resolution.height) Linear EDR")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.white.opacity(0.6))
             }
@@ -503,12 +501,12 @@ struct CaptureView: View {
             withAnimation(.easeOut(duration: 0.16)) { flashOpacity = 0 }
         }
 
-        camera.capturePhoto(hdrMode: mode) { image in
-            guard let img = image else { return }
+        camera.capturePhoto(hdrMode: mode) { buffer in
+            guard let buf = buffer else { return }
 
             let shot = CapturedShot(
                 targetID: targetID,
-                image: img,
+                hdrBuffer: buf,
                 basis: snapshotBasis,
                 hFovRad: hFov,
                 vFovRad: vFov,
@@ -516,6 +514,7 @@ struct CaptureView: View {
                 timestamp: Date()
             )
             shots.append(shot)
+            hapticNotify.notificationOccurred(.success)
 
             if let tid = targetID, let idx = targets.firstIndex(where: { $0.id == tid }) {
                 targets[idx].isCaptured = true
@@ -556,7 +555,10 @@ struct CaptureView: View {
 
     private func loadLatestThumbnail() {
         if let first = GPanoMetadataWriter.listSavedSpheres().first {
-            lastThumbnail = UIImage(contentsOfFile: first.url.path)
+            DispatchQueue.global(qos: .userInitiated).async {
+                let img = GPanoMetadataWriter.loadEDRUIImage(from: first.url)
+                DispatchQueue.main.async { self.lastThumbnail = img }
+            }
         }
     }
 
@@ -564,35 +566,29 @@ struct CaptureView: View {
         guard !shots.isEmpty else { return }
         isStitching = true
         stitchProgress = 0
+        stitchStageText = "1/4 Aligning frames…"
 
         let captured = shots
         let w = resolution.width
         let h = resolution.height
 
         Task {
-            let stitched = await SphereStitcher.stitch(
+            let result = await SphereStitcher.stitch(
                 shots: captured,
                 outputWidth: w,
                 outputHeight: h
-            ) { pct in
+            ) { pct, stage in
                 stitchProgress = pct
+                stitchStageText = stage
             }
 
-            if let img = stitched {
-                let saved = GPanoMetadataWriter.saveLocally(image: img)
-                if let (_, xmpData) = saved {
-                    _ = await GPanoMetadataWriter.saveToPhotosLibrary(jpegData: xmpData)
-                }
-                await MainActor.run {
-                    isStitching = false
-                    lastThumbnail = img
-                    viewerImage = img
-                    viewerURL = saved?.0.url
+            await MainActor.run {
+                isStitching = false
+                if let res = result {
+                    lastThumbnail = res.edrImage
+                    stitchedResult = res
                     showViewer = true
-                }
-            } else {
-                await MainActor.run {
-                    isStitching = false
+                } else {
                     showToast("Stitching failed")
                 }
             }
@@ -667,7 +663,7 @@ private struct MinimalHorizonBar: View {
     let accentGold: Color
 
     var body: some View {
-        let isLevel = abs(rollRad) < 0.035 // within ~2 degrees
+        let isLevel = abs(rollRad) < 0.035
         HStack(spacing: 68) {
             Capsule()
                 .fill(isLevel ? accentGold : Color.white.opacity(0.45))
@@ -676,7 +672,6 @@ private struct MinimalHorizonBar: View {
                 .fill(isLevel ? accentGold : Color.white.opacity(0.45))
                 .frame(width: 22, height: 1.5)
         }
-        // Negative rollRad compensates device tilt so the bar stays glued to the real horizon
         .rotationEffect(.radians(Double(rollRad)))
     }
 }
