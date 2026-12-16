@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "11.6.0",
+          "buildVersion": "21",
+          "date": "2026-12-16T22:27:00Z",
+          "localizedDescription": "v11.6.0: Project Indigo reversible Log-HDR stitching (+2.6 stops EDR headroom) + unbroken Apple ISO HDR Gain Map XMP merge (true >1.0 highlight pop in Apple Photos), plus 3-Mode Autonomous / Hybrid / Manual Light+Gyro Camera Brain.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v11.6.0/SphereHDR_v11.6.0.ipa",
+          "size": 4167880,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "11.5.0",
           "buildVersion": "20",
           "date": "2026-12-16T21:27:30Z",
@@ -128,11 +137,11 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "11.5.0",
-      "versionDate": "2026-12-16T21:27:30Z",
-      "versionDescription": "v11.5.0: Simplified 4-category Settings hub (Appearance, Capture & Timing, Viewfinder & HUD, Processing & Storage) and unified 4K/6K/8K camera profiles (4K = 12MP Fast <=1/60s, 6K = 24MP Balanced 1/30-1/50s, 8K = 48MP Max Detail slow shutter + 4x fusion).",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v11.5.0/SphereHDR_v11.5.0.ipa",
-      "size": 4144254
+      "version": "11.6.0",
+      "versionDate": "2026-12-16T22:27:00Z",
+      "versionDescription": "v11.6.0: Project Indigo reversible Log-HDR stitching (+2.6 stops EDR headroom) + unbroken Apple ISO HDR Gain Map XMP merge (true >1.0 highlight pop in Apple Photos), plus 3-Mode Autonomous / Hybrid / Manual Light+Gyro Camera Brain.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v11.6.0/SphereHDR_v11.6.0.ipa",
+      "size": 4167880
     }
   ],
   "news": [
