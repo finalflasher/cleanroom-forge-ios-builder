@@ -78,6 +78,82 @@ enum HDRProcessor {
         return HDRBuffer(width: w, height: h, rgb: rgb, isEDR: expandToHDR)
     }
 
+    /// Night-Mode style outlier-rejected multi-frame burst fusion in Linear Display P3 Float32.
+    /// Averages static detail across N aligned burst frames to slash sensor noise while rejecting moving/shaky outliers!
+    static func fuseMultiFrameBurst(dataList: [Data], expandToHDR: Bool, maxDimension: CGFloat = 1400) -> HDRBuffer? {
+        guard !dataList.isEmpty else { return nil }
+        if dataList.count == 1 {
+            return decodeToLinearHDR(data: dataList[0], expandToHDR: expandToHDR, maxDimension: maxDimension)
+        }
+
+        var decoded: [HDRBuffer] = []
+        decoded.reserveCapacity(dataList.count)
+        for d in dataList {
+            if let b = decodeToLinearHDR(data: d, expandToHDR: expandToHDR, maxDimension: maxDimension) {
+                decoded.append(b)
+            }
+        }
+        guard let ref = decoded.first else { return nil }
+        if decoded.count == 1 { return ref }
+
+        let w = ref.width
+        let h = ref.height
+        let count = w * h
+        var sumR = [Float](repeating: 0, count: count)
+        var sumG = [Float](repeating: 0, count: count)
+        var sumB = [Float](repeating: 0, count: count)
+        var sumW = [Float](repeating: 0, count: count)
+
+        // Seed with reference frame (weight = 1.0)
+        ref.rgb.withUnsafeBufferPointer { rSrc in
+            for i in 0..<count {
+                let o = i * 3
+                sumR[i] = rSrc[o]
+                sumG[i] = rSrc[o + 1]
+                sumB[i] = rSrc[o + 2]
+                sumW[i] = 1.0
+            }
+        }
+
+        // Accumulate subsequent burst frames with robust Gaussian range weight (prevents ghosting!)
+        let invTwoSigmaSq: Float = 1.0 / (2.0 * 0.085 * 0.085)
+        for frameIdx in 1..<decoded.count {
+            let f = decoded[frameIdx]
+            guard f.width == w && f.height == h else { continue }
+            ref.rgb.withUnsafeBufferPointer { rSrc in
+                f.rgb.withUnsafeBufferPointer { fSrc in
+                    for i in 0..<count {
+                        let o = i * 3
+                        let rr = rSrc[o], rg = rSrc[o + 1], rb = rSrc[o + 2]
+                        let fr = fSrc[o], fg = fSrc[o + 1], fb = fSrc[o + 2]
+                        let dr = fr - rr
+                        let dg = fg - rg
+                        let db = fb - rb
+                        // Normalize diff by local brightness so highlights aren't over-rejected
+                        let scale = max(0.25, 0.2126 * rr + 0.7152 * rg + 0.0722 * rb)
+                        let d2 = (dr * dr + dg * dg + db * db) / (3.0 * scale * scale)
+                        let wPix = expf(-d2 * invTwoSigmaSq)
+                        if wPix > 0.05 {
+                            sumR[i] += fr * wPix
+                            sumG[i] += fg * wPix
+                            sumB[i] += fb * wPix
+                            sumW[i] += wPix
+                        }
+                    }
+                }
+            }
+        }
+
+        var fused = [Float](repeating: 0, count: count * 3)
+        for i in 0..<count {
+            let invW = 1.0 / max(0.0001, sumW[i])
+            fused[i * 3]     = sumR[i] * invW
+            fused[i * 3 + 1] = sumG[i] * invW
+            fused[i * 3 + 2] = sumB[i] * invW
+        }
+        return HDRBuffer(width: w, height: h, rgb: fused, isEDR: expandToHDR)
+    }
+
     /// Halo-Free True Radiance HDR Merge of 3 bracketed exposures (-2 EV, 0 EV, +2 EV) in Linear Display P3 Float32!
     /// Fixes indoor bright-bulb dark/orange halo rings via:
     /// 1) Empirical per-channel exposure ratio calibration against the 0 EV base frame on well-exposed midtones

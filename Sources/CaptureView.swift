@@ -7,6 +7,7 @@ struct CaptureView: View {
     @StateObject private var camera = CameraManager()
     @StateObject private var motion = MotionManager()
     @ObservedObject private var settings = AppSettings.shared
+    @ObservedObject private var jobManager = StitchJobManager.shared
 
     @State private var captureMode: CaptureMode = .fullSphere
     @State private var hdrMode: HDRMode = .bracket3
@@ -18,18 +19,15 @@ struct CaptureView: View {
     @State private var hasInitializedTargets = false
     @State private var lastThumbnail: UIImage?
 
-    // Pure Auto-Capture alignment & motion-blur guard state
+    // Pure Auto-Capture alignment & adaptive stability state
     @State private var lockedTargetID: Int?
     @State private var holdProgress: CGFloat = 0
     @State private var isTooShakyWarning = false
+    @State private var liveAdaptiveBadge: String = "STILL · 3×"
     @State private var lastTickDate = Date()
     @State private var flashOpacity: Double = 0
 
-    // Stitching & Viewer state
-    @State private var isStitching = false
-    @State private var stitchProgress: Double = 0
-    @State private var stitchStageText: String = "Preparing HDR frames…"
-    @State private var stitchedResult: StitchedResult?
+    // Sheets & Toast
     @State private var showGallery = false
     @State private var showSettings = false
     @State private var toastText: String?
@@ -72,7 +70,7 @@ struct CaptureView: View {
             // Subtle top & bottom vignette
             VStack(spacing: 0) {
                 LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 136)
+                    .frame(height: 150)
                 Spacer()
                 LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .top, endPoint: .bottom)
                     .frame(height: 220)
@@ -133,6 +131,14 @@ struct CaptureView: View {
                 smartTelemetryPill
                     .padding(.top, 10)
 
+                // Non-Blocking Minimized Background Stitch Status Pill!
+                if let job = jobManager.currentJob, job.isMinimized {
+                    backgroundStitchPill(job: job)
+                        .padding(.top, 8)
+                        .padding(.horizontal, 18)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+
                 if let toast = toastText {
                     Text(toast)
                         .font(.caption.weight(.medium))
@@ -161,12 +167,13 @@ struct CaptureView: View {
                     .padding(.bottom, 18)
 
                 bottomDeck
-                    .padding(.horizontal, 28)
+                    .padding(.horizontal, 22)
                     .padding(.bottom, 22)
             }
 
-            if isStitching {
-                stitchingOverlay
+            // Foreground Stitching Overlay (ONLY when Background Stitching is OFF & not minimized!)
+            if let job = jobManager.currentJob, !job.isMinimized {
+                foregroundStitchOverlay(job: job)
             }
         }
         .statusBarHidden(false)
@@ -187,7 +194,7 @@ struct CaptureView: View {
             lastTickDate = now
             handleAlignmentTick(dt: dt)
         }
-        .fullScreenCover(item: $stitchedResult) { res in
+        .fullScreenCover(item: $jobManager.completedResultToOpen) { res in
             SphereViewer360Sheet(
                 edrImage: res.edrImage,
                 fileURL: res.savedItem?.url,
@@ -206,13 +213,149 @@ struct CaptureView: View {
         }
     }
 
+    // MARK: - Floating Non-Blocking Background Stitch Pill
+    @ViewBuilder
+    private func backgroundStitchPill(job: StitchJob) -> some View {
+        if let err = job.errorMessage {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red)
+                Text(err)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                Spacer(minLength: 4)
+                Button {
+                    jobManager.dismissCurrentJob()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .padding(6)
+                        .background(Color.white.opacity(0.14), in: Circle())
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().stroke(Color.red.opacity(0.65), lineWidth: 1))
+        } else if job.isCompleted && job.result != nil {
+            HStack(spacing: 10) {
+                Button {
+                    jobManager.openCompletedJob()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(.black)
+                        Text("PhotoSphere Ready · Tap to View")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.black)
+                    }
+                }
+                Button {
+                    jobManager.dismissCurrentJob()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.black.opacity(0.75))
+                        .padding(5)
+                        .background(Color.black.opacity(0.14), in: Circle())
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(accentGold, in: Capsule())
+            .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+        } else {
+            VStack(spacing: 5) {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .tint(accentGold)
+                        .scaleEffect(0.72)
+                    Text("BG Stitch \(Int(job.progress * 100))% · \(job.stageText)")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                ProgressView(value: job.progress)
+                    .progressViewStyle(.linear)
+                    .tint(accentGold)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(accentGold.opacity(0.45), lineWidth: 0.9)
+            )
+        }
+    }
+
+    // MARK: - Foreground Stitch Overlay (with Minimize to Background button!)
+    private func foregroundStitchOverlay(job: StitchJob) -> some View {
+        ZStack {
+            Color.black.opacity(0.86).ignoresSafeArea()
+            VStack(spacing: 14) {
+                ProgressView(value: job.progress)
+                    .progressViewStyle(.linear)
+                    .tint(accentGold)
+                    .frame(width: 230)
+
+                Text(job.stageText)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+
+                Text("\(Int(job.progress * 100))% · OpenCV AutoStitch · \(job.resolutionLabel)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.6))
+
+                if let err = job.errorMessage {
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .multilineTextAlignment(.center)
+                    Button("Close") {
+                        jobManager.dismissCurrentJob()
+                    }
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 8)
+                    .background(accentGold, in: Capsule())
+                } else {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.22)) {
+                            jobManager.minimizeCurrentJob()
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.down.right.and.arrow.up.left")
+                            Text("Minimize to Background")
+                        }
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(accentGold)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .background(accentGold.opacity(0.16), in: Capsule())
+                        .overlay(Capsule().stroke(accentGold.opacity(0.5), lineWidth: 0.9))
+                    }
+                    .padding(.top, 4)
+                }
+            }
+            .padding(26)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }
+    }
+
     private var smartTelemetryPill: some View {
         HStack(spacing: 8) {
             if isTooShakyWarning {
                 Image(systemName: "hand.raised.fill")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(.black)
-                Text("MOTION BLUR · HOLD STILL (\(camera.shutterLabel))")
+                Text("SHAKY · FAST SHUTTER (\(camera.shutterLabel))")
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .foregroundStyle(.black)
             } else if motion.isNodalDrifting && !shots.isEmpty {
@@ -226,13 +369,13 @@ struct CaptureView: View {
                 Circle()
                     .fill(camera.isLowShutterSpeed ? warnAmber : Color.green.opacity(0.85))
                     .frame(width: 6, height: 6)
-                Text("\(camera.shutterLabel) · \(camera.activeFPS)fps · \(settings.engine.shortTag)")
+                Text("\(camera.shutterLabel) · \(camera.activeFPS)fps")
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.88))
-                if camera.isLowShutterSpeed {
-                    Text("· LOW LIGHT")
+                if settings.adaptiveNightFusion {
+                    Text("· \(liveAdaptiveBadge)")
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundStyle(warnAmber)
+                        .foregroundStyle(accentGold)
                 }
             }
         }
@@ -247,10 +390,10 @@ struct CaptureView: View {
 
     private var statusLine: String {
         if camera.isCapturing {
-            return hdrMode == .bracket3 ? "HOLD STILL · CAPTURING EDR BRACKET" : "HOLD STILL · CAPTURING"
+            return settings.adaptiveNightFusion ? "HOLD STILL · MULTI-FRAME FUSION" : "HOLD STILL · CAPTURING"
         }
         if isTooShakyWarning {
-            return "Slow shutter (\(camera.shutterLabel)) · Hold phone steady to auto-capture"
+            return "Camera shaking · Using fast shutter to prevent blur"
         }
         let remaining = targets.filter { !$0.isCaptured }.count
         if shots.isEmpty {
@@ -259,7 +402,7 @@ struct CaptureView: View {
         if remaining == 0 {
             return "All targets captured · Tap ✓ to stitch"
         }
-        return "\(capturedCount) of \(totalTargets) captured · Tap ✓ anytime to finish"
+        return "\(capturedCount) of \(totalTargets) captured · Tap ✓ to stitch or ✕ to clear"
     }
 
     private var topGlassBar: some View {
@@ -333,7 +476,7 @@ struct CaptureView: View {
             Button {
                 resetSession()
             } label: {
-                Image(systemName: shots.isEmpty ? "scope" : "arrow.counterclockwise")
+                Image(systemName: "scope")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.85))
                     .frame(width: 28, height: 28)
@@ -359,7 +502,7 @@ struct CaptureView: View {
                 let selected = camera.currentLens == lens
                 Button {
                     guard shots.isEmpty else {
-                        showToast("Reset to switch lens")
+                        showToast("Tap red ✕ to clear before switching lens")
                         return
                     }
                     guard !selected else { return }
@@ -387,7 +530,7 @@ struct CaptureView: View {
                 let selected = captureMode == mode
                 Button {
                     guard shots.isEmpty else {
-                        showToast("Reset to change mode")
+                        showToast("Tap red ✕ to clear before changing mode")
                         return
                     }
                     captureMode = mode
@@ -403,35 +546,39 @@ struct CaptureView: View {
     }
 
     private var bottomDeck: some View {
-        HStack {
-            Button {
-                showGallery = true
-            } label: {
-                Group {
-                    if let thumb = lastThumbnail {
-                        Image(uiImage: thumb)
-                            .resizable()
-                            .allowedDynamicRange(.high)
-                            .scaledToFill()
-                    } else {
-                        ZStack {
-                            Color.white.opacity(0.12)
-                            Image(systemName: "photo.on.rectangle")
-                                .font(.system(size: 17, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.85))
+        HStack(spacing: 0) {
+            // Left: Library thumbnail
+            HStack {
+                Button {
+                    showGallery = true
+                } label: {
+                    Group {
+                        if let thumb = lastThumbnail {
+                            Image(uiImage: thumb)
+                                .resizable()
+                                .allowedDynamicRange(.high)
+                                .scaledToFill()
+                        } else {
+                            ZStack {
+                                Color.white.opacity(0.12)
+                                Image(systemName: "photo.on.rectangle")
+                                    .font(.system(size: 17, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.85))
+                            }
                         }
                     }
+                    .frame(width: 46, height: 46)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(Color.white.opacity(0.28), lineWidth: 1)
+                    )
                 }
-                .frame(width: 46, height: 46)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(Color.white.opacity(0.28), lineWidth: 1)
-                )
+                Spacer(minLength: 0)
             }
+            .frame(maxWidth: .infinity)
 
-            Spacer()
-
+            // Center: Pure Auto-Capture Progress Ring / Gold Checkmark to Stitch
             if shots.count >= 2 {
                 Button {
                     finishAndStitch()
@@ -453,7 +600,7 @@ struct CaptureView: View {
                             .foregroundStyle(.black)
                     }
                 }
-                .disabled(camera.isCapturing || isStitching)
+                .disabled(camera.isCapturing)
             } else {
                 ZStack {
                     Circle()
@@ -476,41 +623,42 @@ struct CaptureView: View {
                 }
             }
 
-            Spacer()
+            // Right of Capture Button: Red Clear-All Cross (✕) + Undo Last Shot
+            HStack(spacing: 10) {
+                Spacer(minLength: 0)
 
-            Button {
-                undoLastShot()
-            } label: {
-                Image(systemName: "arrow.uturn.backward")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(shots.isEmpty ? .white.opacity(0.22) : .white.opacity(0.9))
-                    .frame(width: 46, height: 46)
-                    .background(.white.opacity(shots.isEmpty ? 0.06 : 0.14), in: Circle())
+                // Red Cross Button: Clears ALL captured shots & restarts from 0!
+                Button {
+                    hapticMedium.impactOccurred()
+                    resetSession()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(shots.isEmpty ? .white.opacity(0.25) : .white)
+                        .frame(width: 44, height: 44)
+                        .background(
+                            shots.isEmpty ? Color.red.opacity(0.18) : Color.red,
+                            in: Circle()
+                        )
+                        .overlay(
+                            Circle().stroke(Color.white.opacity(shots.isEmpty ? 0.08 : 0.25), lineWidth: 1)
+                        )
+                }
+                .disabled(shots.isEmpty || camera.isCapturing)
+
+                // Undo Last Shot
+                Button {
+                    undoLastShot()
+                } label: {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(shots.isEmpty ? .white.opacity(0.22) : .white.opacity(0.9))
+                        .frame(width: 38, height: 38)
+                        .background(.white.opacity(shots.isEmpty ? 0.06 : 0.14), in: Circle())
+                }
+                .disabled(shots.isEmpty || camera.isCapturing)
             }
-            .disabled(shots.isEmpty || camera.isCapturing)
-        }
-    }
-
-    private var stitchingOverlay: some View {
-        ZStack {
-            Color.black.opacity(0.88).ignoresSafeArea()
-            VStack(spacing: 14) {
-                ProgressView(value: stitchProgress)
-                    .progressViewStyle(.linear)
-                    .tint(accentGold)
-                    .frame(width: 230)
-
-                Text(stitchStageText)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .multilineTextAlignment(.center)
-
-                Text("\(Int(stitchProgress * 100))% · \(settings.engine.title) · \(resolution.width)×\(resolution.height)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.6))
-            }
-            .padding(26)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .frame(maxWidth: .infinity)
         }
     }
 
@@ -521,7 +669,11 @@ struct CaptureView: View {
             return
         }
 
-        guard !camera.isCapturing, !isStitching, !targets.isEmpty else {
+        let plan = settings.adaptiveCapturePlan(angularSpeed: motion.angularSpeed)
+        liveAdaptiveBadge = plan.badge
+
+        let hasBlockingModal = (jobManager.currentJob != nil && !(jobManager.currentJob?.isMinimized ?? true))
+        guard !camera.isCapturing, !hasBlockingModal, !targets.isEmpty else {
             holdProgress = 0
             isTooShakyWarning = false
             return
@@ -539,27 +691,28 @@ struct CaptureView: View {
             }
         }
 
-        let slowShutter = camera.isLowShutterSpeed
-        let maxAllowedSpeed: Float = slowShutter ? 0.14 : 0.36
-        let requiredHoldSec: CGFloat = slowShutter ? 0.62 : 0.34
-
         let inTargetZone = bestAngle < 3.6
         if inTargetZone, let tid = bestID {
-            if motion.angularSpeed > maxAllowedSpeed {
+            // If hand is wildly moving (> 0.42 rad/s), pause briefly; otherwise adapt shutter/burst automatically!
+            if motion.angularSpeed > 0.42 {
                 isTooShakyWarning = true
-                holdProgress = max(0, holdProgress - dt * 2.5)
+                holdProgress = max(0, holdProgress - dt * 2.0)
                 lockedTargetID = tid
             } else {
-                isTooShakyWarning = false
+                isTooShakyWarning = plan.isShaky
                 if lockedTargetID != tid {
                     lockedTargetID = tid
                     holdProgress = 0
                     hapticLight.impactOccurred()
                 }
-                holdProgress = min(1.0, holdProgress + dt / requiredHoldSec)
+                holdProgress = min(1.0, holdProgress + dt / plan.holdSeconds)
                 if holdProgress >= 1.0 {
                     holdProgress = 0
-                    captureCurrentFrame(targetID: tid)
+                    captureCurrentFrame(
+                        targetID: tid,
+                        burstFrames: plan.burstFrames,
+                        isShaky: plan.isShaky
+                    )
                 }
             }
         } else {
@@ -569,7 +722,7 @@ struct CaptureView: View {
         }
     }
 
-    private func captureCurrentFrame(targetID: Int) {
+    private func captureCurrentFrame(targetID: Int, burstFrames: Int, isShaky: Bool) {
         guard !camera.isCapturing else { return }
 
         let snapshotBasis = motion.basis
@@ -583,7 +736,7 @@ struct CaptureView: View {
             withAnimation(.easeOut(duration: 0.16)) { flashOpacity = 0 }
         }
 
-        camera.capturePhoto(hdrMode: mode) { buffer in
+        camera.capturePhoto(hdrMode: mode, burstFrames: burstFrames, isShaky: isShaky) { buffer in
             guard let buf = buffer else { return }
 
             let shot = CapturedShot(
@@ -628,7 +781,7 @@ struct CaptureView: View {
         motion.resetNodalAnchor()
         camera.setExposureAndWBLock(false)
         regenerateTargets()
-        showToast(wasEmpty ? "Recentered" : "Session reset")
+        showToast(wasEmpty ? "Recentered" : "Cleared all shots · Ready to start fresh")
     }
 
     private func regenerateTargets() {
@@ -650,64 +803,33 @@ struct CaptureView: View {
 
     private func finishAndStitch() {
         guard !shots.isEmpty else { return }
-        let chosenEngine = settings.engine
+        let captured = shots
+        let startMinimized = settings.backgroundProcessing
 
-        if !chosenEngine.isReadyToUse {
-            showToast("Download \(chosenEngine.title) in Settings first")
-            showSettings = true
-            return
+        jobManager.enqueue(
+            shots: captured,
+            captureMode: captureMode,
+            hdrMode: hdrMode,
+            resolution: resolution,
+            saveRaw: settings.saveRawSessions,
+            startMinimized: startMinimized
+        ) { res in
+            self.lastThumbnail = res.edrImage
         }
 
-        isStitching = true
-        stitchProgress = 0
-        let shouldSaveRaw = settings.saveRawSessions
-        stitchStageText = shouldSaveRaw ? "Saving raw EDR sequence…" : "Starting \(chosenEngine.title)…"
-
-        let captured = shots
-        let w = resolution.width
-        let h = resolution.height
-        let mode = captureMode
-        let hdr = hdrMode
-        let resOpt = resolution
-
-        Task {
-            if shouldSaveRaw {
-                await Task.detached(priority: .userInitiated) {
-                    RawSessionStore.saveSession(
-                        shots: captured,
-                        captureMode: mode,
-                        hdrMode: hdr,
-                        resolution: resOpt
-                    )
-                }.value
-            }
-
-            let result = await SphereStitcher.stitch(
-                shots: captured,
-                outputWidth: w,
-                outputHeight: h,
-                engine: chosenEngine
-            ) { pct, stage in
-                stitchProgress = pct
-                stitchStageText = stage
-            }
-
-            await MainActor.run {
-                isStitching = false
-                if let res = result {
-                    lastThumbnail = res.edrImage
-                    stitchedResult = res
-                    showToast(res.diagnosticSummary)
-                } else {
-                    showToast(SphereStitcher.lastErrorMessage ?? "Stitching failed")
-                }
-            }
+        if startMinimized {
+            // Immediately free the camera so user can start a new PhotoSphere while stitching runs in background!
+            shots.removeAll()
+            motion.resetNodalAnchor()
+            camera.setExposureAndWBLock(false)
+            regenerateTargets()
+            showToast("Stitching in background · Camera ready")
         }
     }
 
     private func showToast(_ text: String) {
         withAnimation(.easeInOut(duration: 0.18)) { toastText = text }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
             if toastText == text {
                 withAnimation(.easeInOut(duration: 0.2)) { toastText = nil }
             }

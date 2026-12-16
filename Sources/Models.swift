@@ -6,81 +6,21 @@ import SwiftUI
 
 enum StitchingEngine: String, CaseIterable, Identifiable, Codable {
     case opencvAutoStitch = "autostitch"
-    case superpointAI = "superpoint"
-    case diskAI = "disk"
-    case visionEDR = "vision"
 
     var id: String { rawValue }
 
-    var title: String {
-        switch self {
-        case .opencvAutoStitch: return "OpenCV AutoStitch"
-        case .superpointAI: return "SuperPoint + LightGlue"
-        case .diskAI: return "DISK + LightGlue RGB"
-        case .visionEDR: return "Vision EDR Pro"
-        }
-    }
-
-    var shortTag: String {
-        switch self {
-        case .opencvAutoStitch: return "AutoStitch"
-        case .superpointAI: return "SuperPoint"
-        case .diskAI: return "DISK"
-        case .visionEDR: return "VisionEDR"
-        }
-    }
-
-    var badge: String {
-        switch self {
-        case .opencvAutoStitch: return "BUILT-IN · C++"
-        case .superpointAI: return "ONNX AI · 51 MB"
-        case .diskAI: return "ONNX RGB · 50 MB"
-        case .visionEDR: return "BUILT-IN · EDR"
-        }
-    }
-
+    var title: String { "OpenCV AutoStitch" }
+    var shortTag: String { "AutoStitch" }
+    var badge: String { "BUILT-IN · C++" }
     var subtitle: String {
-        switch self {
-        case .opencvAutoStitch:
-            return "Full OpenCV 5.1 cv::Stitcher on raw photos: Global 3D Bundle Adjustment, Wave Correction, Max-Flow GraphCut & Multi-Band"
-        case .superpointAI:
-            return "Downloadable ETHz LightGlue Transformer + SuperPoint neural matcher -> SVD 3D Rotation + 6-Band Linear EDR"
-        case .diskAI:
-            return "Downloadable 3-channel RGB DISK neural keypoints + LightGlue Transformer -> SVD 3D Rotation + 6-Band Linear EDR"
-        case .visionEDR:
-            return "Rigid 3-DoF spherical alignment (zero wavy distortion) + C++ Edge-Aware Graph-Cut + 6-Band Linear EDR"
-        }
+        "Full OpenCV 5.1 cv::Stitcher on raw photos: Global 3D Bundle Adjustment, Wave Correction, Max-Flow GraphCut & Multi-Band"
     }
-
-    var iconName: String {
-        switch self {
-        case .opencvAutoStitch: return "pano.fill"
-        case .superpointAI: return "brain.head.profile"
-        case .diskAI: return "sparkles"
-        case .visionEDR: return "cube.transparent"
-        }
-    }
-
-    var requiredModel: OfflineAIModel? {
-        switch self {
-        case .superpointAI: return .superpointLightGlue
-        case .diskAI: return .diskLightGlue
-        case .opencvAutoStitch, .visionEDR: return nil
-        }
-    }
-
-    var isReadyToUse: Bool {
-        guard let model = requiredModel else { return true }
-        return model.isDownloaded
-    }
+    var iconName: String { "pano.fill" }
 }
 
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
 
-    @AppStorage("spherehdr_stitch_engine_v7") var engineRaw: String = StitchingEngine.opencvAutoStitch.rawValue {
-        willSet { objectWillChange.send() }
-    }
     @AppStorage("spherehdr_save_raw_sessions") var saveRawSessions: Bool = true {
         willSet { objectWillChange.send() }
     }
@@ -90,10 +30,48 @@ final class AppSettings: ObservableObject {
     @AppStorage("spherehdr_silent_shutter") var silentShutter: Bool = true {
         willSet { objectWillChange.send() }
     }
+    /// Adaptive Night-Mode Multi-Frame Fusion: automatically blends multiple frames when steady, shoots fast when shaky.
+    @AppStorage("spherehdr_adaptive_night_fusion") var adaptiveNightFusion: Bool = true {
+        willSet { objectWillChange.send() }
+    }
+    /// 0.0 = Fast Capture, 0.5 = Balanced, 1.0 = Max Quality / Ultra-Still Multi-Frame Fusion
+    @AppStorage("spherehdr_capture_quality") var captureQuality: Double = 0.65 {
+        willSet { objectWillChange.send() }
+    }
 
-    var engine: StitchingEngine {
-        get { StitchingEngine(rawValue: engineRaw) ?? .opencvAutoStitch }
-        set { engineRaw = newValue.rawValue }
+    var engine: StitchingEngine { .opencvAutoStitch }
+
+    var qualityTierLabel: String {
+        if captureQuality < 0.34 { return "Fast" }
+        if captureQuality < 0.68 { return "Balanced" }
+        return "Max Detail"
+    }
+
+    /// Computes how many frames to blend and how long to wait for stillness given current live gyro speed.
+    func adaptiveCapturePlan(angularSpeed: Float) -> (burstFrames: Int, holdSeconds: CGFloat, isShaky: Bool, badge: String) {
+        let q = max(0.0, min(1.0, captureQuality))
+        guard adaptiveNightFusion else {
+            let hold = CGFloat(0.28 + q * 0.32)
+            return (1, hold, angularSpeed > 0.32, "STANDARD")
+        }
+
+        // Dynamic stability tiers:
+        // Rock-solid (<= 0.05 rad/s): Night-Mode multi-frame fusion (2..4 frames based on quality slider)
+        // Steady (0.05..0.14 rad/s): Quick multi-frame fusion (2..3 frames)
+        // Shaky (> 0.14 rad/s): Fast single capture (no slow shutter wait, prevents motion blur!)
+        if angularSpeed <= 0.05 {
+            let frames = q >= 0.68 ? 4 : (q >= 0.34 ? 3 : 2)
+            let hold = CGFloat(0.30 + q * 0.55)
+            return (frames, hold, false, "STILL · \(frames)× FUSION")
+        } else if angularSpeed <= 0.14 {
+            let frames = q >= 0.55 ? 3 : 2
+            let hold = CGFloat(0.28 + q * 0.38)
+            return (frames, hold, false, "STEADY · \(frames)×")
+        } else {
+            // Shaky hand: do NOT wait long or drag shutter — shoot fast!
+            let hold = CGFloat(0.22 + q * 0.12)
+            return (1, hold, true, "SHAKY · FAST 1×")
+        }
     }
 }
 
@@ -227,31 +205,6 @@ struct CameraBasis: Codable, Equatable {
     var yaw: Float { atan2(forward.x, forward.y) }
     var pitch: Float { asin(max(-1.0, min(1.0, forward.z))) }
     var roll: Float { atan2(right.z, up.z) }
-
-    func adjusted(deltaYaw: Float, deltaPitch: Float, deltaRoll: Float = 0) -> CameraBasis {
-        let cy = cos(deltaYaw), sy = sin(deltaYaw)
-        func rotZ(_ v: SIMD3<Float>) -> SIMD3<Float> {
-            SIMD3<Float>(v.x * cy + v.y * sy, -v.x * sy + v.y * cy, v.z)
-        }
-        var r = rotZ(right)
-        var u = rotZ(up)
-        var f = rotZ(forward)
-
-        let cp = cos(deltaPitch), sp = sin(deltaPitch)
-        f = simd_normalize(f * cp + u * sp)
-        u = simd_normalize(simd_cross(r, f))
-        r = simd_normalize(simd_cross(f, u))
-
-        if abs(deltaRoll) > 0.0001 {
-            let cr = cos(deltaRoll), sr = sin(deltaRoll)
-            let r2 = simd_normalize(r * cr + u * sr)
-            let u2 = simd_normalize(simd_cross(r2, f))
-            r = r2
-            u = u2
-        }
-
-        return CameraBasis(right: r, up: u, forward: f)
-    }
 }
 
 struct SphereTarget: Identifiable, Equatable {

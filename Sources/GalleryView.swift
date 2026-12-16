@@ -2,6 +2,7 @@ import SwiftUI
 
 struct GalleryView: View {
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var jobManager = StitchJobManager.shared
 
     enum LibraryTab: String, CaseIterable {
         case stitched = "Stitched"
@@ -29,6 +30,29 @@ struct GalleryView: View {
                 Color(red: 0.04, green: 0.05, blue: 0.08).ignoresSafeArea()
 
                 VStack(spacing: 0) {
+                    if let job = jobManager.currentJob, !job.isCompleted {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                                .tint(accentGold)
+                                .scaleEffect(0.8)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Background Stitching · \(Int(job.progress * 100))%")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(accentGold)
+                                Text(job.stageText)
+                                    .font(.caption2)
+                                    .foregroundStyle(.white.opacity(0.7))
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(accentGold.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                    }
+
                     Picker("Library Section", selection: $selectedTab) {
                         Text("Stitched (\(items.count))").tag(LibraryTab.stitched)
                         Text("Raw (\(rawSessions.count))").tag(LibraryTab.raw)
@@ -73,6 +97,9 @@ struct GalleryView: View {
                 }
             }
             .onAppear { reload() }
+            .onChange(of: jobManager.currentJob?.isCompleted) { _, done in
+                if done == true { reload() }
+            }
             .fullScreenCover(item: $viewerPayload) { payload in
                 SphereViewer360Sheet(
                     edrImage: payload.image,
@@ -142,7 +169,7 @@ struct GalleryView: View {
                 Text("No Raw Sequences Saved")
                     .font(.headline)
                     .foregroundStyle(.white)
-                Text("When you capture a PhotoSphere, its raw linear EDR frames are saved here so you can test OpenCV AutoStitch, SuperPoint+LightGlue, DISK+LightGlue, and Vision EDR anytime without re-shooting.")
+                Text("Saved raw linear EDR sequences let you re-stitch with OpenCV AutoStitch at 4K or 6K anytime.")
                     .font(.subheadline)
                     .foregroundStyle(.white.opacity(0.6))
                     .multilineTextAlignment(.center)
@@ -187,7 +214,7 @@ struct GalleryView: View {
     }
 }
 
-// MARK: - Stitched PhotoSphere Card (Overlap-Proof Width-Constrained Container!)
+// MARK: - Stitched PhotoSphere Card
 private struct SphereThumbnailCard: View {
     let item: SavedSphereItem
     let accentGold: Color
@@ -342,11 +369,9 @@ private struct RawSessionCard: View {
     }
 }
 
-// MARK: - Re-Stitch Studio Sheet (Run Any of 4 Engines or Compare All Ready Engines on Saved Raw Data!)
+// MARK: - Re-Stitch Sheet (OpenCV AutoStitch 4K / 6K)
 private struct RawRestitchSheet: View {
     @Environment(\.dismiss) private var dismiss
-    @ObservedObject private var modelManager = AIModelManager.shared
-
     let session: RawCaptureSession
     let onFinishedSingle: (StitchedResult) -> Void
 
@@ -354,14 +379,9 @@ private struct RawRestitchSheet: View {
     @State private var isRunning = false
     @State private var progress: Double = 0
     @State private var statusText: String = ""
-    @State private var batchDoneMessage: String?
+    @State private var errorMessage: String?
 
     private let accentGold = Color(red: 1.0, green: 0.84, blue: 0.04)
-
-    private var readyEngines: [StitchingEngine] {
-        _ = modelManager.revision
-        return StitchingEngine.allCases.filter { $0.isReadyToUse }
-    }
 
     var body: some View {
         NavigationStack {
@@ -406,77 +426,12 @@ private struct RawRestitchSheet: View {
                         .padding(14)
                         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("RE-STITCH WITH ENGINE")
-                                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.55))
-                                .padding(.horizontal, 4)
-
-                            ForEach(StitchingEngine.allCases) { engine in
-                                let ready = engine.isReadyToUse
-                                let reqModel = engine.requiredModel
-                                let isDownloading = reqModel.map { modelManager.activeDownloads.contains($0) } ?? false
-                                let dlPct = reqModel.flatMap { modelManager.downloadProgress[$0] } ?? 0
-
-                                Button {
-                                    if ready {
-                                        runSingle(engine: engine)
-                                    } else if let m = reqModel, !isDownloading {
-                                        modelManager.startDownload(m)
-                                    }
-                                } label: {
-                                    HStack(spacing: 12) {
-                                        Image(systemName: engine.iconName)
-                                            .font(.system(size: 17, weight: .medium))
-                                            .foregroundStyle(ready ? accentGold : .white.opacity(0.45))
-                                            .frame(width: 34, height: 34)
-                                            .background(
-                                                (ready ? accentGold.opacity(0.14) : Color.white.opacity(0.08)),
-                                                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                            )
-
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            HStack(spacing: 6) {
-                                                Text(engine.title)
-                                                    .font(.subheadline.weight(.semibold))
-                                                    .foregroundStyle(.white)
-                                                Text(ready ? engine.badge : (isDownloading ? "\(Int(dlPct * 100))%" : "DOWNLOAD"))
-                                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                                                    .foregroundStyle(ready ? accentGold : .black)
-                                                    .padding(.horizontal, 6)
-                                                    .padding(.vertical, 2)
-                                                    .background(ready ? accentGold.opacity(0.16) : accentGold, in: Capsule())
-                                            }
-                                            Text(engine.subtitle)
-                                                .font(.caption2)
-                                                .foregroundStyle(.white.opacity(0.58))
-                                                .multilineTextAlignment(.leading)
-
-                                            if isDownloading {
-                                                ProgressView(value: dlPct)
-                                                    .tint(accentGold)
-                                                    .padding(.top, 2)
-                                            }
-                                        }
-                                        Spacer()
-                                        Image(systemName: ready ? "play.fill" : (isDownloading ? "arrow.down.circle" : "icloud.and.arrow.down"))
-                                            .font(.caption)
-                                            .foregroundStyle(accentGold)
-                                    }
-                                    .padding(14)
-                                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(isRunning)
-                            }
-                        }
-
                         Button {
-                            runAllReadyEngines()
+                            runAutoStitch()
                         } label: {
                             HStack(spacing: 8) {
-                                Image(systemName: "sparkles.rectangle.stack.fill")
-                                Text("Compare All \(readyEngines.count) Ready Engines")
+                                Image(systemName: "pano.fill")
+                                Text("Re-Stitch with OpenCV AutoStitch (\(resolution.rawValue))")
                                     .font(.subheadline.weight(.bold))
                             }
                             .foregroundStyle(.black)
@@ -484,15 +439,14 @@ private struct RawRestitchSheet: View {
                             .padding(.vertical, 14)
                             .background(accentGold, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         }
-                        .disabled(isRunning || readyEngines.isEmpty)
+                        .disabled(isRunning)
 
-                        if let msg = batchDoneMessage {
-                            Text(msg)
+                        if let err = errorMessage {
+                            Text(err)
                                 .font(.caption.weight(.medium))
-                                .foregroundStyle(accentGold)
+                                .foregroundStyle(.red)
                                 .frame(maxWidth: .infinity, alignment: .center)
                                 .multilineTextAlignment(.center)
-                                .padding(.top, 4)
                         }
                     }
                     .padding(16)
@@ -529,11 +483,11 @@ private struct RawRestitchSheet: View {
         }
     }
 
-    private func runSingle(engine: StitchingEngine) {
+    private func runAutoStitch() {
         guard !isRunning else { return }
         isRunning = true
         progress = 0.02
-        batchDoneMessage = nil
+        errorMessage = nil
         statusText = "Loading \(session.frames.count) raw EDR frames…"
 
         let w = resolution.width
@@ -547,7 +501,7 @@ private struct RawRestitchSheet: View {
             guard !shots.isEmpty else {
                 await MainActor.run {
                     isRunning = false
-                    batchDoneMessage = "Failed to load raw frames."
+                    errorMessage = "Failed to load raw frames."
                 }
                 return
             }
@@ -556,11 +510,11 @@ private struct RawRestitchSheet: View {
                 shots: shots,
                 outputWidth: w,
                 outputHeight: h,
-                engine: engine,
+                engine: .opencvAutoStitch,
                 saveToPhotos: false
             ) { pct, stage in
                 self.progress = pct
-                self.statusText = "[\(engine.title)] \(stage)"
+                self.statusText = stage
             }
 
             await MainActor.run {
@@ -569,60 +523,8 @@ private struct RawRestitchSheet: View {
                     dismiss()
                     onFinishedSingle(res)
                 } else {
-                    batchDoneMessage = SphereStitcher.lastErrorMessage ?? "Stitching failed with \(engine.title)."
+                    errorMessage = SphereStitcher.lastErrorMessage ?? "OpenCV AutoStitch failed."
                 }
-            }
-        }
-    }
-
-    private func runAllReadyEngines() {
-        let engines = readyEngines
-        guard !isRunning, !engines.isEmpty else { return }
-        isRunning = true
-        progress = 0.02
-        batchDoneMessage = nil
-        statusText = "Loading \(session.frames.count) raw EDR frames…"
-
-        let w = resolution.width
-        let h = resolution.height
-
-        Task {
-            let shots = await Task.detached(priority: .userInitiated) {
-                RawSessionStore.loadShots(from: session)
-            }.value
-
-            guard !shots.isEmpty else {
-                await MainActor.run {
-                    isRunning = false
-                    batchDoneMessage = "Failed to load raw frames."
-                }
-                return
-            }
-
-            var summaryParts: [String] = []
-            for (idx, engine) in engines.enumerated() {
-                let base = Double(idx) / Double(engines.count)
-                let span = 1.0 / Double(engines.count)
-                let res = await SphereStitcher.stitch(
-                    shots: shots,
-                    outputWidth: w,
-                    outputHeight: h,
-                    engine: engine,
-                    saveToPhotos: false
-                ) { pct, stage in
-                    self.progress = base + pct * span
-                    self.statusText = "(\(idx + 1)/\(engines.count)) \(engine.title): \(stage)"
-                }
-                if let r = res {
-                    summaryParts.append("\(engine.shortTag) \(String(format: "%.1fs", r.elapsedSeconds))")
-                } else {
-                    summaryParts.append("\(engine.shortTag) FAILED")
-                }
-            }
-
-            await MainActor.run {
-                isRunning = false
-                batchDoneMessage = "Saved to Stitched Library: \(summaryParts.joined(separator: " · "))"
             }
         }
     }

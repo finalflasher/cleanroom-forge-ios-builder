@@ -3,44 +3,40 @@ options:
   bundleIdPrefix: com.finalflasher
   deploymentTarget:
     iOS: "17.0"
-  xcodeVersion: "16.0"
-
+  xcodeVersion: "15.4"
 packages:
   OpenCV:
     url: https://github.com/yeatse/opencv-spm.git
-    from: "5.1.0"
-  ORTPackage:
-    path: LocalPackages/ORTPackage
-
+    from: 5.1.0
 targets:
   SphereHDR:
     type: application
     platform: iOS
-    deploymentTarget: "17.0"
     sources:
       - path: Sources
       - path: Assets.xcassets
     dependencies:
       - package: OpenCV
         product: OpenCV-NoDNN
-      - package: ORTPackage
-        product: ORTPackage
+    info:
+      path: Info.plist
     settings:
       base:
-        PRODUCT_NAME: SphereHDR
         PRODUCT_BUNDLE_IDENTIFIER: com.finalflasher.spherehdr
-        MARKETING_VERSION: "7.0.0"
-        CURRENT_PROJECT_VERSION: "8"
-        SWIFT_VERSION: "5.0"
-        SWIFT_OBJC_BRIDGING_HEADER: Sources/SphereHDR-Bridging-Header.h
-        CLANG_CXX_LANGUAGE_STANDARD: "gnu++17"
-        CLANG_CXX_LIBRARY: "libc++"
-        TARGETED_DEVICE_FAMILY: "1"
-        SUPPORTS_MACCATALYST: NO
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        GENERATE_INFOPLIST_FILE: NO
+        PRODUCT_NAME: SphereHDR
         INFOPLIST_FILE: Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        MARKETING_VERSION: "8.0.0"
+        CURRENT_PROJECT_VERSION: "9"
+        SWIFT_VERSION: "5.9"
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/SphereHDR-Bridging-Header.h
+        CLANG_CXX_LANGUAGE_STANDARD: c++17
+        CLANG_CXX_LIBRARY: libc++
+        OTHER_LDFLAGS: "$(inherited) -lc++"
+        TARGETED_DEVICE_FAMILY: "1"
+        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGNING_REQUIRED: NO
-        CODE_SIGNING_IDENTITY: ""
+        CODE_SIGN_IDENTITY: ""
         ENABLE_BITCODE: NO
