@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "9.2.0",
+          "buildVersion": "12",
+          "date": "2026-12-16T14:51:24Z",
+          "localizedDescription": "v9.2.0: Gyro-stabilized multi-row stitching (no more tilted photo scrambling), Manual 1st-shot shutter before auto-capture starts, and Dynamic Island live progress fix + tester.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v9.2.0/SphereHDR_v9.2.0.ipa",
+          "size": 3761096,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "9.1.0",
           "buildVersion": "11",
           "date": "2026-12-16T13:39:40Z",
