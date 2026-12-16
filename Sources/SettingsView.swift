@@ -236,6 +236,71 @@ struct SettingsView: View {
 
                 Divider().overlay(settings.dividerColor)
 
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("Dot Lock Trigger Mode")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(settings.primaryText)
+                        Spacer()
+                        Text(settings.dotLockMode.rawValue)
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(settings.accentForeground)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(settings.accentColor, in: Capsule())
+                    }
+
+                    HStack(spacing: 6) {
+                        ForEach(DotLockMode.allCases) { mode in
+                            let selected = settings.dotLockMode == mode
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.16)) {
+                                    settings.dotLockModeRaw = mode.rawValue
+                                }
+                            } label: {
+                                Text(mode.rawValue)
+                                    .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(selected ? settings.accentForeground : settings.primaryText.opacity(0.85))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 9)
+                                    .background(
+                                        selected ? settings.accentColor : settings.elevatedSurface,
+                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    HStack {
+                        Text("Dot Lock Timing")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(settings.primaryText)
+                        Spacer()
+                        Text(String(format: "%.1fs", settings.dotLockDuration))
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .foregroundStyle(settings.accentForeground)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(settings.accentColor, in: Capsule())
+                    }
+                    .padding(.top, 4)
+
+                    Slider(value: $settings.dotLockDuration, in: 0.5...2.5, step: 0.1)
+                        .tint(settings.accentColor)
+
+                    Text(
+                        settings.dotLockMode == .autoGreen
+                            ? "Auto (Green): Waits until your hand reaches GREEN stability before filling the ring — prevents shaky shots."
+                            : "Manual: Fills the capture ring over your chosen duration (\(String(format: "%.1fs", settings.dotLockDuration))) once aligned on a dot."
+                    )
+                        .font(.caption)
+                        .foregroundStyle(settings.secondaryText)
+                }
+                .padding(14)
+
+                Divider().overlay(settings.dividerColor)
+
                 Toggle(isOn: $settings.tagGPSLocation) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("GPS Location Tagging")
@@ -682,7 +747,7 @@ struct SettingsView: View {
 
     private var footerView: some View {
         VStack(spacing: 3) {
-            Text("SphereHDR v11.2.0 · True EDR Gain Map + BG Lock")
+            Text("SphereHDR v11.3.0 · True EDR Gain Map + BG Lock")
                 .font(.caption2.monospaced())
                 .foregroundStyle(settings.secondaryText.opacity(0.75))
         }

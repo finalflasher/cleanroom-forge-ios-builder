@@ -3,20 +3,59 @@ import SwiftUI
 import ActivityKit
 import CoreLocation
 import UIKit
+import UserNotifications
 
 struct StitchJob: Identifiable {
-    let id = UUID()
+    let id: UUID
     let frameCount: Int
     let resolutionLabel: String
     var progress: Double = 0
     var stageText: String = "Preparing frames…"
     var isMinimized: Bool
     var isCompleted: Bool = false
+    var isPaused: Bool = false
     var result: StitchedResult?
     var errorMessage: String?
+
+    init(
+        id: UUID = UUID(),
+        frameCount: Int,
+        resolutionLabel: String,
+        progress: Double = 0,
+        stageText: String = "Preparing frames…",
+        isMinimized: Bool,
+        isCompleted: Bool = false,
+        isPaused: Bool = false
+    ) {
+        self.id = id
+        self.frameCount = frameCount
+        self.resolutionLabel = resolutionLabel
+        self.progress = progress
+        self.stageText = stageText
+        self.isMinimized = isMinimized
+        self.isCompleted = isCompleted
+        self.isPaused = isPaused
+    }
 }
 
-/// Manages non-blocking background stitching, Batch Raw Re-Stitch Queue & Apple Timer-style Dynamic Island!
+/// Disk-persisted FIFO queue item so multiple sequences NEVER run concurrently and survive iOS lock-screen suspension!
+private struct DiskQueuedStitchItem: Codable, Identifiable {
+    let id: UUID
+    let createdAt: Date
+    let frameCount: Int
+    let resolutionRaw: String
+    let captureModeRaw: String
+    let hdrModeRaw: String
+    let saveRaw: Bool
+    let startMinimized: Bool
+    let latitude: Double?
+    let longitude: Double?
+    let altitude: Double?
+    let frames: [RawFrameMeta]
+}
+
+/// Manages strictly sequential FIFO disk-backed stitching, Lock Screen background execution + Pause/Auto-Resume,
+/// Batch Raw Re-Stitch Queue, and Apple Timer-style Dynamic Island!
 @MainActor
 final class StitchJobManager: ObservableObject {
     static let shared = StitchJobManager()
@@ -26,17 +65,70 @@ final class StitchJobManager: ObservableObject {
     @Published var isLiveActivityActive: Bool = false
     @Published var liveActivityDiagnostic: String = ""
     @Published var batchRemainingCount: Int = 0
+    @Published var queuedJobCount: Int = 0
 
+    private var pendingQueue: [DiskQueuedStitchItem] = []
+    private var isWorkerRunning: Bool = false
+    private var isPausedForBackgroundExpiration: Bool = false
+    private var activeBgTaskID: UIBackgroundTaskIdentifier = .invalid
     private var liveActivity: Activity<StitchActivityAttributes>?
     private var lastLiveActivityUpdate = Date.distantPast
     private var lastLiveStageText: String = ""
 
-    private init() {}
+    private var queueRootURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let dir = base.appendingPathComponent("PendingStitchQueue", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private var queueManifestURL: URL {
+        queueRootURL.appendingPathComponent("queue.json")
+    }
+
+    private init() {
+        loadQueueFromDisk()
+    }
 
     var areLiveActivitiesSupported: Bool {
         ActivityAuthorizationInfo().areActivitiesEnabled
     }
 
+    // MARK: - App Lifecycle Hooks (Background / Lock Screen Pause & Auto-Resume)
+    func handleAppDidEnterBackground() {
+        HDRProcessor.setAppBackgrounded(true)
+        if isWorkerRunning || !pendingQueue.isEmpty {
+            ensureBackgroundTaskActive()
+        }
+    }
+
+    func handleAppDidBecomeActive() {
+        HDRProcessor.setAppBackgrounded(false)
+        if isPausedForBackgroundExpiration {
+            isPausedForBackgroundExpiration = false
+            if currentJob?.isPaused == true {
+                currentJob?.isPaused = false
+                currentJob?.stageText = "Resuming stitching…"
+                updateDynamicIsland(
+                    progress: currentJob?.progress ?? 0.05,
+                    stageText: "Resuming stitching…",
+                    isCompleted: false,
+                    hasError: false,
+                    isPaused: false,
+                    force: true
+                )
+            }
+        }
+        // Auto-resume any disk-persisted jobs that were paused or survived suspension!
+        if !isWorkerRunning {
+            loadQueueFromDisk()
+            if !pendingQueue.isEmpty {
+                processNextInQueue()
+            }
+        }
+    }
+
+    // MARK: - Enqueue New Sequence (Always Disk-Backed & Strictly Sequential FIFO)
     func enqueue(
         shots: [CapturedShot],
         captureMode: CaptureMode,
@@ -47,122 +139,365 @@ final class StitchJobManager: ObservableObject {
         location: CLLocation? = nil,
         onComplete: ((StitchedResult) -> Void)? = nil
     ) {
+        guard !shots.isEmpty else { return }
+        let jobID = UUID()
+        let frameCount = shots.count
         let resLabel = "\(resolution.width)×\(resolution.height)"
-        let initialStage = saveRaw ? "Saving raw EDR frames…" : "Starting Gyro AutoStitch…"
-        let job = StitchJob(
-            frameCount: shots.count,
-            resolutionLabel: resLabel,
-            progress: 0.03,
-            stageText: initialStage,
-            isMinimized: startMinimized
-        )
-        let jobID = job.id
-        currentJob = job
+        let rootDir = queueRootURL
 
-        startDynamicIslandIfEnabled(
-            frameCount: shots.count,
-            resolutionLabel: resLabel,
-            stageText: initialStage
-        )
+        // Request notification authorization gently so pause/complete alerts work when locked
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
 
-        var jobBgID: UIBackgroundTaskIdentifier = .invalid
-        jobBgID = UIApplication.shared.beginBackgroundTask(withName: "SphereHDRJobQueue") {
-            if jobBgID != .invalid {
-                UIApplication.shared.endBackgroundTask(jobBgID)
-                jobBgID = .invalid
-            }
+        // If nothing is currently running, show immediate feedback right away
+        if !isWorkerRunning && currentJob == nil {
+            currentJob = StitchJob(
+                id: jobID,
+                frameCount: frameCount,
+                resolutionLabel: resLabel,
+                progress: 0.02,
+                stageText: "Preparing \(frameCount) frames…",
+                isMinimized: startMinimized
+            )
+            startDynamicIslandIfEnabled(
+                frameCount: frameCount,
+                resolutionLabel: resLabel,
+                stageText: "Preparing \(frameCount) frames…"
+            )
         }
 
-        // Smooth heartbeat ticker so Dynamic Island & Lock Screen visibly climb even during heavy C++ OpenCV steps
-        let ticker = Task { @MainActor in
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 1_200_000_000)
-                guard let cur = self.currentJob, cur.id == jobID, !cur.isCompleted else { break }
-                if cur.progress < 0.84 {
-                    let next = min(0.84, cur.progress + 0.025)
-                    self.currentJob?.progress = next
-                    self.updateDynamicIsland(progress: next, stageText: cur.stageText, isCompleted: false, hasError: false, force: true)
-                }
-            }
-        }
-
+        // Persist frames to disk off-main-thread immediately so RAM is freed and 2nd/3rd sequences NEVER crash!
         Task {
-            defer {
-                ticker.cancel()
-                if jobBgID != .invalid {
-                    let idEnd = jobBgID
-                    Task { @MainActor in UIApplication.shared.endBackgroundTask(idEnd) }
-                }
-            }
-            if saveRaw {
-                await Task.detached(priority: .userInitiated) {
+            let savedItem: DiskQueuedStitchItem? = await Task.detached(priority: .userInitiated) {
+                if saveRaw {
                     RawSessionStore.saveSession(
                         shots: shots,
                         captureMode: captureMode,
                         hdrMode: hdrMode,
                         resolution: resolution
                     )
-                }.value
-            }
-
-            let res = await SphereStitcher.stitch(
-                shots: shots,
-                outputWidth: resolution.width,
-                outputHeight: resolution.height,
-                engine: .opencvAutoStitch,
-                saveToPhotos: true,
-                location: location
-            ) { pct, stage in
-                Task { @MainActor in
-                    if self.currentJob?.id == jobID {
-                        self.currentJob?.progress = pct
-                        self.currentJob?.stageText = stage
-                        self.updateDynamicIsland(progress: pct, stageText: stage, isCompleted: false, hasError: false)
-                    }
                 }
-            }
+                return Self.writeShotsToQueueDisk(
+                    jobID: jobID,
+                    rootDir: rootDir,
+                    shots: shots,
+                    captureMode: captureMode,
+                    hdrMode: hdrMode,
+                    resolution: resolution,
+                    saveRaw: false, // already saved above if requested
+                    startMinimized: startMinimized,
+                    location: location
+                )
+            }.value
 
-            guard self.currentJob?.id == jobID else {
-                await endDynamicIsland(progress: 1.0, stageText: "Done", isCompleted: true, hasError: false)
+            guard let item = savedItem else {
+                if self.currentJob?.id == jobID {
+                    self.currentJob?.isCompleted = true
+                    self.currentJob?.errorMessage = "Failed to buffer frames to disk."
+                }
                 return
             }
 
-            if let res = res {
-                let wasMinimized = self.currentJob?.isMinimized ?? true
-                self.currentJob?.progress = 1.0
-                self.currentJob?.isCompleted = true
-                self.currentJob?.result = res
-                self.currentJob?.stageText = res.diagnosticSummary
-                onComplete?(res)
+            self.pendingQueue.append(item)
+            self.saveQueueToDisk()
+            self.queuedJobCount = max(0, self.pendingQueue.count - (self.isWorkerRunning ? 1 : 0))
 
-                await endDynamicIsland(
-                    progress: 1.0,
-                    stageText: "PhotoSphere Ready · \(String(format: "%.1fs", res.elapsedSeconds))",
-                    isCompleted: true,
-                    hasError: false
-                )
-
-                if !wasMinimized {
-                    self.currentJob = nil
-                    self.completedResultToOpen = res
+            if self.isWorkerRunning {
+                // Another job is already running sequentially: update Dynamic Island queue count
+                if let cur = self.currentJob {
+                    self.updateDynamicIsland(
+                        progress: cur.progress,
+                        stageText: cur.stageText,
+                        isCompleted: false,
+                        hasError: false,
+                        isPaused: cur.isPaused,
+                        force: true
+                    )
                 }
             } else {
-                let err = SphereStitcher.lastErrorMessage ?? "Stitching failed."
-                self.currentJob?.isCompleted = true
-                self.currentJob?.errorMessage = err
-                self.currentJob?.stageText = err
-
-                await endDynamicIsland(
-                    progress: self.currentJob?.progress ?? 0,
-                    stageText: err,
-                    isCompleted: true,
-                    hasError: true
-                )
+                self.processNextInQueue(firstJobOnComplete: onComplete)
             }
         }
     }
 
-    /// Batch Raw Re-Stitch Queue: sequentially stitches multiple saved raw capture sessions in background!
+    // MARK: - Strict Sequential FIFO Worker Loop (1 Job at a Time -> Zero OOM Crashes!)
+    private func processNextInQueue(firstJobOnComplete: ((StitchedResult) -> Void)? = nil) {
+        guard !isWorkerRunning else { return }
+        guard !pendingQueue.isEmpty else {
+            queuedJobCount = 0
+            endBackgroundTaskIfNeeded()
+            return
+        }
+
+        isWorkerRunning = true
+        isPausedForBackgroundExpiration = false
+        ensureBackgroundTaskActive()
+
+        Task {
+            var nextCallback = firstJobOnComplete
+
+            while !self.pendingQueue.isEmpty {
+                // If iOS background time expired while locked, pause cleanly and wait for foreground resume!
+                if self.isPausedForBackgroundExpiration {
+                    self.isWorkerRunning = false
+                    return
+                }
+
+                let item = self.pendingQueue[0]
+                let remainingAfterThis = max(0, self.pendingQueue.count - 1)
+                self.queuedJobCount = remainingAfterThis
+
+                let resolution = OutputResolution(rawValue: item.resolutionRaw) ?? .res4K
+                let resLabel = "\(resolution.width)×\(resolution.height)"
+                let jobID = item.id
+
+                let initialStage = remainingAfterThis > 0
+                    ? "Starting Gyro AutoStitch (+\(remainingAfterThis) queued)…"
+                    : "Starting Gyro AutoStitch…"
+
+                if self.currentJob?.id != jobID {
+                    self.currentJob = StitchJob(
+                        id: jobID,
+                        frameCount: item.frameCount,
+                        resolutionLabel: resLabel,
+                        progress: 0.04,
+                        stageText: initialStage,
+                        isMinimized: item.startMinimized || remainingAfterThis > 0
+                    )
+                } else {
+                    self.currentJob?.progress = 0.04
+                    self.currentJob?.stageText = initialStage
+                    self.currentJob?.isPaused = false
+                }
+
+                if self.liveActivity == nil {
+                    self.startDynamicIslandIfEnabled(
+                        frameCount: item.frameCount,
+                        resolutionLabel: resLabel,
+                        stageText: initialStage
+                    )
+                } else {
+                    self.updateDynamicIsland(
+                        progress: 0.04,
+                        stageText: initialStage,
+                        isCompleted: false,
+                        hasError: false,
+                        isPaused: false,
+                        force: true
+                    )
+                }
+
+                // Smooth heartbeat ticker so Dynamic Island & Lock Screen progress visibly climbs during C++ OpenCV steps
+                let ticker = Task { @MainActor in
+                    while !Task.isCancelled {
+                        try? await Task.sleep(nanoseconds: 1_200_000_000)
+                        guard let cur = self.currentJob, cur.id == jobID, !cur.isCompleted, !cur.isPaused else { break }
+                        if cur.progress < 0.84 {
+                            let next = min(0.84, cur.progress + 0.025)
+                            self.currentJob?.progress = next
+                            self.updateDynamicIsland(
+                                progress: next,
+                                stageText: cur.stageText,
+                                isCompleted: false,
+                                hasError: false,
+                                isPaused: false,
+                                force: true
+                            )
+                        }
+                    }
+                }
+
+                // Load shots for ONLY this single job from disk
+                let rootDir = self.queueRootURL
+                let shots: [CapturedShot] = await Task.detached(priority: .userInitiated) {
+                    Self.readShotsFromQueueDisk(item: item, rootDir: rootDir)
+                }.value
+
+                let location: CLLocation? = {
+                    if let lat = item.latitude, let lon = item.longitude {
+                        return CLLocation(
+                            coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon),
+                            altitude: item.altitude ?? 0,
+                            horizontalAccuracy: 10,
+                            verticalAccuracy: 10,
+                            timestamp: item.createdAt
+                        )
+                    }
+                    return nil
+                }()
+
+                var res: StitchedResult? = nil
+                if !shots.isEmpty {
+                    res = await SphereStitcher.stitch(
+                        shots: shots,
+                        outputWidth: resolution.width,
+                        outputHeight: resolution.height,
+                        engine: .opencvAutoStitch,
+                        saveToPhotos: true,
+                        location: location
+                    ) { pct, stage in
+                        Task { @MainActor in
+                            if self.currentJob?.id == jobID && !self.isPausedForBackgroundExpiration {
+                                self.currentJob?.progress = pct
+                                self.currentJob?.stageText = stage
+                                self.updateDynamicIsland(
+                                    progress: pct,
+                                    stageText: stage,
+                                    isCompleted: false,
+                                    hasError: false,
+                                    isPaused: false
+                                )
+                            }
+                        }
+                    }
+                }
+
+                ticker.cancel()
+
+                // If iOS paused us mid-flight before finishing, keep item in queue so it auto-resumes on foreground!
+                if self.isPausedForBackgroundExpiration && res == nil {
+                    self.isWorkerRunning = false
+                    return
+                }
+
+                // Remove completed item from FIFO queue and delete its temporary disk folder
+                if let idx = self.pendingQueue.firstIndex(where: { $0.id == jobID }) {
+                    self.pendingQueue.remove(at: idx)
+                    self.saveQueueToDisk()
+                }
+                Self.deleteQueueDiskFolder(jobID: jobID, rootDir: rootDir)
+
+                let moreWaiting = !self.pendingQueue.isEmpty
+                self.queuedJobCount = max(0, self.pendingQueue.count - (moreWaiting ? 1 : 0))
+
+                if let finished = res {
+                    nextCallback?(finished)
+                    nextCallback = nil
+
+                    if moreWaiting {
+                        // Briefly show completion for this item, then seamlessly move to next queued sequence
+                        self.currentJob?.progress = 1.0
+                        self.currentJob?.stageText = "Saved! Starting next queued sequence…"
+                        self.updateDynamicIsland(
+                            progress: 0.99,
+                            stageText: "Saved! Next sequence starting…",
+                            isCompleted: false,
+                            hasError: false,
+                            isPaused: false,
+                            force: true
+                        )
+                        try? await Task.sleep(nanoseconds: 500_000_000)
+                    } else {
+                        let wasMinimized = self.currentJob?.isMinimized ?? true
+                        self.currentJob?.progress = 1.0
+                        self.currentJob?.isCompleted = true
+                        self.currentJob?.isPaused = false
+                        self.currentJob?.result = finished
+                        self.currentJob?.stageText = finished.diagnosticSummary
+
+                        await self.endDynamicIsland(
+                            progress: 1.0,
+                            stageText: "PhotoSphere Ready · \(String(format: "%.1fs", finished.elapsedSeconds))",
+                            isCompleted: true,
+                            hasError: false
+                        )
+
+                        if HDRProcessor.isAppBackgrounded {
+                            self.postLocalNotification(
+                                title: "PhotoSphere Ready!",
+                                body: "Your 360° HDR PhotoSphere finished stitching and was saved to Photos."
+                            )
+                        }
+
+                        if !wasMinimized {
+                            self.currentJob = nil
+                            self.completedResultToOpen = finished
+                        }
+                    }
+                } else {
+                    let err = SphereStitcher.lastErrorMessage ?? "Stitching failed."
+                    if moreWaiting {
+                        self.currentJob?.stageText = "Skipped failed item · Starting next…"
+                        try? await Task.sleep(nanoseconds: 500_000_000)
+                    } else {
+                        self.currentJob?.isCompleted = true
+                        self.currentJob?.isPaused = false
+                        self.currentJob?.errorMessage = err
+                        self.currentJob?.stageText = err
+
+                        await self.endDynamicIsland(
+                            progress: self.currentJob?.progress ?? 0,
+                            stageText: err,
+                            isCompleted: true,
+                            hasError: true
+                        )
+                    }
+                }
+            }
+
+            self.isWorkerRunning = false
+            self.queuedJobCount = 0
+            self.endBackgroundTaskIfNeeded()
+        }
+    }
+
+    // MARK: - Background Task Management & Clean Pause on Expiration
+    private func ensureBackgroundTaskActive() {
+        guard activeBgTaskID == .invalid else { return }
+        activeBgTaskID = UIApplication.shared.beginBackgroundTask(withName: "SphereHDRSequentialStitch") { [weak self] in
+            Task { @MainActor in
+                self?.handleBackgroundTaskExpiring()
+            }
+        }
+    }
+
+    private func endBackgroundTaskIfNeeded() {
+        if activeBgTaskID != .invalid {
+            let idToEnd = activeBgTaskID
+            activeBgTaskID = .invalid
+            UIApplication.shared.endBackgroundTask(idToEnd)
+        }
+    }
+
+    private func handleBackgroundTaskExpiring() {
+        guard isWorkerRunning || !pendingQueue.isEmpty else {
+            endBackgroundTaskIfNeeded()
+            return
+        }
+        isPausedForBackgroundExpiration = true
+        currentJob?.isPaused = true
+        currentJob?.stageText = "Paused on Lock Screen · Open SphereHDR to Resume"
+
+        updateDynamicIsland(
+            progress: currentJob?.progress ?? 0.25,
+            stageText: "Open SphereHDR to resume stitching",
+            isCompleted: false,
+            hasError: false,
+            isPaused: true,
+            force: true
+        )
+
+        postLocalNotification(
+            title: "SphereHDR Stitching Paused",
+            body: "iOS paused background processing while locked. Tap to open SphereHDR and auto-resume."
+        )
+
+        endBackgroundTaskIfNeeded()
+    }
+
+    private func postLocalNotification(title: String, body: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        let req = UNNotificationRequest(
+            identifier: "spherehdr.\(UUID().uuidString)",
+            content: content,
+            trigger: nil
+        )
+        UNUserNotificationCenter.current().add(req)
+    }
+
+    // MARK: - Batch Raw Re-Stitch Queue (Sequential)
     func enqueueBatch(
         sessions: [RawCaptureSession],
         resolution: OutputResolution,
@@ -181,6 +516,7 @@ final class StitchJobManager: ObservableObject {
         let jobID = job.id
         currentJob = job
         batchRemainingCount = total
+        ensureBackgroundTaskActive()
 
         startDynamicIslandIfEnabled(
             frameCount: total,
@@ -189,6 +525,9 @@ final class StitchJobManager: ObservableObject {
         )
 
         Task {
+            defer {
+                Task { @MainActor in self.endBackgroundTaskIfNeeded() }
+            }
             var succeeded = 0
             var lastResult: StitchedResult?
 
@@ -219,7 +558,7 @@ final class StitchJobManager: ObservableObject {
                             let label = "Batch \(idx + 1)/\(total) · \(stage)"
                             self.currentJob?.progress = overall
                             self.currentJob?.stageText = label
-                            self.updateDynamicIsland(progress: overall, stageText: label, isCompleted: false, hasError: false)
+                            self.updateDynamicIsland(progress: overall, stageText: label, isCompleted: false, hasError: false, isPaused: false)
                         }
                     }
                 }
@@ -269,7 +608,7 @@ final class StitchJobManager: ObservableObject {
             for (pct, text) in steps {
                 try? await Task.sleep(nanoseconds: 2_500_000_000)
                 if self.currentJob != nil { return }
-                self.updateDynamicIsland(progress: pct, stageText: text, isCompleted: false, hasError: false)
+                self.updateDynamicIsland(progress: pct, stageText: text, isCompleted: false, hasError: false, isPaused: false)
             }
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             if self.currentJob != nil { return }
@@ -290,6 +629,147 @@ final class StitchJobManager: ObservableObject {
 
     func dismissCurrentJob() {
         currentJob = nil
+    }
+
+    // MARK: - Disk Queue Persistence Helpers
+    private func saveQueueToDisk() {
+        if let data = try? JSONEncoder().encode(pendingQueue) {
+            try? data.write(to: queueManifestURL, options: .atomic)
+        }
+    }
+
+    private func loadQueueFromDisk() {
+        guard let data = try? Data(contentsOf: queueManifestURL),
+              let items = try? JSONDecoder().decode([DiskQueuedStitchItem].self, from: data) else {
+            return
+        }
+        let fm = FileManager.default
+        let valid = items.filter { fm.fileExists(atPath: queueRootURL.appendingPathComponent($0.id.uuidString).path) }
+        pendingQueue = valid
+        queuedJobCount = valid.count
+        if valid.count != items.count {
+            saveQueueToDisk()
+        }
+    }
+
+    nonisolated private static func writeShotsToQueueDisk(
+        jobID: UUID,
+        rootDir: URL,
+        shots: [CapturedShot],
+        captureMode: CaptureMode,
+        hdrMode: HDRMode,
+        resolution: OutputResolution,
+        saveRaw: Bool,
+        startMinimized: Bool,
+        location: CLLocation?
+    ) -> DiskQueuedStitchItem? {
+        let fm = FileManager.default
+        let dir = rootDir.appendingPathComponent(jobID.uuidString, isDirectory: true)
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        } catch {
+            return nil
+        }
+
+        var metas: [RawFrameMeta] = []
+        for (idx, shot) in shots.enumerated() {
+            let fname = String(format: "qframe_%02d.edr16", idx)
+            let fURL = dir.appendingPathComponent(fname)
+            let rgb = shot.hdrBuffer.rgb
+            var f16 = [Float16](repeating: 0, count: rgb.count)
+            for i in 0..<rgb.count {
+                f16[i] = Float16(rgb[i])
+            }
+            let rawData = f16.withUnsafeBytes { Data($0) }
+            let compressed: Data
+            if let comp = try? (rawData as NSData).compressed(using: .lzfse) as Data {
+                compressed = comp
+            } else {
+                compressed = rawData
+            }
+            do {
+                try compressed.write(to: fURL, options: .atomic)
+            } catch {
+                continue
+            }
+            metas.append(RawFrameMeta(
+                index: idx,
+                targetID: shot.targetID,
+                width: shot.hdrBuffer.width,
+                height: shot.hdrBuffer.height,
+                isEDR: shot.hdrBuffer.isEDR,
+                basis: shot.basis,
+                hFovRad: shot.hFovRad,
+                vFovRad: shot.vFovRad,
+                timestamp: shot.timestamp,
+                filename: fname
+            ))
+        }
+
+        guard !metas.isEmpty else {
+            try? fm.removeItem(at: dir)
+            return nil
+        }
+
+        return DiskQueuedStitchItem(
+            id: jobID,
+            createdAt: Date(),
+            frameCount: metas.count,
+            resolutionRaw: resolution.rawValue,
+            captureModeRaw: captureMode.rawValue,
+            hdrModeRaw: hdrMode.rawValue,
+            saveRaw: saveRaw,
+            startMinimized: startMinimized,
+            latitude: location?.coordinate.latitude,
+            longitude: location?.coordinate.longitude,
+            altitude: location?.altitude,
+            frames: metas
+        )
+    }
+
+    nonisolated private static func readShotsFromQueueDisk(item: DiskQueuedStitchItem, rootDir: URL) -> [CapturedShot] {
+        let dir = rootDir.appendingPathComponent(item.id.uuidString, isDirectory: true)
+        var out: [CapturedShot] = []
+        for meta in item.frames.sorted(by: { $0.index < $1.index }) {
+            let fURL = dir.appendingPathComponent(meta.filename)
+            guard let diskData = try? Data(contentsOf: fURL) else { continue }
+            let expectedFloats = meta.width * meta.height * 3
+            let expectedBytes = expectedFloats * MemoryLayout<Float16>.size
+
+            let rawData: Data
+            if diskData.count == expectedBytes {
+                rawData = diskData
+            } else if let decomp = try? (diskData as NSData).decompressed(using: .lzfse) as Data,
+                      decomp.count == expectedBytes {
+                rawData = decomp
+            } else {
+                continue
+            }
+
+            var rgb = [Float](repeating: 0, count: expectedFloats)
+            rawData.withUnsafeBytes { ptr in
+                let f16Ptr = ptr.bindMemory(to: Float16.self)
+                for i in 0..<expectedFloats {
+                    rgb[i] = Float(f16Ptr[i])
+                }
+            }
+            let buf = HDRBuffer(width: meta.width, height: meta.height, rgb: rgb, isEDR: meta.isEDR)
+            out.append(CapturedShot(
+                targetID: meta.targetID,
+                hdrBuffer: buf,
+                basis: meta.basis,
+                hFovRad: meta.hFovRad,
+                vFovRad: meta.vFovRad,
+                isHDR: meta.isEDR,
+                timestamp: meta.timestamp
+            ))
+        }
+        return out
+    }
+
+    nonisolated private static func deleteQueueDiskFolder(jobID: UUID, rootDir: URL) {
+        let dir = rootDir.appendingPathComponent(jobID.uuidString, isDirectory: true)
+        try? FileManager.default.removeItem(at: dir)
     }
 
     // MARK: - Dynamic Island Live Activity Lifecycle
@@ -323,7 +803,9 @@ final class StitchJobManager: ObservableObject {
             progress: 0.03,
             stageText: stageText,
             isCompleted: false,
-            hasError: false
+            hasError: false,
+            isPaused: false,
+            queuedCount: queuedJobCount
         )
         do {
             liveActivity = try Activity.request(
@@ -342,7 +824,14 @@ final class StitchJobManager: ObservableObject {
         }
     }
 
-    private func updateDynamicIsland(progress: Double, stageText: String, isCompleted: Bool, hasError: Bool, force: Bool = false) {
+    private func updateDynamicIsland(
+        progress: Double,
+        stageText: String,
+        isCompleted: Bool,
+        hasError: Bool,
+        isPaused: Bool,
+        force: Bool = false
+    ) {
         guard let act = liveActivity else { return }
         let now = Date()
         let stageChanged = (stageText != lastLiveStageText)
@@ -354,7 +843,9 @@ final class StitchJobManager: ObservableObject {
             progress: progress,
             stageText: stageText,
             isCompleted: isCompleted,
-            hasError: hasError
+            hasError: hasError,
+            isPaused: isPaused,
+            queuedCount: queuedJobCount
         )
         Task {
             await act.update(.init(state: state, staleDate: nil))
@@ -367,7 +858,9 @@ final class StitchJobManager: ObservableObject {
             progress: progress,
             stageText: stageText,
             isCompleted: isCompleted,
-            hasError: hasError
+            hasError: hasError,
+            isPaused: false,
+            queuedCount: 0
         )
         let dismissAfter = Date().addingTimeInterval(8.0)
         await act.end(.init(state: finalState, staleDate: nil), dismissalPolicy: .after(dismissAfter))

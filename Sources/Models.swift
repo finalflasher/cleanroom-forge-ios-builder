@@ -73,6 +73,13 @@ enum StabilityGraphStyle: String, CaseIterable, Identifiable, Codable {
     var id: String { rawValue }
 }
 
+enum DotLockMode: String, CaseIterable, Identifiable, Codable {
+    case autoGreen   = "Auto (Green)"
+    case manualTimer = "Manual"
+
+    var id: String { rawValue }
+}
+
 enum CaptureDetailMode: String, CaseIterable, Identifiable, Codable {
     case mp12 = "12MP"
     case mp24 = "24MP"
@@ -213,6 +220,12 @@ final class AppSettings: ObservableObject {
     @AppStorage("spherehdr_capture_detail_mode") var captureDetailModeRaw: String = CaptureDetailMode.mp24.rawValue {
         willSet { objectWillChange.send() }
     }
+    @AppStorage("spherehdr_dot_lock_mode") var dotLockModeRaw: String = DotLockMode.autoGreen.rawValue {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage("spherehdr_dot_lock_duration") var dotLockDuration: Double = 1.2 {
+        willSet { objectWillChange.send() }
+    }
 
     var engine: StitchingEngine { .opencvAutoStitch }
 
@@ -229,6 +242,11 @@ final class AppSettings: ObservableObject {
     var captureDetailMode: CaptureDetailMode {
         get { CaptureDetailMode(rawValue: captureDetailModeRaw) ?? .mp24 }
         set { captureDetailModeRaw = newValue.rawValue }
+    }
+
+    var dotLockMode: DotLockMode {
+        get { DotLockMode(rawValue: dotLockModeRaw) ?? .autoGreen }
+        set { dotLockModeRaw = newValue.rawValue }
     }
 
     // MARK: - Material You Full-App Dynamic Tonal Palette

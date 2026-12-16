@@ -9,11 +9,37 @@ enum HDRProcessor {
     static let displayP3 = CGColorSpace(name: CGColorSpace.displayP3)!
     static let hlg2100 = CGColorSpace(name: CGColorSpace.itur_2100_HLG)!
 
-    static let ciContext = CIContext(options: [
+    private static let bgLock = NSLock()
+    private static var _isAppBackgrounded: Bool = false
+
+    static var isAppBackgrounded: Bool {
+        bgLock.lock()
+        defer { bgLock.unlock() }
+        return _isAppBackgrounded
+    }
+
+    static func setAppBackgrounded(_ bg: Bool) {
+        bgLock.lock()
+        _isAppBackgrounded = bg
+        bgLock.unlock()
+    }
+
+    private static let gpuCIContext = CIContext(options: [
         .useSoftwareRenderer: false,
         .workingColorSpace: extendedLinearP3,
         .workingFormat: CIFormat.RGBAf
     ])
+
+    private static let cpuCIContext = CIContext(options: [
+        .useSoftwareRenderer: true,
+        .workingColorSpace: extendedLinearP3,
+        .workingFormat: CIFormat.RGBAf
+    ])
+
+    /// Automatically uses CPU CoreImage renderer when screen is locked/backgrounded (avoids iOS Metal background kill).
+    static var ciContext: CIContext {
+        isAppBackgrounded ? cpuCIContext : gpuCIContext
+    }
 
     @inline(__always)
     private static func smoothstep(_ edge0: Float, _ edge1: Float, _ x: Float) -> Float {

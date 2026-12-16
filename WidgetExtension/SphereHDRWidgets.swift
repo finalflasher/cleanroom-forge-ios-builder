@@ -113,32 +113,43 @@ struct SphereHDRLockScreenWidget: Widget {
     }
 }
 
-/// Ultra-compact Apple Timer-style circular progress ring for Dynamic Island trailing/minimal wings.
+/// Properly inset Apple Timer-style circular progress ring for Dynamic Island (zero edge clipping).
 private struct TimerStyleRing: View {
     let progress: Double
     let isCompleted: Bool
     let hasError: Bool
+    let isPaused: Bool
     let accent: Color
     let size: CGFloat
+    var strokeWidth: CGFloat = 2.0
 
     var body: some View {
-        let clamped = max(0.03, min(1.0, progress))
+        let clamped = max(0.04, min(1.0, progress))
+        let ringColor: Color = hasError ? .red : (isPaused ? Color(red: 1.0, green: 0.68, blue: 0.08) : accent)
+        let insetAmount = strokeWidth / 2.0 + 0.5
+
         ZStack {
             Circle()
-                .stroke((hasError ? Color.red : accent).opacity(0.28), lineWidth: 2.4)
+                .inset(by: insetAmount)
+                .stroke(ringColor.opacity(0.28), lineWidth: strokeWidth)
 
             Circle()
+                .inset(by: insetAmount)
                 .trim(from: 0, to: isCompleted ? 1.0 : clamped)
                 .stroke(
-                    hasError ? Color.red : accent,
-                    style: StrokeStyle(lineWidth: 2.4, lineCap: .round)
+                    ringColor,
+                    style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round)
                 )
                 .rotationEffect(.degrees(-90))
 
             if isCompleted {
                 Image(systemName: hasError ? "exclamationmark" : "checkmark")
-                    .font(.system(size: size * 0.44, weight: .black))
-                    .foregroundStyle(hasError ? .red : accent)
+                    .font(.system(size: size * 0.40, weight: .black))
+                    .foregroundStyle(ringColor)
+            } else if isPaused {
+                Image(systemName: "pause.fill")
+                    .font(.system(size: size * 0.36, weight: .bold))
+                    .foregroundStyle(ringColor)
             }
         }
         .frame(width: size, height: size)
@@ -150,15 +161,31 @@ struct SphereHDRLiveActivity: Widget {
         ActivityConfiguration(for: StitchActivityAttributes.self) { context in
             let accent = colorFromHex(context.attributes.accentHex)
             let pct = Int(max(0, min(100, round(context.state.progress * 100))))
+            let statusColor: Color = context.state.hasError
+                ? .red
+                : (context.state.isPaused ? Color(red: 1.0, green: 0.68, blue: 0.08) : accent)
 
             // Lock Screen Compact Banner
             HStack(spacing: 12) {
                 Image(systemName: "camera.aperture")
                     .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(context.state.hasError ? .red : accent)
+                    .foregroundStyle(statusColor)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(context.state.isCompleted ? (context.state.hasError ? "SphereHDR Failed" : "PhotoSphere Ready") : "SphereHDR Stitching")
+                    let titleText: String = {
+                        if context.state.isCompleted {
+                            return context.state.hasError ? "SphereHDR Failed" : "PhotoSphere Ready"
+                        }
+                        if context.state.isPaused {
+                            return "Stitching Paused · Tap to Resume"
+                        }
+                        if context.state.queuedCount > 0 {
+                            return "SphereHDR Stitching (+\(context.state.queuedCount) queued)"
+                        }
+                        return "SphereHDR Stitching"
+                    }()
+
+                    Text(titleText)
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(.white)
                     Text(context.state.stageText)
@@ -173,28 +200,34 @@ struct SphereHDRLiveActivity: Widget {
                     progress: context.state.progress,
                     isCompleted: context.state.isCompleted,
                     hasError: context.state.hasError,
+                    isPaused: context.state.isPaused,
                     accent: accent,
-                    size: 26
+                    size: 26,
+                    strokeWidth: 2.4
                 )
 
-                Text(context.state.isCompleted ? (context.state.hasError ? "ERR" : "100%") : "\(pct)%")
+                Text(context.state.isCompleted ? (context.state.hasError ? "ERR" : "100%") : (context.state.isPaused ? "WAIT" : "\(pct)%"))
                     .font(.system(size: 13, weight: .bold, design: .monospaced))
-                    .foregroundStyle(context.state.hasError ? .red : accent)
+                    .foregroundStyle(statusColor)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
             .activityBackgroundTint(Color(red: 0.05, green: 0.06, blue: 0.09))
-            .activitySystemActionForegroundColor(accent)
+            .activitySystemActionForegroundColor(statusColor)
+            .widgetURL(URL(string: "spherehdr://resume"))
         } dynamicIsland: { context in
             let accent = colorFromHex(context.attributes.accentHex)
             let pct = Int(max(0, min(100, round(context.state.progress * 100))))
+            let statusColor: Color = context.state.hasError
+                ? .red
+                : (context.state.isPaused ? Color(red: 1.0, green: 0.68, blue: 0.08) : accent)
 
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     HStack(spacing: 6) {
                         Image(systemName: "camera.aperture")
                             .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(context.state.hasError ? .red : accent)
+                            .foregroundStyle(statusColor)
                         Text("SphereHDR")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(.white)
@@ -204,15 +237,17 @@ struct SphereHDRLiveActivity: Widget {
 
                 DynamicIslandExpandedRegion(.trailing) {
                     HStack(spacing: 6) {
-                        Text(context.state.isCompleted ? (context.state.hasError ? "ERR" : "DONE") : "\(pct)%")
-                            .font(.system(size: 13, weight: .bold, design: .monospaced))
-                            .foregroundStyle(context.state.hasError ? .red : accent)
+                        Text(context.state.isCompleted ? (context.state.hasError ? "ERR" : "DONE") : (context.state.isPaused ? "PAUSED" : "\(pct)%"))
+                            .font(.system(size: 12, weight: .bold, design: .monospaced))
+                            .foregroundStyle(statusColor)
                         TimerStyleRing(
                             progress: context.state.progress,
                             isCompleted: context.state.isCompleted,
                             hasError: context.state.hasError,
+                            isPaused: context.state.isPaused,
                             accent: accent,
-                            size: 18
+                            size: 18,
+                            strokeWidth: 2.0
                         )
                     }
                     .padding(.trailing, 4)
@@ -225,7 +260,8 @@ struct SphereHDRLiveActivity: Widget {
                             .foregroundStyle(.white.opacity(0.82))
                             .lineLimit(1)
                         Spacer()
-                        Text("\(context.attributes.frameCount)f · \(context.attributes.resolutionLabel)")
+                        let queueSuffix = context.state.queuedCount > 0 ? " · +\(context.state.queuedCount)Q" : ""
+                        Text("\(context.attributes.frameCount)f · \(context.attributes.resolutionLabel)\(queueSuffix)")
                             .font(.system(size: 10, weight: .medium, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.55))
                     }
@@ -233,29 +269,35 @@ struct SphereHDRLiveActivity: Widget {
                     .padding(.top, 2)
                 }
             } compactLeading: {
-                // Crisp camera aperture icon on Dynamic Island left wing
                 Image(systemName: "camera.aperture")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(context.state.hasError ? .red : accent)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(statusColor)
+                    .frame(width: 18, height: 18)
+                    .padding(.leading, 1)
             } compactTrailing: {
-                // Ultra-compact Apple Timer-style circular progress ring
                 TimerStyleRing(
                     progress: context.state.progress,
                     isCompleted: context.state.isCompleted,
                     hasError: context.state.hasError,
+                    isPaused: context.state.isPaused,
                     accent: accent,
-                    size: 16
+                    size: 16,
+                    strokeWidth: 2.0
                 )
+                .padding(.trailing, 1)
             } minimal: {
                 TimerStyleRing(
                     progress: context.state.progress,
                     isCompleted: context.state.isCompleted,
                     hasError: context.state.hasError,
+                    isPaused: context.state.isPaused,
                     accent: accent,
-                    size: 15
+                    size: 15,
+                    strokeWidth: 1.9
                 )
             }
-            .keylineTint(accent)
+            .keylineTint(statusColor)
+            .widgetURL(URL(string: "spherehdr://resume"))
         }
     }
 }

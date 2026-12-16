@@ -7,6 +7,8 @@ struct StitchActivityAttributes: ActivityAttributes {
         var stageText: String
         var isCompleted: Bool
         var hasError: Bool
+        var isPaused: Bool = false
+        var queuedCount: Int = 0
     }
 
     var frameCount: Int

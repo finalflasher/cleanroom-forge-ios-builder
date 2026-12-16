@@ -400,18 +400,25 @@ struct CaptureView: View {
         } else {
             VStack(spacing: 5) {
                 HStack(spacing: 8) {
-                    ProgressView()
-                        .tint(accentGold)
-                        .scaleEffect(0.72)
-                    Text("BG Stitch \(Int(job.progress * 100))% · \(job.stageText)")
+                    if job.isPaused {
+                        Image(systemName: "pause.circle.fill")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(warnAmber)
+                    } else {
+                        ProgressView()
+                            .tint(accentGold)
+                            .scaleEffect(0.72)
+                    }
+                    let qSuffix = jobManager.queuedJobCount > 0 ? " (+\(jobManager.queuedJobCount)Q)" : ""
+                    Text("\(job.isPaused ? "Paused" : "BG Stitch \(Int(job.progress * 100))%")\(qSuffix) · \(job.stageText)")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(settings.primaryText)
+                        .foregroundStyle(job.isPaused ? warnAmber : settings.primaryText)
                         .lineLimit(1)
                     Spacer(minLength: 0)
                 }
                 ProgressView(value: job.progress)
                     .progressViewStyle(.linear)
-                    .tint(accentGold)
+                    .tint(job.isPaused ? warnAmber : accentGold)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
@@ -530,7 +537,9 @@ struct CaptureView: View {
             return settings.adaptiveNightFusion ? "HOLD STILL · MULTI-FRAME FUSION" : "HOLD STILL · CAPTURING"
         }
         if isTooShakyWarning {
-            return "Camera shaking · Using fast shutter to prevent blur"
+            return settings.dotLockMode == .autoGreen
+                ? "Hold steady · Waiting for Green stability"
+                : "Camera shaking · Hold steady for crisp capture"
         }
         let remaining = targets.filter { !$0.isCaptured }.count
         if shots.isEmpty {
@@ -1010,19 +1019,36 @@ struct CaptureView: View {
         if isAlignedOnFirstDot { isAlignedOnFirstDot = false }
 
         let inTargetZone = bestAngle < 3.6
+        let lockDuration = CGFloat(max(0.5, min(2.5, settings.dotLockDuration)))
         if inTargetZone, let tid = bestID {
-            if motion.angularSpeed > 0.42 {
-                isTooShakyWarning = true
-                holdProgress = max(0, holdProgress - dt * 2.0)
+            if lockedTargetID != tid {
                 lockedTargetID = tid
-            } else {
-                isTooShakyWarning = plan.isShaky
-                if lockedTargetID != tid {
-                    lockedTargetID = tid
-                    holdProgress = 0
-                    hapticLight.impactOccurred()
+                holdProgress = 0
+                hapticLight.impactOccurred()
+            }
+
+            if settings.dotLockMode == .autoGreen {
+                // Auto mode: strictly wait until stability graph reaches GREEN (<= 0.080 rad/s)
+                let isGreenStable = (smoothedShake <= 0.080 && motion.angularSpeed <= 0.11)
+                if !isGreenStable {
+                    isTooShakyWarning = true
+                    holdProgress = max(0, holdProgress - dt * 1.4)
+                } else {
+                    isTooShakyWarning = false
+                    holdProgress = min(1.0, holdProgress + dt / lockDuration)
+                    if holdProgress >= 1.0 {
+                        holdProgress = 0
+                        captureCurrentFrame(
+                            targetID: tid,
+                            burstFrames: plan.burstFrames,
+                            isShaky: false
+                        )
+                    }
                 }
-                holdProgress = min(1.0, holdProgress + dt / plan.holdSeconds)
+            } else {
+                // Manual timer mode: smoothly completes ring in user-chosen dotLockDuration (0.5s–2.5s)
+                isTooShakyWarning = smoothedShake > 0.175
+                holdProgress = min(1.0, holdProgress + dt / lockDuration)
                 if holdProgress >= 1.0 {
                     holdProgress = 0
                     captureCurrentFrame(
