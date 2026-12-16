@@ -13,6 +13,12 @@ enum HDRProcessor {
         .workingFormat: CIFormat.RGBAf
     ])
 
+    @inline(__always)
+    private static func smoothstep(_ edge0: Float, _ edge1: Float, _ x: Float) -> Float {
+        let t = max(0.0, min(1.0, (x - edge0) / max(0.0001, edge1 - edge0)))
+        return t * t * (3.0 - 2.0 * t)
+    }
+
     /// Decodes a single captured photo Data into a portrait-oriented Linear Display P3 Float32 HDRBuffer.
     /// When `expandToHDR` is true, Apple's embedded Smart HDR Gain Map is expanded to > 1.0 EDR headroom!
     static func decodeToLinearHDR(data: Data, expandToHDR: Bool, maxDimension: CGFloat = 1400) -> HDRBuffer? {
@@ -34,7 +40,6 @@ enum HDRProcessor {
         let h = Int(normExtent.height)
         guard w > 0, h > 0 else { return nil }
 
-        // Shift origin to (0, 0)
         if normExtent.origin != .zero {
             ci = ci.transformed(by: CGAffineTransform(translationX: -normExtent.origin.x, y: -normExtent.origin.y))
         }
@@ -66,8 +71,6 @@ enum HDRProcessor {
             if b > maxVal { maxVal = b }
         }
 
-        // If Smart HDR expanded values > 1.05, preserve true EDR; if Apple didn't embed a gain map on this shot,
-        // apply a gentle specular headroom lift only on bright highlights (> 0.85) so HDR pops naturally.
         if expandToHDR && maxVal <= 1.05 {
             liftSpecularHeadroom(&rgb, boost: 1.65)
         }
@@ -75,16 +78,17 @@ enum HDRProcessor {
         return HDRBuffer(width: w, height: h, rgb: rgb, isEDR: expandToHDR)
     }
 
-    /// True Radiance HDR Merge of 3 bracketed exposures (-2 EV, 0 EV, +2 EV) in Linear Display P3 Float32!
-    /// Unlike old Android SDR tone-mapping that squashes highlights into 0..1, this preserves TRUE > 1.0
-    /// radiance (up to 4.5x linear EDR headroom) so skies, sun, and lights genuinely pop off iPhone 16 Pro OLED!
+    /// Halo-Free True Radiance HDR Merge of 3 bracketed exposures (-2 EV, 0 EV, +2 EV) in Linear Display P3 Float32!
+    /// Fixes indoor bright-bulb dark/orange halo rings via:
+    /// 1) Empirical per-channel exposure ratio calibration against the 0 EV base frame on well-exposed midtones
+    /// 2) C1 smoothstep + Gaussian channel-max weighting (zero hard luminance step discontinuities)
     static func mergeBracketToLinearHDR(dataList: [Data], evBiases: [Float], maxDimension: CGFloat = 1400) -> HDRBuffer? {
         guard dataList.count == evBiases.count, !dataList.isEmpty else { return nil }
         if dataList.count == 1 {
             return decodeToLinearHDR(data: dataList[0], expandToHDR: true, maxDimension: maxDimension)
         }
 
-        var decoded: [(HDRBuffer, Float)] = []
+        var decoded: [(buf: HDRBuffer, ev: Float)] = []
         for (idx, d) in dataList.enumerated() {
             if let buf = decodeToLinearHDR(data: d, expandToHDR: false, maxDimension: maxDimension) {
                 decoded.append((buf, evBiases[idx]))
@@ -92,53 +96,115 @@ enum HDRProcessor {
         }
         guard !decoded.isEmpty else { return nil }
         if decoded.count == 1 {
-            var b = decoded[0].0
+            var b = decoded[0].buf
             liftSpecularHeadroom(&b.rgb, boost: 1.8)
             return HDRBuffer(width: b.width, height: b.height, rgb: b.rgb, isEDR: true)
         }
 
-        let w = decoded[0].0.width
-        let h = decoded[0].0.height
+        // Identify the 0 EV base frame (closest to ev == 0)
+        let baseIdx = decoded.enumerated().min(by: { abs($0.element.ev) < abs($1.element.ev) })?.offset ?? 0
+        let baseBuf = decoded[baseIdx].buf
+        let w = baseBuf.width
+        let h = baseBuf.height
         let count = w * h
+
+        // Calibrate exact per-channel linear gain of each bracket relative to 0 EV base
+        // so that iOS tone-curve/exposure rounding differences never create a halo ring around bright bulbs!
+        var gains: [(r: Float, g: Float, b: Float)] = []
+        for (idx, entry) in decoded.enumerated() {
+            let nominal = powf(2.0, -entry.ev)
+            if idx == baseIdx || entry.buf.width != w || entry.buf.height != h {
+                gains.append((nominal, nominal, nominal))
+                continue
+            }
+
+            var sumBaseR: Double = 0, sumCurR: Double = 0
+            var sumBaseG: Double = 0, sumCurG: Double = 0
+            var sumBaseB: Double = 0, sumCurB: Double = 0
+            var validSamples = 0
+
+            let strideStep = max(1, count / 16000)
+            baseBuf.rgb.withUnsafeBufferPointer { bSrc in
+                entry.buf.rgb.withUnsafeBufferPointer { cSrc in
+                    var i = 0
+                    while i < count {
+                        let o = i * 3
+                        let br = bSrc[o], bg = bSrc[o + 1], bb = bSrc[o + 2]
+                        let cr = cSrc[o], cg = cSrc[o + 1], cb = cSrc[o + 2]
+                        let bMax = max(br, max(bg, bb))
+                        let bMin = min(br, min(bg, bb))
+                        let cMax = max(cr, max(cg, cb))
+                        let cMin = min(cr, min(cg, cb))
+
+                        // Only sample clean, non-clipped, non-noisy mutual midtones
+                        if bMin > 0.05 && bMax < 0.78 && cMin > 0.04 && cMax < 0.78 {
+                            sumBaseR += Double(br); sumCurR += Double(cr)
+                            sumBaseG += Double(bg); sumCurG += Double(cg)
+                            sumBaseB += Double(bb); sumCurB += Double(cb)
+                            validSamples += 1
+                        }
+                        i += strideStep
+                    }
+                }
+            }
+
+            if validSamples >= 120 && sumCurR > 1.0 && sumCurG > 1.0 && sumCurB > 1.0 {
+                let rawR = Float(sumBaseR / sumCurR)
+                let rawG = Float(sumBaseG / sumCurG)
+                let rawB = Float(sumBaseB / sumCurB)
+                // Clamp within +-45% of nominal EV gain to prevent outliers
+                let lo = nominal * 0.55
+                let hi = nominal * 1.45
+                gains.append((
+                    min(hi, max(lo, rawR)),
+                    min(hi, max(lo, rawG)),
+                    min(hi, max(lo, rawB))
+                ))
+            } else {
+                gains.append((nominal, nominal, nominal))
+            }
+        }
 
         var sumR = [Float](repeating: 0, count: count)
         var sumG = [Float](repeating: 0, count: count)
         var sumB = [Float](repeating: 0, count: count)
         var sumW = [Float](repeating: 0, count: count)
 
-        for (buf, ev) in decoded {
-            guard buf.width == w && buf.height == h else { continue }
-            // Scale linear irradiance by 2^(-ev):
-            //  -2 EV shot has scale 4.0 -> bright highlights at 0.85 become 3.40 linear EDR!
-            //   0 EV shot has scale 1.0 -> anchors natural midtones
-            //  +2 EV shot has scale 0.25 -> clean noise-free shadows
-            let invGain = powf(2.0, -ev)
+        for (idx, entry) in decoded.enumerated() {
+            guard entry.buf.width == w && entry.buf.height == h else { continue }
+            let ev = entry.ev
+            let g = gains[idx]
 
-            buf.rgb.withUnsafeBufferPointer { src in
+            entry.buf.rgb.withUnsafeBufferPointer { src in
                 for i in 0..<count {
                     let o = i * 3
                     let r = src[o]
-                    let g = src[o + 1]
+                    let gg = src[o + 1]
                     let b = src[o + 2]
-                    let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                    let lum = 0.2126 * r + 0.7152 * gg + 0.0722 * b
+                    let peak = max(r, max(gg, b))
 
-                    // Hat weighting function (Debevec & Malik): highest trust in well-exposed 0.15..0.85 linear range,
-                    // rejects clipped whites (>0.96) from bright shots and noisy blacks (<0.02) from dark shots.
+                    // C1-smooth channel-max weighting: ZERO hard cutoff edges -> ZERO bulb halo rings!
                     let wHat: Float
                     if ev < -0.5 {
-                        // Dark (-2 EV) shot: trust strongly in highlights, down-weight darks to avoid noise
-                        wHat = lum > 0.04 ? min(1.0, lum * 2.2) : 0.005
+                        // Dark (-2 EV) shot: smooth ramp-up from 0.015 in darks to 1.0 in bright highlights
+                        let rise = smoothstep(0.03, 0.28, peak)
+                        wHat = 0.015 + 0.985 * rise
                     } else if ev > 0.5 {
-                        // Bright (+2 EV) shot: trust strongly in shadows, zero weight if clipped
-                        wHat = lum < 0.88 ? max(0.01, (0.92 - lum) * 1.4) : 0.0001
+                        // Bright (+2 EV) shot: strong in shadows, smoothly fades to 0 before any channel clips
+                        let fade = 1.0 - smoothstep(0.48, 0.84, peak)
+                        wHat = 0.0005 + 0.92 * fade
                     } else {
-                        // Base (0 EV) shot: strong anchor for midtones, taper off near clip
-                        wHat = lum < 0.92 ? (0.35 + 1.0 - abs(lum - 0.45)) : 0.02
+                        // Base (0 EV) shot: Gaussian midtone anchor that smoothly fades to 0 before peak >= 0.92
+                        let midDiff = (lum - 0.40) / 0.42
+                        let gauss = 0.20 + 0.85 * expf(-midDiff * midDiff)
+                        let highlightRoll = 1.0 - smoothstep(0.68, 0.93, peak)
+                        wHat = 0.001 + gauss * highlightRoll
                     }
 
-                    sumR[i] += (r * invGain) * wHat
-                    sumG[i] += (g * invGain) * wHat
-                    sumB[i] += (b * invGain) * wHat
+                    sumR[i] += (r * g.r) * wHat
+                    sumG[i] += (gg * g.g) * wHat
+                    sumB[i] += (b * g.b) * wHat
                     sumW[i] += wHat
                 }
             }
@@ -147,7 +213,6 @@ enum HDRProcessor {
         var merged = [Float](repeating: 0, count: count * 3)
         for i in 0..<count {
             let invW = 1.0 / max(0.0001, sumW[i])
-            // Clamp extreme outliers at 5.0 linear EDR headroom (iPhone 16 Pro OLED peaks ~4.0-5.0x SDR white)
             merged[i * 3]     = min(5.0, max(0.0, sumR[i] * invW))
             merged[i * 3 + 1] = min(5.0, max(0.0, sumG[i] * invW))
             merged[i * 3 + 2] = min(5.0, max(0.0, sumB[i] * invW))
@@ -156,15 +221,14 @@ enum HDRProcessor {
         return HDRBuffer(width: w, height: h, rgb: merged, isEDR: true)
     }
 
-    /// Subtle specular headroom expansion (> 1.0) for single shots without an Apple Gain Map.
     private static func liftSpecularHeadroom(_ rgb: inout [Float], boost: Float) {
         let count = rgb.count / 3
         for i in 0..<count {
             let o = i * 3
             let lum = 0.2126 * rgb[o] + 0.7152 * rgb[o + 1] + 0.0722 * rgb[o + 2]
             if lum > 0.78 {
-                let t = min(1.0, (lum - 0.78) / 0.22)
-                let gain = 1.0 + (boost - 1.0) * t * t
+                let t = smoothstep(0.78, 1.0, lum)
+                let gain = 1.0 + (boost - 1.0) * t
                 rgb[o] *= gain
                 rgb[o + 1] *= gain
                 rgb[o + 2] *= gain
@@ -172,16 +236,12 @@ enum HDRProcessor {
         }
     }
 
-    /// Generates BOTH:
-    /// 1) A crisp Display P3 SDR UIImage (for fallback / thumbnail)
-    /// 2) A true 10-bit HLG EDR UIImage (for .allowedDynamicRange(.high) & SceneKit HDR)
-    /// 3) A true Apple ISO HDR Gain-Map JPEG Data (lights up > 1.0 EDR natively in Apple Photos!)
+    /// Generates SDR UIImage, 10-bit HLG EDR UIImage, and iOS 18 Apple ISO HDR Gain-Map JPEG Data.
     static func exportHDRBundle(from buffer: HDRBuffer) -> (sdr: UIImage, edr: UIImage, gainMapJPEG: Data)? {
         let w = buffer.width
         let h = buffer.height
         let count = w * h
 
-        // Pack into RGBAf for CoreImage
         var hdrRGBA = [Float](repeating: 1.0, count: count * 4)
         var sdrRGBA = [Float](repeating: 1.0, count: count * 4)
 
@@ -193,13 +253,11 @@ enum HDRProcessor {
                 let g = max(0, src[s + 1])
                 let b = max(0, src[s + 2])
 
-                // Full linear EDR image (> 1.0 highlights preserved!)
                 hdrRGBA[d]     = r
                 hdrRGBA[d + 1] = g
                 hdrRGBA[d + 2] = b
                 hdrRGBA[d + 3] = 1.0
 
-                // Filmic highlight roll-off for SDR base image (smooth shoulder above 0.85 -> 1.0)
                 let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
                 if lum > 0.82 {
                     let mappedLum = 0.82 + 0.18 * (1.0 - exp(-(lum - 0.82) * 1.6))
@@ -242,11 +300,9 @@ enum HDRProcessor {
         }
         let sdrUI = UIImage(cgImage: sdrCG)
 
-        // True 10-bit HLG EDR CGImage for SwiftUI .allowedDynamicRange(.high) & SceneKit
         let edrCG = ciContext.createCGImage(hdrCI, from: rect, format: .RGB10, colorSpace: hlg2100) ?? sdrCG
         let edrUI = UIImage(cgImage: edrCG)
 
-        // True Apple ISO HDR Gain-Map JPEG (iOS 17+ CIImageRepresentationOption.hdrImage)
         var jpegData: Data?
         if buffer.isEDR {
             if #available(iOS 18.0, *) {
@@ -271,7 +327,53 @@ enum HDRProcessor {
         return (sdrUI, edrUI, finalJPEG)
     }
 
-    /// Crops an HDRBuffer to a sub-rectangle (for auto-cropped flat HDR export of partial spheres).
+    /// Fast SDR UIImage preview from an HDRBuffer (used for Raw Session thumbnails).
+    static func quickPreviewUIImage(from buffer: HDRBuffer, maxDim: Int = 480) -> UIImage? {
+        let w = buffer.width
+        let h = buffer.height
+        let scale = max(1, max(w, h) / max(1, maxDim))
+        let pw = max(1, w / scale)
+        let ph = max(1, h / scale)
+
+        var rgba = [UInt8](repeating: 255, count: pw * ph * 4)
+        buffer.rgb.withUnsafeBufferPointer { src in
+            for y in 0..<ph {
+                let sy = min(h - 1, y * scale)
+                for x in 0..<pw {
+                    let sx = min(w - 1, x * scale)
+                    let si = (sy * w + sx) * 3
+                    let di = (y * pw + x) * 4
+                    func toSRGB(_ v: Float) -> UInt8 {
+                        let mapped = v / (1.0 + v * 0.45)
+                        let gamma = powf(max(0, min(1, mapped)), 1.0 / 2.2)
+                        return UInt8(max(0, min(255, Int(gamma * 255.0))))
+                    }
+                    rgba[di]     = toSRGB(src[si])
+                    rgba[di + 1] = toSRGB(src[si + 1])
+                    rgba[di + 2] = toSRGB(src[si + 2])
+                    rgba[di + 3] = 255
+                }
+            }
+        }
+
+        let cfData = Data(rgba) as CFData
+        guard let provider = CGDataProvider(data: cfData),
+              let cg = CGImage(
+                width: pw,
+                height: ph,
+                bitsPerComponent: 8,
+                bitsPerPixel: 32,
+                bytesPerRow: pw * 4,
+                space: displayP3,
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                provider: provider,
+                decode: nil,
+                shouldInterpolate: true,
+                intent: .defaultIntent
+              ) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+
     static func crop(_ buffer: HDRBuffer, bounds: CaptureBounds) -> HDRBuffer {
         let cw = bounds.width
         let ch = bounds.height

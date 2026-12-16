@@ -2,8 +2,76 @@ import Foundation
 import CoreMotion
 import simd
 import UIKit
+import SwiftUI
 
-enum CaptureMode: String, CaseIterable, Identifiable {
+enum StitchingEngine: String, CaseIterable, Identifiable, Codable {
+    case opencvPro = "opencv"
+    case neuralANE = "neural"
+    case hybridUltra = "hybrid"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .opencvPro: return "OpenCV Pro"
+        case .neuralANE: return "Neural ANE"
+        case .hybridUltra: return "Hybrid Ultra"
+        }
+    }
+
+    var shortTag: String {
+        switch self {
+        case .opencvPro: return "OpenCV"
+        case .neuralANE: return "Neural"
+        case .hybridUltra: return "Hybrid"
+        }
+    }
+
+    var badge: String {
+        switch self {
+        case .opencvPro: return "C++ MAGSAC++"
+        case .neuralANE: return "A18 PRO ANE"
+        case .hybridUltra: return "BEST QUALITY"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .opencvPro:
+            return "OpenCV 5.1 C++ AKAZE/ORB + CLAHE + USAC MAGSAC++ homography & Potts seam"
+        case .neuralANE:
+            return "Apple Neural Engine Vision 8-DoF homography + Dense Neural Optical-Flow parallax warp"
+        case .hybridUltra:
+            return "OpenCV C++ MAGSAC++ global alignment + Neural Optical-Flow de-ghosting + Linear EDR blend"
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .opencvPro: return "viewfinder.circle"
+        case .neuralANE: return "cpu"
+        case .hybridUltra: return "sparkles"
+        }
+    }
+}
+
+final class AppSettings: ObservableObject {
+    static let shared = AppSettings()
+
+    @AppStorage("spherehdr_stitch_engine") var engineRaw: String = StitchingEngine.hybridUltra.rawValue {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage("spherehdr_save_raw_sessions") var saveRawSessions: Bool = true {
+        willSet { objectWillChange.send() }
+    }
+
+    var engine: StitchingEngine {
+        get { StitchingEngine(rawValue: engineRaw) ?? .hybridUltra }
+        set { engineRaw = newValue.rawValue }
+    }
+}
+
+enum CaptureMode: String, CaseIterable, Identifiable, Codable {
     case fullSphere = "SPHERE"
     case horizontal360 = "HORIZON"
     case wideAngle = "WIDE"
@@ -11,7 +79,7 @@ enum CaptureMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-enum HDRMode: String, CaseIterable, Identifiable {
+enum HDRMode: String, CaseIterable, Identifiable, Codable {
     case bracket3 = "HDR 3×"
     case smartHDR = "HDR"
     case standard = "OFF"
@@ -50,7 +118,7 @@ enum LensOption: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-enum OutputResolution: String, CaseIterable, Identifiable {
+enum OutputResolution: String, CaseIterable, Identifiable, Codable {
     case res4K = "4K"
     case res6K = "6K"
 
@@ -95,6 +163,8 @@ struct StitchedResult: Identifiable {
     let bounds: CaptureBounds
     let isPartialSphere: Bool
     let isEDR: Bool
+    let engine: StitchingEngine
+    let elapsedSeconds: Double
 }
 
 struct GalleryViewerPayload: Identifiable {
@@ -242,6 +312,41 @@ struct SavedSphereItem: Identifiable, Equatable {
     let createdAt: Date
     let width: Int
     let height: Int
+    let engineTag: String?
 
     var filename: String { url.lastPathComponent }
+}
+
+struct RawFrameMeta: Codable, Identifiable {
+    let index: Int
+    let targetID: Int?
+    let width: Int
+    let height: Int
+    let isEDR: Bool
+    let basis: CameraBasis
+    let hFovRad: Float
+    let vFovRad: Float
+    let timestamp: Date
+    let filename: String
+
+    var id: Int { index }
+}
+
+struct RawCaptureSession: Codable, Identifiable, Equatable {
+    let id: String
+    let createdAt: Date
+    let captureMode: String
+    let hdrMode: String
+    let defaultResolution: String
+    let frames: [RawFrameMeta]
+    let totalBytes: Int64
+
+    static func == (lhs: RawCaptureSession, rhs: RawCaptureSession) -> Bool {
+        lhs.id == rhs.id
+    }
+
+    var formattedSize: String {
+        let mb = Double(totalBytes) / (1024.0 * 1024.0)
+        return String(format: "%.1f MB", mb)
+    }
 }

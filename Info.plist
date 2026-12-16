@@ -17,11 +17,19 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>4.0.0</string>
+	<string>5.0.0</string>
 	<key>CFBundleVersion</key>
-	<string>5</string>
+	<string>6</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>SphereHDR uses your iPhone camera to capture high dynamic range 360° PhotoSpheres.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>SphereHDR uses the gyroscope and accelerometer to guide 360° PhotoSphere alignment accurately.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>SphereHDR saves stitched 360° HDR PhotoSpheres directly to your Photos library.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>SphereHDR accesses your Photos library to save and share 360° HDR PhotoSpheres.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -40,15 +48,7 @@
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
-	<key>UIStatusBarStyle</key>
-	<string>UIStatusBarStyleLightContent</string>
-	<key>NSCameraUsageDescription</key>
-	<string>SphereHDR needs camera access to capture 360-degree PhotoSpheres and HDR exposure brackets.</string>
-	<key>NSPhotoLibraryUsageDescription</key>
-	<string>SphereHDR needs Photos access to save and browse your 360-degree HDR PhotoSpheres.</string>
-	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>SphereHDR saves stitched 360-degree HDR PhotoSpheres with GPano metadata to your Photos library.</string>
-	<key>NSMotionUsageDescription</key>
-	<string>SphereHDR uses the gyroscope and motion sensors to guide 360-degree target alignment and stitch frames accurately.</string>
+	<key>UIUserInterfaceStyle</key>
+	<string>Dark</string>
 </dict>
 </plist>

@@ -1,0 +1,1 @@
+#import "OpenCVBridge/OpenCVStitchBridge.h"

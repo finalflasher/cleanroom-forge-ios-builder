@@ -6,6 +6,7 @@ import UIKit
 struct CaptureView: View {
     @StateObject private var camera = CameraManager()
     @StateObject private var motion = MotionManager()
+    @ObservedObject private var settings = AppSettings.shared
 
     @State private var captureMode: CaptureMode = .fullSphere
     @State private var hdrMode: HDRMode = .bracket3
@@ -30,6 +31,7 @@ struct CaptureView: View {
     @State private var stitchStageText: String = "Preparing HDR frames…"
     @State private var stitchedResult: StitchedResult?
     @State private var showGallery = false
+    @State private var showSettings = false
     @State private var toastText: String?
 
     private let alignmentTimer = Timer.publish(every: 1.0 / 60.0, on: .main, in: .common).autoconnect()
@@ -201,6 +203,9 @@ struct CaptureView: View {
         .sheet(isPresented: $showGallery, onDismiss: { loadLatestThumbnail() }) {
             GalleryView()
         }
+        .sheet(isPresented: $showSettings) {
+            SettingsView()
+        }
     }
 
     private var smartTelemetryPill: some View {
@@ -331,6 +336,16 @@ struct CaptureView: View {
                 Image(systemName: shots.isEmpty ? "scope" : "arrow.counterclockwise")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.85))
+                    .frame(width: 28, height: 28)
+            }
+
+            // Stitch Engine & Raw Lab Settings
+            Button {
+                showSettings = true
+            } label: {
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(accentGold)
                     .frame(width: 28, height: 28)
             }
             .padding(.trailing, 4)
@@ -494,7 +509,7 @@ struct CaptureView: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
 
-                Text("\(Int(stitchProgress * 100))% · \(resolution.width)×\(resolution.height) Linear EDR")
+                Text("\(Int(stitchProgress * 100))% · \(settings.engine.title) · \(resolution.width)×\(resolution.height)")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.white.opacity(0.6))
             }
@@ -640,17 +655,34 @@ struct CaptureView: View {
         guard !shots.isEmpty else { return }
         isStitching = true
         stitchProgress = 0
-        stitchStageText = "1/4 Extracting edge features…"
+        let chosenEngine = settings.engine
+        let shouldSaveRaw = settings.saveRawSessions
+        stitchStageText = shouldSaveRaw ? "Saving raw EDR sequence…" : "Starting \(chosenEngine.title)…"
 
         let captured = shots
         let w = resolution.width
         let h = resolution.height
+        let mode = captureMode
+        let hdr = hdrMode
+        let resOpt = resolution
 
         Task {
+            if shouldSaveRaw {
+                await Task.detached(priority: .userInitiated) {
+                    RawSessionStore.saveSession(
+                        shots: captured,
+                        captureMode: mode,
+                        hdrMode: hdr,
+                        resolution: resOpt
+                    )
+                }.value
+            }
+
             let result = await SphereStitcher.stitch(
                 shots: captured,
                 outputWidth: w,
-                outputHeight: h
+                outputHeight: h,
+                engine: chosenEngine
             ) { pct, stage in
                 stitchProgress = pct
                 stitchStageText = stage
