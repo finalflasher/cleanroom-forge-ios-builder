@@ -11,7 +11,7 @@ struct CaptureView: View {
     @ObservedObject private var jobManager = StitchJobManager.shared
 
     @State private var captureMode: CaptureMode = .fullSphere
-    @State private var hdrMode: HDRMode = .bracket3
+    @State private var hdrMode: HDRMode = AppSettings.shared.enableHDR ? .bracket3 : .standard
     @State private var resolution: OutputResolution = .res4K
     @State private var autoLockExposure = true
     @State private var showEVSlider = false
@@ -253,6 +253,9 @@ struct CaptureView: View {
         }
         .onChange(of: settings.captureDetailModeRaw) { _, _ in
             camera.applyCaptureDetailMode(settings.captureDetailMode)
+        }
+        .onChange(of: settings.enableHDR) { _, enabled in
+            hdrMode = enabled ? .bracket3 : .standard
         }
         .onReceive(alignmentTimer) { now in
             let dt = CGFloat(min(0.05, now.timeIntervalSince(lastTickDate)))
@@ -567,6 +570,7 @@ struct CaptureView: View {
                             let all = HDRMode.allCases
                             if let idx = all.firstIndex(of: hdrMode) {
                                 hdrMode = all[(idx + 1) % all.count]
+                                settings.enableHDR = (hdrMode != .standard)
                                 showToast("\(hdrMode.rawValue) · \(hdrMode.subtitle)")
                             }
                         } label: {
@@ -676,6 +680,7 @@ struct CaptureView: View {
                         let all = HDRMode.allCases
                         if let idx = all.firstIndex(of: hdrMode) {
                             hdrMode = all[(idx + 1) % all.count]
+                            settings.enableHDR = (hdrMode != .standard)
                             showToast("\(hdrMode.rawValue) · \(hdrMode.subtitle)")
                         }
                     } label: {

@@ -166,9 +166,9 @@ enum SphereStitcher {
 
                         if isEDR {
                             let lum = 0.2126 * lr + 0.7152 * lg + 0.0722 * lb
-                            if lum > 0.78 {
-                                let t = min(1.0, (lum - 0.78) / 0.22)
-                                let boost = 1.0 + 1.15 * t * t
+                            if lum > 0.45 {
+                                let t = min(1.0, (lum - 0.45) / 0.55)
+                                let boost = 1.0 + 1.65 * t * t
                                 lr *= boost; lg *= boost; lb *= boost
                             }
                         }
@@ -217,7 +217,7 @@ enum SphereStitcher {
 
             await MainActor.run { progress(0.94, "Encoding Apple EDR Gain Map & GPS…") }
             let finalHDR = HDRBuffer(width: outW, height: outH, rgb: linearRGB, isEDR: isEDR)
-            guard let bundle = HDRProcessor.exportHDRBundle(from: finalHDR) else {
+            guard let bundle = HDRProcessor.exportHDRBundle(from: finalHDR, location: effectiveLocation) else {
                 lastErrorMessage = "Failed to encode Apple EDR Gain Map."
                 return nil
             }

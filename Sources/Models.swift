@@ -37,7 +37,7 @@ enum ThemePreset: String, CaseIterable, Identifiable, Codable {
         case .emerald: return "#34D399"
         case .crimson: return "#FF453A"
         case .violet:  return "#BF5AF2"
-        case .mono:    return "#E5E5EA"
+        case .mono:    return "#9AA0AA"
         case .custom:  return "#FFD60A"
         }
     }
@@ -50,7 +50,7 @@ enum ThemePreset: String, CaseIterable, Identifiable, Codable {
         case .emerald: return Color(red: 0.20, green: 0.83, blue: 0.60)
         case .crimson: return Color(red: 1.0, green: 0.27, blue: 0.23)
         case .violet:  return Color(red: 0.75, green: 0.35, blue: 0.95)
-        case .mono:    return Color(red: 0.90, green: 0.90, blue: 0.92)
+        case .mono:    return Color(red: 0.60, green: 0.63, blue: 0.67)
         case .custom:  return Color(red: 1.0, green: 0.84, blue: 0.04)
         }
     }
@@ -195,6 +195,9 @@ final class AppSettings: ObservableObject {
     }
 
     // v11.0 Pro Features
+    @AppStorage("spherehdr_enable_hdr") var enableHDR: Bool = true {
+        willSet { objectWillChange.send() }
+    }
     @AppStorage("spherehdr_tag_gps") var tagGPSLocation: Bool = true {
         willSet { objectWillChange.send() }
     }
@@ -299,6 +302,15 @@ final class AppSettings: ObservableObject {
     var secondaryText: Color {
         let t = seedHSB
         return Color(hue: t.h, saturation: t.s < 0.08 ? 0.0 : 0.18, brightness: 0.76)
+    }
+
+    /// Ensures iOS Toggle switch tracks always have strong contrast behind the white thumb (fixes washed-out white Titanium switches).
+    var toggleTintColor: Color {
+        let t = seedHSB
+        if themePreset == .mono || (t.s < 0.16 && t.b > 0.72) {
+            return Color(red: 0.44, green: 0.47, blue: 0.53)
+        }
+        return accentColor
     }
 
     var preferredColorScheme: ColorScheme? { .dark }

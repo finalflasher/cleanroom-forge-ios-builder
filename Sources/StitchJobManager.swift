@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 import ActivityKit
 import CoreLocation
+import UIKit
 
 struct StitchJob: Identifiable {
     let id = UUID()
@@ -64,7 +65,35 @@ final class StitchJobManager: ObservableObject {
             stageText: initialStage
         )
 
+        var jobBgID: UIBackgroundTaskIdentifier = .invalid
+        jobBgID = UIApplication.shared.beginBackgroundTask(withName: "SphereHDRJobQueue") {
+            if jobBgID != .invalid {
+                UIApplication.shared.endBackgroundTask(jobBgID)
+                jobBgID = .invalid
+            }
+        }
+
+        // Smooth heartbeat ticker so Dynamic Island & Lock Screen visibly climb even during heavy C++ OpenCV steps
+        let ticker = Task { @MainActor in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                guard let cur = self.currentJob, cur.id == jobID, !cur.isCompleted else { break }
+                if cur.progress < 0.84 {
+                    let next = min(0.84, cur.progress + 0.025)
+                    self.currentJob?.progress = next
+                    self.updateDynamicIsland(progress: next, stageText: cur.stageText, isCompleted: false, hasError: false, force: true)
+                }
+            }
+        }
+
         Task {
+            defer {
+                ticker.cancel()
+                if jobBgID != .invalid {
+                    let idEnd = jobBgID
+                    Task { @MainActor in UIApplication.shared.endBackgroundTask(idEnd) }
+                }
+            }
             if saveRaw {
                 await Task.detached(priority: .userInitiated) {
                     RawSessionStore.saveSession(
@@ -313,11 +342,11 @@ final class StitchJobManager: ObservableObject {
         }
     }
 
-    private func updateDynamicIsland(progress: Double, stageText: String, isCompleted: Bool, hasError: Bool) {
+    private func updateDynamicIsland(progress: Double, stageText: String, isCompleted: Bool, hasError: Bool, force: Bool = false) {
         guard let act = liveActivity else { return }
         let now = Date()
         let stageChanged = (stageText != lastLiveStageText)
-        guard stageChanged || now.timeIntervalSince(lastLiveActivityUpdate) >= 0.30 || progress >= 0.99 else { return }
+        guard force || stageChanged || now.timeIntervalSince(lastLiveActivityUpdate) >= 0.25 || progress >= 0.99 else { return }
         lastLiveActivityUpdate = now
         lastLiveStageText = stageText
 

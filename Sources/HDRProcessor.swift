@@ -1,6 +1,8 @@
 import Foundation
 import UIKit
 import CoreImage
+import CoreLocation
+import ImageIO
 
 enum HDRProcessor {
     static let extendedLinearP3 = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)!
@@ -313,7 +315,7 @@ enum HDRProcessor {
     }
 
     /// Generates SDR UIImage, 10-bit HLG EDR UIImage, and iOS 18 Apple ISO HDR Gain-Map JPEG Data.
-    static func exportHDRBundle(from buffer: HDRBuffer) -> (sdr: UIImage, edr: UIImage, gainMapJPEG: Data)? {
+    static func exportHDRBundle(from buffer: HDRBuffer, location: CLLocation? = nil) -> (sdr: UIImage, edr: UIImage, gainMapJPEG: Data)? {
         let w = buffer.width
         let h = buffer.height
         let count = w * h
@@ -369,6 +371,33 @@ enum HDRProcessor {
             colorSpace: extendedLinearP3
         )
 
+        var finalSDRCI = sdrCI
+        var finalHDRCI = hdrCI
+        if let loc = location {
+            let lat = loc.coordinate.latitude
+            let lon = loc.coordinate.longitude
+            let alt = loc.altitude
+            let timeFmt = DateFormatter()
+            timeFmt.timeZone = TimeZone(abbreviation: "UTC")
+            timeFmt.dateFormat = "HH:mm:ss.SS"
+            let dateFmt = DateFormatter()
+            dateFmt.timeZone = TimeZone(abbreviation: "UTC")
+            dateFmt.dateFormat = "yyyy:MM:dd"
+            let gpsDict: [CFString: Any] = [
+                kCGImagePropertyGPSLatitude: abs(lat),
+                kCGImagePropertyGPSLatitudeRef: lat >= 0 ? "N" : "S",
+                kCGImagePropertyGPSLongitude: abs(lon),
+                kCGImagePropertyGPSLongitudeRef: lon >= 0 ? "E" : "W",
+                kCGImagePropertyGPSAltitude: abs(alt),
+                kCGImagePropertyGPSAltitudeRef: alt >= 0 ? 0 : 1,
+                kCGImagePropertyGPSTimeStamp: timeFmt.string(from: loc.timestamp),
+                kCGImagePropertyGPSDateStamp: dateFmt.string(from: loc.timestamp)
+            ]
+            let props: [CFString: Any] = [kCGImagePropertyGPSDictionary: gpsDict]
+            finalSDRCI = sdrCI.settingProperties(props)
+            finalHDRCI = hdrCI.settingProperties(props)
+        }
+
         let rect = CGRect(x: 0, y: 0, width: w, height: h)
 
         guard let sdrCG = ciContext.createCGImage(sdrCI, from: rect, format: .RGBA8, colorSpace: displayP3) else {
@@ -383,18 +412,18 @@ enum HDRProcessor {
         if buffer.isEDR {
             if #available(iOS 18.0, *) {
                 jpegData = ciContext.jpegRepresentation(
-                    of: sdrCI,
+                    of: finalSDRCI,
                     colorSpace: displayP3,
                     options: [
                         kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.92,
-                        CIImageRepresentationOption.hdrImage: hdrCI
+                        CIImageRepresentationOption.hdrImage: finalHDRCI
                     ]
                 )
             }
         }
         if jpegData == nil {
             jpegData = ciContext.jpegRepresentation(
-                of: sdrCI,
+                of: finalSDRCI,
                 colorSpace: displayP3,
                 options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.92]
             )

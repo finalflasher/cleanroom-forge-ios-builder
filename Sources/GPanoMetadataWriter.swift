@@ -61,7 +61,8 @@ enum GPanoMetadataWriter {
         engineName: String = "SphereHDR iOS",
         location: CLLocation? = nil
     ) -> Data {
-        let gpsTagged = embedEXIFGPS(jpegData: jpegData, location: location)
+        // GPS is already embedded inside CoreImage jpegRepresentation so Apple's ISO HDR Gain Map is 100% preserved!
+        let gpsTagged = jpegData
         guard gpsTagged.count > 4, gpsTagged[0] == 0xFF, gpsTagged[1] == 0xD8 else {
             return gpsTagged
         }

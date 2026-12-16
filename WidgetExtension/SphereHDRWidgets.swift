@@ -32,7 +32,7 @@ private struct TimerStyleRing: View {
         let clamped = max(0.03, min(1.0, progress))
         ZStack {
             Circle()
-                .stroke((hasError ? Color.red : accent).opacity(0.26), lineWidth: 2.4)
+                .stroke((hasError ? Color.red : accent).opacity(0.28), lineWidth: 2.4)
 
             Circle()
                 .trim(from: 0, to: isCompleted ? 1.0 : clamped)
@@ -60,8 +60,8 @@ struct SphereHDRLiveActivity: Widget {
 
             // Lock Screen Compact Banner
             HStack(spacing: 12) {
-                Image(systemName: "globe.americas.fill")
-                    .font(.system(size: 18, weight: .semibold))
+                Image(systemName: "camera.aperture")
+                    .font(.system(size: 19, weight: .semibold))
                     .foregroundStyle(context.state.hasError ? .red : accent)
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -99,8 +99,8 @@ struct SphereHDRLiveActivity: Widget {
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     HStack(spacing: 6) {
-                        Image(systemName: "globe.americas.fill")
-                            .font(.system(size: 14, weight: .semibold))
+                        Image(systemName: "camera.aperture")
+                            .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(context.state.hasError ? .red : accent)
                         Text("SphereHDR")
                             .font(.caption.weight(.bold))
@@ -140,9 +140,9 @@ struct SphereHDRLiveActivity: Widget {
                     .padding(.top, 2)
                 }
             } compactLeading: {
-                // Ultra-compact Apple Timer-style left app icon
-                Image(systemName: "globe.americas.fill")
-                    .font(.system(size: 13, weight: .semibold))
+                // Crisp camera aperture icon on Dynamic Island left wing
+                Image(systemName: "camera.aperture")
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(context.state.hasError ? .red : accent)
             } compactTrailing: {
                 // Ultra-compact Apple Timer-style circular progress ring

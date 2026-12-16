@@ -176,6 +176,21 @@ struct SettingsView: View {
                 .padding(.horizontal, 4)
 
             VStack(spacing: 0) {
+                Toggle(isOn: $settings.enableHDR) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("True HDR / EDR Capture")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(settings.primaryText)
+                        Text("Captures 3× exposure brackets & embeds Apple ISO HDR Gain Map (glows in Apple Photos)")
+                            .font(.caption)
+                            .foregroundStyle(settings.secondaryText)
+                    }
+                }
+                .tint(settings.toggleTintColor)
+                .padding(14)
+
+                Divider().overlay(settings.dividerColor)
+
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text("Sensor Capture Detail")
@@ -231,7 +246,7 @@ struct SettingsView: View {
                             .foregroundStyle(settings.secondaryText)
                     }
                 }
-                .tint(settings.accentColor)
+                .tint(settings.toggleTintColor)
                 .padding(14)
 
                 Divider().overlay(settings.dividerColor)
@@ -246,7 +261,7 @@ struct SettingsView: View {
                             .foregroundStyle(settings.secondaryText)
                     }
                 }
-                .tint(settings.accentColor)
+                .tint(settings.toggleTintColor)
                 .padding(14)
 
                 Divider().overlay(settings.dividerColor)
@@ -261,7 +276,7 @@ struct SettingsView: View {
                             .foregroundStyle(settings.secondaryText)
                     }
                 }
-                .tint(settings.accentColor)
+                .tint(settings.toggleTintColor)
                 .padding(14)
 
                 Divider().overlay(settings.dividerColor)
@@ -319,7 +334,7 @@ struct SettingsView: View {
                             .foregroundStyle(settings.secondaryText)
                     }
                 }
-                .tint(settings.accentColor)
+                .tint(settings.toggleTintColor)
                 .padding(14)
 
                 Divider().overlay(settings.dividerColor)
@@ -334,7 +349,7 @@ struct SettingsView: View {
                             .foregroundStyle(settings.secondaryText)
                     }
                 }
-                .tint(settings.accentColor)
+                .tint(settings.toggleTintColor)
                 .padding(14)
 
                 Divider().overlay(settings.dividerColor)
@@ -349,7 +364,7 @@ struct SettingsView: View {
                             .foregroundStyle(settings.secondaryText)
                     }
                 }
-                .tint(settings.accentColor)
+                .tint(settings.toggleTintColor)
                 .padding(14)
 
                 if settings.showTelemetryPill {
@@ -365,7 +380,7 @@ struct SettingsView: View {
                                 .foregroundStyle(settings.secondaryText)
                         }
                     }
-                    .tint(settings.accentColor)
+                    .tint(settings.toggleTintColor)
                     .padding(14)
 
                     if settings.showStabilityGraph {
@@ -489,7 +504,7 @@ struct SettingsView: View {
                             .foregroundStyle(settings.secondaryText)
                     }
                 }
-                .tint(settings.accentColor)
+                .tint(settings.toggleTintColor)
                 .onChange(of: settings.backgroundProcessing) { _, enabled in
                     if enabled {
                         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
@@ -520,7 +535,7 @@ struct SettingsView: View {
                                 .foregroundStyle(settings.secondaryText)
                         }
                     }
-                    .tint(settings.accentColor)
+                    .tint(settings.toggleTintColor)
 
                     if settings.dynamicIslandEnabled {
                         HStack(spacing: 10) {
@@ -562,7 +577,7 @@ struct SettingsView: View {
                             .foregroundStyle(settings.secondaryText)
                     }
                 }
-                .tint(settings.accentColor)
+                .tint(settings.toggleTintColor)
                 .padding(14)
             }
             .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -632,7 +647,7 @@ struct SettingsView: View {
                             .foregroundStyle(settings.secondaryText)
                     }
                 }
-                .tint(settings.accentColor)
+                .tint(settings.toggleTintColor)
                 .padding(14)
 
                 Divider().overlay(settings.dividerColor)
@@ -667,7 +682,7 @@ struct SettingsView: View {
 
     private var footerView: some View {
         VStack(spacing: 3) {
-            Text("SphereHDR v11.1.0 · System Island + Precision Align")
+            Text("SphereHDR v11.2.0 · True EDR Gain Map + BG Lock")
                 .font(.caption2.monospaced())
                 .foregroundStyle(settings.secondaryText.opacity(0.75))
         }
