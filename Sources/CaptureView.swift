@@ -35,6 +35,7 @@ struct CaptureView: View {
     // Sheets & Toast
     @State private var showGallery = false
     @State private var showSettings = false
+    @State private var showQueueSheet = false
     @State private var toastText: String?
 
     private let alignmentTimer = Timer.publish(every: 1.0 / 60.0, on: .main, in: .common).autoconnect()
@@ -279,6 +280,9 @@ struct CaptureView: View {
         .sheet(isPresented: $showSettings) {
             SettingsView()
         }
+        .sheet(isPresented: $showQueueSheet) {
+            StitchQueueSheet()
+        }
     }
 
     // MARK: - Manual EV Quick Badge & Expandable Slider
@@ -398,35 +402,49 @@ struct CaptureView: View {
             .background(accentGold, in: Capsule())
             .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
         } else {
-            VStack(spacing: 5) {
-                HStack(spacing: 8) {
-                    if job.isPaused {
-                        Image(systemName: "pause.circle.fill")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(warnAmber)
-                    } else {
-                        ProgressView()
-                            .tint(accentGold)
-                            .scaleEffect(0.72)
+            Button {
+                showQueueSheet = true
+            } label: {
+                VStack(spacing: 5) {
+                    HStack(spacing: 8) {
+                        if job.isPaused {
+                            Image(systemName: "pause.circle.fill")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(warnAmber)
+                        } else {
+                            ProgressView()
+                                .tint(accentGold)
+                                .scaleEffect(0.72)
+                        }
+                        Text("\(job.isPaused ? "Paused" : "BG Stitch \(Int(job.progress * 100))%") · \(job.stageText)")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(job.isPaused ? warnAmber : settings.primaryText)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        HStack(spacing: 3) {
+                            Image(systemName: "list.bullet.below.rectangle")
+                                .font(.system(size: 9.5, weight: .bold))
+                            Text(jobManager.queuedJobCount > 0 ? "Queue (\(jobManager.queuedJobCount + 1))" : "Queue")
+                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        }
+                        .foregroundStyle(settings.accentForeground)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(accentGold, in: Capsule())
                     }
-                    let qSuffix = jobManager.queuedJobCount > 0 ? " (+\(jobManager.queuedJobCount)Q)" : ""
-                    Text("\(job.isPaused ? "Paused" : "BG Stitch \(Int(job.progress * 100))%")\(qSuffix) · \(job.stageText)")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(job.isPaused ? warnAmber : settings.primaryText)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
+                    ProgressView(value: job.progress)
+                        .progressViewStyle(.linear)
+                        .tint(job.isPaused ? warnAmber : accentGold)
                 }
-                ProgressView(value: job.progress)
-                    .progressViewStyle(.linear)
-                    .tint(job.isPaused ? warnAmber : accentGold)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(settings.hudGlassBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(settings.tonalBorder, lineWidth: 0.9)
+                )
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(settings.hudGlassBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(settings.tonalBorder, lineWidth: 0.9)
-            )
+            .buttonStyle(.plain)
         }
     }
 

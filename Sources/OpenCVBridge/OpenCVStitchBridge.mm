@@ -144,7 +144,7 @@ bool runGyroStabilizedDetailStitch(
     };
 
     const double workMegapix = 0.72;
-    const double seamMegapix = 0.30;
+    const double seamMegapix = 0.14;
 
     // 1. High-density rotation-invariant SIFT (2200 keypoints, 0.03 contrast) for tilted & low-contrast walls/ceilings
     report(0.14, @"1/6 Extracting SIFT features…");
@@ -378,15 +378,16 @@ bool runGyroStabilizedDetailStitch(
         imagesWarped[i].convertTo(imagesWarpedF[i], CV_32F);
     }
 
-    // 5. Smooth Global Exposure Compensation (zero bulb halos) + High-Res GraphCut Seam Finder
-    report(0.70, @"5/6 Exposure & GraphCut seams…");
+    // 5. Smooth Global Exposure Compensation (zero bulb halos) + Fast Deterministic DP Seam Finder
+    // (Prevents exponential Max-Flow GraphCut hangs on dense 22-shot spheres while keeping ghost-free seams!)
+    report(0.70, @"5/6 Exposure & smart seam finding…");
 
     cv::Ptr<cv::detail::ExposureCompensator> compensator =
         cv::detail::ExposureCompensator::createDefault(cv::detail::ExposureCompensator::GAIN);
     compensator->feed(corners, imagesWarped, masksWarped);
 
     cv::Ptr<cv::detail::SeamFinder> seamFinder =
-        cv::makePtr<cv::detail::GraphCutSeamFinder>(cv::detail::GraphCutSeamFinderBase::COST_COLOR_GRAD);
+        cv::makePtr<cv::detail::DpSeamFinder>(cv::detail::DpSeamFinder::COLOR_GRAD);
     seamFinder->find(imagesWarpedF, corners, masksWarped);
 
     imagesWarped.clear();

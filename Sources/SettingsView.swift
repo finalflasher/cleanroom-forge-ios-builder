@@ -747,7 +747,7 @@ struct SettingsView: View {
 
     private var footerView: some View {
         VStack(spacing: 3) {
-            Text("SphereHDR v11.3.0 · True EDR Gain Map + BG Lock")
+            Text("SphereHDR v11.4.0 · True EDR Gain Map + BG Lock")
                 .font(.caption2.monospaced())
                 .foregroundStyle(settings.secondaryText.opacity(0.75))
         }

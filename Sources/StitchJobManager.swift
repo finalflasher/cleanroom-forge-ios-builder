@@ -38,6 +38,24 @@ struct StitchJob: Identifiable {
     }
 }
 
+struct StitchQueueSummary: Identifiable, Equatable {
+    let id: UUID
+    let createdAt: Date
+    let frameCount: Int
+    let resolutionRaw: String
+    let captureModeRaw: String
+    let isActive: Bool
+}
+
+struct CompletedQueueEntry: Identifiable {
+    let id = UUID()
+    let completedAt: Date
+    let frameCount: Int
+    let resolutionLabel: String
+    let summary: String
+    let result: StitchedResult
+}
+
 /// Disk-persisted FIFO queue item so multiple sequences NEVER run concurrently and survive iOS lock-screen suspension!
 private struct DiskQueuedStitchItem: Codable, Identifiable {
     let id: UUID
@@ -54,7 +72,7 @@ private struct DiskQueuedStitchItem: Codable, Identifiable {
     let frames: [RawFrameMeta]
 }
 
-/// Manages strictly sequential FIFO disk-backed stitching, Lock Screen background execution + Pause/Auto-Resume,
+/// Manages strictly sequential FIFO disk-backed stitching, live In-App Queue Stack, Lock Screen CPU fallback + Pause/Auto-Resume,
 /// Batch Raw Re-Stitch Queue, and Apple Timer-style Dynamic Island!
 @MainActor
 final class StitchJobManager: ObservableObject {
@@ -66,8 +84,11 @@ final class StitchJobManager: ObservableObject {
     @Published var liveActivityDiagnostic: String = ""
     @Published var batchRemainingCount: Int = 0
     @Published var queuedJobCount: Int = 0
+    @Published var queueStack: [StitchQueueSummary] = []
+    @Published var completedHistory: [CompletedQueueEntry] = []
 
     private var pendingQueue: [DiskQueuedStitchItem] = []
+    private var cancelledJobIDs: Set<UUID> = []
     private var isWorkerRunning: Bool = false
     private var isPausedForBackgroundExpiration: Bool = false
     private var activeBgTaskID: UIBackgroundTaskIdentifier = .invalid
@@ -88,6 +109,7 @@ final class StitchJobManager: ObservableObject {
 
     private init() {
         loadQueueFromDisk()
+        syncPublishedQueueStack()
     }
 
     var areLiveActivitiesSupported: Bool {
@@ -122,10 +144,71 @@ final class StitchJobManager: ObservableObject {
         // Auto-resume any disk-persisted jobs that were paused or survived suspension!
         if !isWorkerRunning {
             loadQueueFromDisk()
+            syncPublishedQueueStack()
             if !pendingQueue.isEmpty {
                 processNextInQueue()
             }
         }
+    }
+
+    func forceResumeNow() {
+        isPausedForBackgroundExpiration = false
+        HDRProcessor.setAppBackgrounded(false)
+        if currentJob?.isPaused == true {
+            currentJob?.isPaused = false
+            currentJob?.stageText = "Resuming stitching…"
+        }
+        if !isWorkerRunning {
+            loadQueueFromDisk()
+            syncPublishedQueueStack()
+            if !pendingQueue.isEmpty {
+                processNextInQueue()
+            }
+        }
+    }
+
+    func removeQueuedItem(id: UUID) {
+        if let idx = pendingQueue.firstIndex(where: { $0.id == id }) {
+            // If it's the currently active item at index 0, mark it skipped
+            if idx == 0 && isWorkerRunning {
+                cancelledJobIDs.insert(id)
+                currentJob?.stageText = "Skipping current job…"
+                return
+            }
+            pendingQueue.remove(at: idx)
+            saveQueueToDisk()
+            Self.deleteQueueDiskFolder(jobID: id, rootDir: queueRootURL)
+            syncPublishedQueueStack()
+            if let cur = currentJob, !cur.isCompleted {
+                updateDynamicIsland(
+                    progress: cur.progress,
+                    stageText: cur.stageText,
+                    isCompleted: false,
+                    hasError: false,
+                    isPaused: cur.isPaused,
+                    force: true
+                )
+            }
+        }
+    }
+
+    func openCompletedEntry(_ entry: CompletedQueueEntry) {
+        completedResultToOpen = entry.result
+    }
+
+    private func syncPublishedQueueStack() {
+        let activeID = isWorkerRunning ? pendingQueue.first?.id : nil
+        queueStack = pendingQueue.map { item in
+            StitchQueueSummary(
+                id: item.id,
+                createdAt: item.createdAt,
+                frameCount: item.frameCount,
+                resolutionRaw: item.resolutionRaw,
+                captureModeRaw: item.captureModeRaw,
+                isActive: item.id == activeID
+            )
+        }
+        queuedJobCount = max(0, pendingQueue.count - (isWorkerRunning ? 1 : 0))
     }
 
     // MARK: - Enqueue New Sequence (Always Disk-Backed & Strictly Sequential FIFO)
@@ -145,17 +228,15 @@ final class StitchJobManager: ObservableObject {
         let resLabel = "\(resolution.width)×\(resolution.height)"
         let rootDir = queueRootURL
 
-        // Request notification authorization gently so pause/complete alerts work when locked
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
 
-        // If nothing is currently running, show immediate feedback right away
         if !isWorkerRunning && currentJob == nil {
             currentJob = StitchJob(
                 id: jobID,
                 frameCount: frameCount,
                 resolutionLabel: resLabel,
                 progress: 0.02,
-                stageText: "Preparing \(frameCount) frames…",
+                stageText: "Buffering \(frameCount) frames to queue…",
                 isMinimized: startMinimized
             )
             startDynamicIslandIfEnabled(
@@ -165,7 +246,6 @@ final class StitchJobManager: ObservableObject {
             )
         }
 
-        // Persist frames to disk off-main-thread immediately so RAM is freed and 2nd/3rd sequences NEVER crash!
         Task {
             let savedItem: DiskQueuedStitchItem? = await Task.detached(priority: .userInitiated) {
                 if saveRaw {
@@ -183,7 +263,7 @@ final class StitchJobManager: ObservableObject {
                     captureMode: captureMode,
                     hdrMode: hdrMode,
                     resolution: resolution,
-                    saveRaw: false, // already saved above if requested
+                    saveRaw: false,
                     startMinimized: startMinimized,
                     location: location
                 )
@@ -199,10 +279,9 @@ final class StitchJobManager: ObservableObject {
 
             self.pendingQueue.append(item)
             self.saveQueueToDisk()
-            self.queuedJobCount = max(0, self.pendingQueue.count - (self.isWorkerRunning ? 1 : 0))
+            self.syncPublishedQueueStack()
 
             if self.isWorkerRunning {
-                // Another job is already running sequentially: update Dynamic Island queue count
                 if let cur = self.currentJob {
                     self.updateDynamicIsland(
                         progress: cur.progress,
@@ -223,33 +302,43 @@ final class StitchJobManager: ObservableObject {
     private func processNextInQueue(firstJobOnComplete: ((StitchedResult) -> Void)? = nil) {
         guard !isWorkerRunning else { return }
         guard !pendingQueue.isEmpty else {
-            queuedJobCount = 0
+            syncPublishedQueueStack()
             endBackgroundTaskIfNeeded()
             return
         }
 
         isWorkerRunning = true
         isPausedForBackgroundExpiration = false
+        syncPublishedQueueStack()
         ensureBackgroundTaskActive()
 
         Task {
             var nextCallback = firstJobOnComplete
 
             while !self.pendingQueue.isEmpty {
-                // If iOS background time expired while locked, pause cleanly and wait for foreground resume!
                 if self.isPausedForBackgroundExpiration {
                     self.isWorkerRunning = false
+                    self.syncPublishedQueueStack()
                     return
                 }
 
                 let item = self.pendingQueue[0]
+                let jobID = item.id
+
+                if self.cancelledJobIDs.contains(jobID) {
+                    self.cancelledJobIDs.remove(jobID)
+                    self.pendingQueue.removeFirst()
+                    self.saveQueueToDisk()
+                    Self.deleteQueueDiskFolder(jobID: jobID, rootDir: self.queueRootURL)
+                    self.syncPublishedQueueStack()
+                    continue
+                }
+
                 let remainingAfterThis = max(0, self.pendingQueue.count - 1)
-                self.queuedJobCount = remainingAfterThis
+                self.syncPublishedQueueStack()
 
                 let resolution = OutputResolution(rawValue: item.resolutionRaw) ?? .res4K
                 let resLabel = "\(resolution.width)×\(resolution.height)"
-                let jobID = item.id
-
                 let initialStage = remainingAfterThis > 0
                     ? "Starting Gyro AutoStitch (+\(remainingAfterThis) queued)…"
                     : "Starting Gyro AutoStitch…"
@@ -286,13 +375,12 @@ final class StitchJobManager: ObservableObject {
                     )
                 }
 
-                // Smooth heartbeat ticker so Dynamic Island & Lock Screen progress visibly climbs during C++ OpenCV steps
                 let ticker = Task { @MainActor in
                     while !Task.isCancelled {
                         try? await Task.sleep(nanoseconds: 1_200_000_000)
                         guard let cur = self.currentJob, cur.id == jobID, !cur.isCompleted, !cur.isPaused else { break }
-                        if cur.progress < 0.84 {
-                            let next = min(0.84, cur.progress + 0.025)
+                        if cur.progress < 0.92 {
+                            let next = min(0.92, cur.progress + 0.015)
                             self.currentJob?.progress = next
                             self.updateDynamicIsland(
                                 progress: next,
@@ -306,7 +394,6 @@ final class StitchJobManager: ObservableObject {
                     }
                 }
 
-                // Load shots for ONLY this single job from disk
                 let rootDir = self.queueRootURL
                 let shots: [CapturedShot] = await Task.detached(priority: .userInitiated) {
                     Self.readShotsFromQueueDisk(item: item, rootDir: rootDir)
@@ -326,7 +413,7 @@ final class StitchJobManager: ObservableObject {
                 }()
 
                 var res: StitchedResult? = nil
-                if !shots.isEmpty {
+                if !shots.isEmpty && !self.cancelledJobIDs.contains(jobID) {
                     res = await SphereStitcher.stitch(
                         shots: shots,
                         outputWidth: resolution.width,
@@ -337,10 +424,10 @@ final class StitchJobManager: ObservableObject {
                     ) { pct, stage in
                         Task { @MainActor in
                             if self.currentJob?.id == jobID && !self.isPausedForBackgroundExpiration {
-                                self.currentJob?.progress = pct
+                                self.currentJob?.progress = max(self.currentJob?.progress ?? 0, pct)
                                 self.currentJob?.stageText = stage
                                 self.updateDynamicIsland(
-                                    progress: pct,
+                                    progress: self.currentJob?.progress ?? pct,
                                     stageText: stage,
                                     isCompleted: false,
                                     hasError: false,
@@ -353,13 +440,13 @@ final class StitchJobManager: ObservableObject {
 
                 ticker.cancel()
 
-                // If iOS paused us mid-flight before finishing, keep item in queue so it auto-resumes on foreground!
                 if self.isPausedForBackgroundExpiration && res == nil {
                     self.isWorkerRunning = false
+                    self.syncPublishedQueueStack()
                     return
                 }
 
-                // Remove completed item from FIFO queue and delete its temporary disk folder
+                let wasCancelled = self.cancelledJobIDs.remove(jobID) != nil
                 if let idx = self.pendingQueue.firstIndex(where: { $0.id == jobID }) {
                     self.pendingQueue.remove(at: idx)
                     self.saveQueueToDisk()
@@ -367,14 +454,35 @@ final class StitchJobManager: ObservableObject {
                 Self.deleteQueueDiskFolder(jobID: jobID, rootDir: rootDir)
 
                 let moreWaiting = !self.pendingQueue.isEmpty
-                self.queuedJobCount = max(0, self.pendingQueue.count - (moreWaiting ? 1 : 0))
+                self.syncPublishedQueueStack()
+
+                if wasCancelled {
+                    if !moreWaiting {
+                        self.currentJob = nil
+                        await self.endDynamicIsland(progress: 1.0, stageText: "Cancelled", isCompleted: true, hasError: false)
+                    }
+                    continue
+                }
 
                 if let finished = res {
+                    self.completedHistory.insert(
+                        CompletedQueueEntry(
+                            completedAt: Date(),
+                            frameCount: item.frameCount,
+                            resolutionLabel: resolution.rawValue,
+                            summary: finished.diagnosticSummary,
+                            result: finished
+                        ),
+                        at: 0
+                    )
+                    if self.completedHistory.count > 12 {
+                        self.completedHistory = Array(self.completedHistory.prefix(12))
+                    }
+
                     nextCallback?(finished)
                     nextCallback = nil
 
                     if moreWaiting {
-                        // Briefly show completion for this item, then seamlessly move to next queued sequence
                         self.currentJob?.progress = 1.0
                         self.currentJob?.stageText = "Saved! Starting next queued sequence…"
                         self.updateDynamicIsland(
@@ -385,7 +493,7 @@ final class StitchJobManager: ObservableObject {
                             isPaused: false,
                             force: true
                         )
-                        try? await Task.sleep(nanoseconds: 500_000_000)
+                        try? await Task.sleep(nanoseconds: 450_000_000)
                     } else {
                         let wasMinimized = self.currentJob?.isMinimized ?? true
                         self.currentJob?.progress = 1.0
@@ -417,7 +525,7 @@ final class StitchJobManager: ObservableObject {
                     let err = SphereStitcher.lastErrorMessage ?? "Stitching failed."
                     if moreWaiting {
                         self.currentJob?.stageText = "Skipped failed item · Starting next…"
-                        try? await Task.sleep(nanoseconds: 500_000_000)
+                        try? await Task.sleep(nanoseconds: 450_000_000)
                     } else {
                         self.currentJob?.isCompleted = true
                         self.currentJob?.isPaused = false
@@ -435,7 +543,7 @@ final class StitchJobManager: ObservableObject {
             }
 
             self.isWorkerRunning = false
-            self.queuedJobCount = 0
+            self.syncPublishedQueueStack()
             self.endBackgroundTaskIfNeeded()
         }
     }
@@ -646,7 +754,6 @@ final class StitchJobManager: ObservableObject {
         let fm = FileManager.default
         let valid = items.filter { fm.fileExists(atPath: queueRootURL.appendingPathComponent($0.id.uuidString).path) }
         pendingQueue = valid
-        queuedJobCount = valid.count
         if valid.count != items.count {
             saveQueueToDisk()
         }
