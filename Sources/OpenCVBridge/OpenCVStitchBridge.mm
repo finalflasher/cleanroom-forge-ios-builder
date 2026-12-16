@@ -54,10 +54,11 @@ inline double homographyRotationAngleRad(const cv::Mat &H, double focal, double 
     if (H.empty() || H.rows != 3 || H.cols != 3 || focal < 10.0) return -1.0;
     cv::Mat H64;
     H.convertTo(H64, CV_64F);
-    cv::Mat K = (cv::Mat_<double>(3, 3) <<
-                 focal, 0.0, cx,
-                 0.0, focal, cy,
-                 0.0, 0.0, 1.0);
+    cv::Mat K = cv::Mat::eye(3, 3, CV_64F);
+    K.at<double>(0, 0) = focal;
+    K.at<double>(0, 2) = cx;
+    K.at<double>(1, 1) = focal;
+    K.at<double>(1, 2) = cy;
     cv::Mat Rraw = K.inv() * H64 * K;
     double det = cv::determinant(Rraw);
     if (!std::isfinite(det) || std::abs(det) < 1e-7) return -1.0;
@@ -310,10 +311,10 @@ bool runGyroStabilizedDetailStitch(
             cv::Vec3d xAxis = normalizeVec(yAxis.cross(zAxis));
             zAxis = normalizeVec(xAxis.cross(yAxis));
 
-            cv::Mat Rlevel = (cv::Mat_<double>(3, 3) <<
-                              xAxis[0], xAxis[1], xAxis[2],
-                              yAxis[0], yAxis[1], yAxis[2],
-                              zAxis[0], zAxis[1], zAxis[2]);
+            cv::Mat Rlevel = cv::Mat::zeros(3, 3, CV_64F);
+            Rlevel.at<double>(0, 0) = xAxis[0]; Rlevel.at<double>(0, 1) = xAxis[1]; Rlevel.at<double>(0, 2) = xAxis[2];
+            Rlevel.at<double>(1, 0) = yAxis[0]; Rlevel.at<double>(1, 1) = yAxis[1]; Rlevel.at<double>(1, 2) = yAxis[2];
+            Rlevel.at<double>(2, 0) = zAxis[0]; Rlevel.at<double>(2, 1) = zAxis[1]; Rlevel.at<double>(2, 2) = zAxis[2];
             cv::Mat Rlevel32;
             Rlevel.convertTo(Rlevel32, CV_32F);
             for (int i = 0; i < nUsed; i++) {
