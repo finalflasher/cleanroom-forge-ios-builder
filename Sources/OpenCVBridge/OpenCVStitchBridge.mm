@@ -45,20 +45,18 @@
         cv::erode(maskTgt, safeTgtMask, kernel);
         cv::erode(maskRef, safeRefMask, kernel);
 
-        // Primary: AKAZE (nonlinear scale-space, rock-solid on walls, ceilings, indoor texture)
+        // Primary: SIFT (gold-standard scale & rotation invariant panorama features)
         std::vector<cv::KeyPoint> kpTgt, kpRef;
         cv::Mat descTgt, descRef;
 
-        cv::Ptr<cv::AKAZE> akaze = cv::AKAZE::create(
-            cv::AKAZE::DESCRIPTOR_MLDB, 0, 3, 0.0006f, 4, 4
-        );
-        akaze->detectAndCompute(eqTgt, safeTgtMask, kpTgt, descTgt);
-        akaze->detectAndCompute(eqRef, safeRefMask, kpRef, descRef);
+        cv::Ptr<cv::SIFT> sift = cv::SIFT::create(1600, 3, 0.03, 12.0, 1.6);
+        sift->detectAndCompute(eqTgt, safeTgtMask, kpTgt, descTgt);
+        sift->detectAndCompute(eqRef, safeRefMask, kpRef, descRef);
 
-        int normType = cv::NORM_HAMMING;
+        int normType = cv::NORM_L2;
 
-        // Fallback to ORB if AKAZE finds too few keypoints on very smooth surfaces
-        if (kpTgt.size() < 24 || kpRef.size() < 24 || descTgt.empty() || descRef.empty()) {
+        // Fallback to ORB if SIFT finds too few keypoints on very smooth surfaces
+        if (kpTgt.size() < 20 || kpRef.size() < 20 || descTgt.empty() || descRef.empty()) {
             kpTgt.clear();
             kpRef.clear();
             cv::Ptr<cv::ORB> orb = cv::ORB::create(2000, 1.2f, 8, 15, 0, 2, cv::ORB::HARRIS_SCORE, 31, 10);
@@ -71,7 +69,7 @@
             return nil;
         }
 
-        // kNN matching + Lowe's Ratio Test (0.76)
+        // kNN matching + Lowe's Ratio Test (0.75)
         cv::BFMatcher matcher(normType, false);
         std::vector<std::vector<cv::DMatch>> knnMatches;
         matcher.knnMatch(descTgt, descRef, knnMatches, 2);
@@ -86,7 +84,7 @@
 
         for (const auto &pair : knnMatches) {
             if (pair.size() < 2) continue;
-            if (pair[0].distance < 0.76f * pair[1].distance) {
+            if (pair[0].distance < 0.75f * pair[1].distance) {
                 const cv::Point2f &ptT = kpTgt[pair[0].queryIdx].pt;
                 const cv::Point2f &ptR = kpRef[pair[0].trainIdx].pt;
                 float dx = ptT.x - ptR.x;

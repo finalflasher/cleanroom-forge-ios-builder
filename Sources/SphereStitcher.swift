@@ -40,7 +40,7 @@ enum SphereStitcher {
     }
 
     /// Multi-Engine Offline 360° Linear-EDR Stitcher (v5.0):
-    /// - `.opencvPro`:   OpenCV 5.1 C++ AKAZE/ORB + CLAHE + USAC MAGSAC++ homography + Potts Seam + EDR Multi-Band
+    /// - `.opencvPro`:   OpenCV 5.1 C++ SIFT/ORB + CLAHE + USAC MAGSAC++ homography + Potts Seam + EDR Multi-Band
     /// - `.neuralANE`:   Apple Neural Engine Vision 8-DoF Homography + Dense Neural Optical-Flow Parallax Warp + Potts Seam + EDR Multi-Band
     /// - `.hybridUltra`: OpenCV 5.1 C++ MAGSAC++ Global Alignment + Apple Neural Optical-Flow De-Ghosting + Potts Seam + EDR Multi-Band
     static func stitch(
@@ -85,7 +85,7 @@ enum SphereStitcher {
             // =========================================================================
             let stage1Label: String
             switch engine {
-            case .opencvPro:   stage1Label = "1/4 OpenCV C++ AKAZE + MAGSAC++…"
+            case .opencvPro:   stage1Label = "1/4 OpenCV C++ SIFT + MAGSAC++…"
             case .neuralANE:   stage1Label = "1/4 Neural ANE Homography + Flow…"
             case .hybridUltra: stage1Label = "1/4 Hybrid OpenCV + Neural Flow…"
             }
@@ -507,7 +507,7 @@ enum SphereStitcher {
             )
         }
 
-        /// Runs OpenCV 5.1 C++ AKAZE/ORB + CLAHE + USAC MAGSAC++ homography on top-left patch coordinates.
+        /// Runs OpenCV 5.1 C++ SIFT/ORB + CLAHE + USAC MAGSAC++ homography on top-left patch coordinates.
         func tryOpenCVHomography(
             shotGray: [UInt8], shotValid: [Bool],
             oMinX: Int, oMinY: Int, pw: Int, ph: Int

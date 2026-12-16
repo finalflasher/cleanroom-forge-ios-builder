@@ -38,7 +38,7 @@ enum StitchingEngine: String, CaseIterable, Identifiable, Codable {
     var subtitle: String {
         switch self {
         case .opencvPro:
-            return "OpenCV 5.1 C++ AKAZE/ORB + CLAHE + USAC MAGSAC++ homography & Potts seam"
+            return "OpenCV 5.1 C++ SIFT/ORB + CLAHE + USAC MAGSAC++ homography & Potts seam"
         case .neuralANE:
             return "Apple Neural Engine Vision 8-DoF homography + Dense Neural Optical-Flow parallax warp"
         case .hybridUltra:
