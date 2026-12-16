@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import ActivityKit
+import CoreLocation
 
 struct StitchJob: Identifiable {
     let id = UUID()
@@ -14,7 +15,7 @@ struct StitchJob: Identifiable {
     var errorMessage: String?
 }
 
-/// Manages non-blocking background stitching + real iOS Dynamic Island Live Activity!
+/// Manages non-blocking background stitching, Batch Raw Re-Stitch Queue & Apple Timer-style Dynamic Island!
 @MainActor
 final class StitchJobManager: ObservableObject {
     static let shared = StitchJobManager()
@@ -23,6 +24,7 @@ final class StitchJobManager: ObservableObject {
     @Published var completedResultToOpen: StitchedResult?
     @Published var isLiveActivityActive: Bool = false
     @Published var liveActivityDiagnostic: String = ""
+    @Published var batchRemainingCount: Int = 0
 
     private var liveActivity: Activity<StitchActivityAttributes>?
     private var lastLiveActivityUpdate = Date.distantPast
@@ -41,6 +43,7 @@ final class StitchJobManager: ObservableObject {
         resolution: OutputResolution,
         saveRaw: Bool,
         startMinimized: Bool,
+        location: CLLocation? = nil,
         onComplete: ((StitchedResult) -> Void)? = nil
     ) {
         let resLabel = "\(resolution.width)×\(resolution.height)"
@@ -78,7 +81,8 @@ final class StitchJobManager: ObservableObject {
                 outputWidth: resolution.width,
                 outputHeight: resolution.height,
                 engine: .opencvAutoStitch,
-                saveToPhotos: true
+                saveToPhotos: true,
+                location: location
             ) { pct, stage in
                 Task { @MainActor in
                     if self.currentJob?.id == jobID {
@@ -129,7 +133,96 @@ final class StitchJobManager: ObservableObject {
         }
     }
 
-    /// Runs a quick 10-second live test of Dynamic Island so the user can swipe home & verify immediately!
+    /// Batch Raw Re-Stitch Queue: sequentially stitches multiple saved raw capture sessions in background!
+    func enqueueBatch(
+        sessions: [RawCaptureSession],
+        resolution: OutputResolution,
+        onEachComplete: (() -> Void)? = nil
+    ) {
+        guard !sessions.isEmpty else { return }
+        let total = sessions.count
+        let resLabel = "\(resolution.rawValue) Batch (\(total))"
+        let job = StitchJob(
+            frameCount: sessions.reduce(0) { $0 + $1.frames.count },
+            resolutionLabel: resLabel,
+            progress: 0.02,
+            stageText: "Batch 1/\(total) · Loading raw frames…",
+            isMinimized: true
+        )
+        let jobID = job.id
+        currentJob = job
+        batchRemainingCount = total
+
+        startDynamicIslandIfEnabled(
+            frameCount: total,
+            resolutionLabel: resLabel,
+            stageText: "Batch 1/\(total)…"
+        )
+
+        Task {
+            var succeeded = 0
+            var lastResult: StitchedResult?
+
+            for (idx, session) in sessions.enumerated() {
+                guard self.currentJob?.id == jobID else { break }
+                self.batchRemainingCount = total - idx
+                let basePct = Double(idx) / Double(total)
+                let slice = 1.0 / Double(total)
+
+                self.currentJob?.stageText = "Batch \(idx + 1)/\(total) · Loading \(session.frames.count) frames…"
+                let shots = await Task.detached(priority: .userInitiated) {
+                    RawSessionStore.loadShots(from: session)
+                }.value
+
+                if shots.isEmpty { continue }
+
+                let res = await SphereStitcher.stitch(
+                    shots: shots,
+                    outputWidth: resolution.width,
+                    outputHeight: resolution.height,
+                    engine: .opencvAutoStitch,
+                    saveToPhotos: true,
+                    location: nil
+                ) { pct, stage in
+                    Task { @MainActor in
+                        if self.currentJob?.id == jobID {
+                            let overall = min(0.99, basePct + pct * slice)
+                            let label = "Batch \(idx + 1)/\(total) · \(stage)"
+                            self.currentJob?.progress = overall
+                            self.currentJob?.stageText = label
+                            self.updateDynamicIsland(progress: overall, stageText: label, isCompleted: false, hasError: false)
+                        }
+                    }
+                }
+
+                if let r = res {
+                    succeeded += 1
+                    lastResult = r
+                    onEachComplete?()
+                }
+            }
+
+            self.batchRemainingCount = 0
+            guard self.currentJob?.id == jobID else {
+                await endDynamicIsland(progress: 1.0, stageText: "Batch Done", isCompleted: true, hasError: false)
+                return
+            }
+
+            self.currentJob?.progress = 1.0
+            self.currentJob?.isCompleted = true
+            self.currentJob?.result = lastResult
+            let summary = "Batch Complete · \(succeeded)/\(total) PhotoSpheres saved"
+            self.currentJob?.stageText = summary
+
+            await endDynamicIsland(
+                progress: 1.0,
+                stageText: summary,
+                isCompleted: true,
+                hasError: succeeded == 0
+            )
+        }
+    }
+
     func runDynamicIslandTest() {
         startDynamicIslandIfEnabled(
             frameCount: 12,
@@ -146,7 +239,7 @@ final class StitchJobManager: ObservableObject {
             ]
             for (pct, text) in steps {
                 try? await Task.sleep(nanoseconds: 2_500_000_000)
-                if self.currentJob != nil { return } // real stitch took over
+                if self.currentJob != nil { return }
                 self.updateDynamicIsland(progress: pct, stageText: text, isCompleted: false, hasError: false)
             }
             try? await Task.sleep(nanoseconds: 2_000_000_000)
@@ -180,12 +273,11 @@ final class StitchJobManager: ObservableObject {
 
         let authInfo = ActivityAuthorizationInfo()
         guard authInfo.areActivitiesEnabled else {
-            liveActivityDiagnostic = "iOS Live Activities disabled (enable in iOS Settings -> SphereHDR, or install standalone via SideStore instead of LiveContainer)"
+            liveActivityDiagnostic = "iOS Live Activities disabled (enable in iOS Settings -> SphereHDR, or install standalone via SideStore)"
             isLiveActivityActive = false
             return
         }
 
-        // End any stale activities from earlier sessions cleanly
         for existing in Activity<StitchActivityAttributes>.activities {
             Task {
                 await existing.end(nil, dismissalPolicy: .immediate)

@@ -13,6 +13,7 @@ struct GalleryView: View {
     @State private var selectedTab: LibraryTab = .stitched
     @State private var items: [SavedSphereItem] = []
     @State private var rawSessions: [RawCaptureSession] = []
+    @State private var batchResolution: OutputResolution = .res6K
     @State private var viewerPayload: GalleryViewerPayload?
     @State private var restitchSession: RawCaptureSession?
     @State private var isLoadingItem = false
@@ -42,14 +43,15 @@ struct GalleryView: View {
                                     .foregroundStyle(accentGold)
                                 Text(job.stageText)
                                     .font(.caption2)
-                                    .foregroundStyle(.white.opacity(0.7))
+                                    .foregroundStyle(settings.secondaryText)
                                     .lineLimit(1)
                             }
                             Spacer()
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
-                        .background(accentGold.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(settings.elevatedSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
                         .padding(.horizontal, 16)
                         .padding(.top, 8)
                     }
@@ -76,7 +78,7 @@ struct GalleryView: View {
                         .tint(accentGold)
                         .scaleEffect(1.2)
                         .padding(22)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
             }
             .navigationTitle("360° Library")
@@ -87,7 +89,7 @@ struct GalleryView: View {
                         showSettings = true
                     } label: {
                         Image(systemName: "gearshape.fill")
-                            .foregroundStyle(settings.primaryText.opacity(0.85))
+                            .foregroundStyle(settings.accentColor)
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -120,7 +122,8 @@ struct GalleryView: View {
                 SettingsView()
             }
         }
-        .preferredColorScheme(settings.preferredColorScheme)
+        .tint(settings.accentColor)
+        .preferredColorScheme(.dark)
     }
 
     @ViewBuilder
@@ -130,13 +133,13 @@ struct GalleryView: View {
             VStack(spacing: 12) {
                 Image(systemName: "globe.americas.fill")
                     .font(.system(size: 42, weight: .light))
-                    .foregroundStyle(accentGold.opacity(0.8))
+                    .foregroundStyle(accentGold.opacity(0.85))
                 Text("No PhotoSpheres Yet")
                     .font(.headline)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(settings.primaryText)
                 Text("Capture your first 360° EDR PhotoSphere and it will appear here.")
                     .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(settings.secondaryText)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 36)
             }
@@ -145,7 +148,7 @@ struct GalleryView: View {
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 12) {
                     ForEach(items) { item in
-                        SphereThumbnailCard(item: item, accentGold: accentGold) {
+                        SphereThumbnailCard(item: item, settings: settings) {
                             openItem(item)
                         } onDelete: {
                             try? FileManager.default.removeItem(at: item.url)
@@ -166,26 +169,59 @@ struct GalleryView: View {
             VStack(spacing: 12) {
                 Image(systemName: "square.stack.3d.up.fill")
                     .font(.system(size: 40, weight: .light))
-                    .foregroundStyle(accentGold.opacity(0.8))
+                    .foregroundStyle(accentGold.opacity(0.85))
                 Text("No Raw Sequences Saved")
                     .font(.headline)
-                    .foregroundStyle(.white)
-                Text("Saved raw linear EDR sequences let you re-stitch with OpenCV AutoStitch at 4K or 6K anytime.")
+                    .foregroundStyle(settings.primaryText)
+                Text("Saved raw linear EDR sequences let you re-stitch individually or in batch at 4K, 6K, or 8K anytime.")
                     .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(settings.secondaryText)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 32)
             }
             Spacer()
         } else {
             ScrollView {
-                LazyVGrid(columns: columns, spacing: 12) {
-                    ForEach(rawSessions) { session in
-                        RawSessionCard(session: session, accentGold: accentGold) {
-                            restitchSession = session
-                        } onDelete: {
-                            RawSessionStore.deleteSession(session)
-                            reload()
+                VStack(spacing: 12) {
+                    // Batch Raw Re-Stitch Queue Card
+                    HStack(spacing: 10) {
+                        Picker("Batch Res", selection: $batchResolution) {
+                            ForEach(OutputResolution.allCases) { r in
+                                Text(r.rawValue).tag(r)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(width: 140)
+
+                        Button {
+                            jobManager.enqueueBatch(sessions: rawSessions, resolution: batchResolution) {
+                                reload()
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "square.stack.3d.forward.dottedline.fill")
+                                Text("Re-Stitch All (\(rawSessions.count))")
+                                    .font(.caption.weight(.bold))
+                            }
+                            .foregroundStyle(settings.accentForeground)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .background(accentGold, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        .disabled(jobManager.currentJob != nil && !(jobManager.currentJob?.isCompleted ?? true))
+                    }
+                    .padding(10)
+                    .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.8))
+
+                    LazyVGrid(columns: columns, spacing: 12) {
+                        ForEach(rawSessions) { session in
+                            RawSessionCard(session: session, settings: settings) {
+                                restitchSession = session
+                            } onDelete: {
+                                RawSessionStore.deleteSession(session)
+                                reload()
+                            }
                         }
                     }
                 }
@@ -218,7 +254,7 @@ struct GalleryView: View {
 // MARK: - Stitched PhotoSphere Card
 private struct SphereThumbnailCard: View {
     let item: SavedSphereItem
-    let accentGold: Color
+    @ObservedObject var settings: AppSettings
     let onTap: () -> Void
     let onDelete: () -> Void
 
@@ -227,7 +263,7 @@ private struct SphereThumbnailCard: View {
     var body: some View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 6) {
-                Color.white.opacity(0.08)
+                settings.elevatedSurface
                     .frame(height: 110)
                     .overlay {
                         if let uiImage = thumb {
@@ -246,35 +282,36 @@ private struct SphereThumbnailCard: View {
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2.5)
-                                .background(Color.black.opacity(0.72), in: Capsule())
+                                .background(settings.hudGlassBackground, in: Capsule())
                                 .padding(6)
                         }
                     }
                     .overlay(alignment: .topTrailing) {
                         Text("EDR 360°")
                             .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.black)
+                            .foregroundStyle(settings.accentForeground)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2.5)
-                            .background(accentGold, in: Capsule())
+                            .background(settings.accentColor, in: Capsule())
                             .padding(6)
                     }
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(item.width)×\(item.height)")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(settings.primaryText)
                         .lineLimit(1)
                     Text(item.createdAt.formatted(date: .abbreviated, time: .shortened))
                         .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.55))
+                        .foregroundStyle(settings.secondaryText)
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(8)
             .frame(maxWidth: .infinity)
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.75))
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -297,7 +334,7 @@ private struct SphereThumbnailCard: View {
 // MARK: - Raw Capture Sequence Card
 private struct RawSessionCard: View {
     let session: RawCaptureSession
-    let accentGold: Color
+    @ObservedObject var settings: AppSettings
     let onTap: () -> Void
     let onDelete: () -> Void
 
@@ -306,7 +343,7 @@ private struct RawSessionCard: View {
     var body: some View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 6) {
-                Color.white.opacity(0.08)
+                settings.elevatedSurface
                     .frame(height: 110)
                     .overlay {
                         if let uiImage = thumb {
@@ -320,36 +357,37 @@ private struct RawSessionCard: View {
                     .overlay(alignment: .topLeading) {
                         Text("\(session.frames.count) RAW")
                             .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.black)
+                            .foregroundStyle(settings.accentForeground)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2.5)
-                            .background(accentGold, in: Capsule())
+                            .background(settings.accentColor, in: Capsule())
                             .padding(6)
                     }
                     .overlay(alignment: .bottomTrailing) {
                         Image(systemName: "wand.and.stars")
                             .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(settings.accentColor)
                             .padding(6)
-                            .background(.black.opacity(0.65), in: Circle())
+                            .background(settings.hudGlassBackground, in: Circle())
                             .padding(6)
                     }
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(session.captureMode) · \(session.formattedSize)")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(settings.primaryText)
                         .lineLimit(1)
                     Text(session.createdAt.formatted(date: .abbreviated, time: .shortened))
                         .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.55))
+                        .foregroundStyle(settings.secondaryText)
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(8)
             .frame(maxWidth: .infinity)
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.75))
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -370,13 +408,13 @@ private struct RawSessionCard: View {
     }
 }
 
-// MARK: - Re-Stitch Sheet (OpenCV AutoStitch 4K / 6K)
+// MARK: - Re-Stitch Sheet (OpenCV AutoStitch 4K / 6K / 8K)
 private struct RawRestitchSheet: View {
     @Environment(\.dismiss) private var dismiss
     let session: RawCaptureSession
     let onFinishedSingle: (StitchedResult) -> Void
 
-    @State private var resolution: OutputResolution = .res4K
+    @State private var resolution: OutputResolution = .res6K
     @State private var isRunning = false
     @State private var progress: Double = 0
     @State private var statusText: String = ""
@@ -397,36 +435,36 @@ private struct RawRestitchSheet: View {
                                 .font(.system(size: 24))
                                 .foregroundStyle(accentGold)
                                 .frame(width: 48, height: 48)
-                                .background(accentGold.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .background(settings.elevatedSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("\(session.frames.count) Raw Linear EDR Frames")
                                     .font(.headline)
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(settings.primaryText)
                                 Text("\(session.captureMode) · \(session.hdrMode) · \(session.formattedSize)")
                                     .font(.caption)
-                                    .foregroundStyle(.white.opacity(0.6))
+                                    .foregroundStyle(settings.secondaryText)
                             }
                             Spacer()
                         }
                         .padding(14)
-                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.8))
 
-                        HStack {
-                            Text("Output Resolution")
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Output Resolution (\(resolution.width)×\(resolution.height))")
                                 .font(.subheadline.weight(.medium))
-                                .foregroundStyle(.white.opacity(0.85))
-                            Spacer()
+                                .foregroundStyle(settings.primaryText)
                             Picker("Resolution", selection: $resolution) {
                                 ForEach(OutputResolution.allCases) { r in
-                                    Text("\(r.rawValue) (\(r.width)×\(r.height))").tag(r)
+                                    Text(r.rawValue).tag(r)
                                 }
                             }
                             .pickerStyle(.segmented)
-                            .frame(width: 190)
                         }
                         .padding(14)
-                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.8))
 
                         Button {
                             runAutoStitch()
@@ -436,7 +474,7 @@ private struct RawRestitchSheet: View {
                                 Text("Re-Stitch with OpenCV AutoStitch (\(resolution.rawValue))")
                                     .font(.subheadline.weight(.bold))
                             }
-                            .foregroundStyle(.black)
+                            .foregroundStyle(settings.accentForeground)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
                             .background(accentGold, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -462,14 +500,15 @@ private struct RawRestitchSheet: View {
                             .frame(width: 230)
                         Text(statusText)
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(settings.primaryText)
                             .multilineTextAlignment(.center)
                         Text("\(Int(progress * 100))%")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(accentGold)
                     }
                     .padding(24)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(settings.tonalBorder, lineWidth: 1))
                 }
             }
             .navigationTitle("Raw Re-Stitch Studio")
@@ -482,6 +521,8 @@ private struct RawRestitchSheet: View {
                 }
             }
         }
+        .tint(settings.accentColor)
+        .preferredColorScheme(.dark)
     }
 
     private func runAutoStitch() {

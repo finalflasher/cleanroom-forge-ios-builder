@@ -60,10 +60,12 @@ struct SettingsView: View {
                 Button("Cancel", role: .cancel) {}
             }
         }
-        .preferredColorScheme(settings.preferredColorScheme)
+        .tint(settings.accentColor)
+        .preferredColorScheme(.dark)
+        .animation(.easeInOut(duration: 0.25), value: settings.accentHex)
     }
 
-    // MARK: - Appearance & Color Theme Presets
+    // MARK: - Material You Dynamic Theme
     private var appearanceSection: some View {
         let cols = [
             GridItem(.flexible(), spacing: 10),
@@ -73,10 +75,19 @@ struct SettingsView: View {
         ]
 
         return VStack(alignment: .leading, spacing: 10) {
-            Text("APPEARANCE & COLOR THEME")
-                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                .foregroundStyle(settings.secondaryText)
-                .padding(.horizontal, 4)
+            HStack {
+                Text("DYNAMIC MATERIAL THEME")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundStyle(settings.secondaryText)
+                Spacer()
+                Text("FULL-APP TINT")
+                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .foregroundStyle(settings.accentForeground)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(settings.accentColor, in: Capsule())
+            }
+            .padding(.horizontal, 4)
 
             VStack(alignment: .leading, spacing: 14) {
                 LazyVGrid(columns: cols, spacing: 10) {
@@ -87,29 +98,24 @@ struct SettingsView: View {
                             : preset.swatchColor
 
                         Button {
-                            settings.themePreset = preset
+                            withAnimation(.easeInOut(duration: 0.22)) {
+                                settings.themePreset = preset
+                            }
                         } label: {
                             VStack(spacing: 6) {
                                 ZStack {
-                                    if preset == .system {
-                                        Circle()
-                                            .fill(
-                                                AngularGradient(
-                                                    colors: [.blue, .purple, .pink, .orange, .yellow, .green, .blue],
-                                                    center: .center
-                                                )
-                                            )
-                                            .frame(width: 30, height: 30)
-                                    } else {
-                                        Circle()
-                                            .fill(displaySwatch)
-                                            .frame(width: 30, height: 30)
-                                    }
+                                    Circle()
+                                        .fill(displaySwatch)
+                                        .frame(width: 32, height: 32)
 
                                     if isSelected {
                                         Image(systemName: "checkmark")
                                             .font(.system(size: 12, weight: .bold))
-                                            .foregroundStyle(preset.needsDarkForeground ? .black : .white)
+                                            .foregroundStyle(
+                                                preset == .custom
+                                                    ? (ThemeColorHelper.isBrightHex(settings.customAccentHex) ? .black : .white)
+                                                    : (preset.needsDarkForeground ? .black : .white)
+                                            )
                                     }
                                 }
                                 .overlay(
@@ -125,62 +131,118 @@ struct SettingsView: View {
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 6)
+                            .background(
+                                isSelected ? settings.elevatedSurface : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            )
                         }
                         .buttonStyle(.plain)
                     }
                 }
 
-                if settings.themePreset == .custom {
-                    Divider().overlay(settings.dividerColor)
-                    ColorPicker("Match Wallpaper / Custom Accent", selection: customColorBinding, supportsOpacity: false)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(settings.primaryText)
-                }
-
                 Divider().overlay(settings.dividerColor)
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("App Surface")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(settings.primaryText)
-                    Picker("Surface", selection: Binding(
-                        get: { settings.surfaceTheme },
-                        set: { newVal in
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                settings.surfaceTheme = newVal
-                            }
-                        }
-                    )) {
-                        ForEach(SurfaceTheme.allCases) { s in
-                            Text(s.rawValue).tag(s)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    Text("Choose System to automatically follow iOS Light/Dark & Wallpaper theme")
-                        .font(.caption2)
+                ColorPicker("Custom Material Seed Color", selection: customColorBinding, supportsOpacity: false)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(settings.primaryText)
+
+                // Live tonal swatch preview strip
+                HStack(spacing: 6) {
+                    Text("Tonal Palette")
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(settings.secondaryText)
+                    Spacer()
+                    Circle().fill(settings.surfaceBackground).frame(width: 14, height: 14)
+                        .overlay(Circle().stroke(settings.tonalBorder, lineWidth: 0.8))
+                    Circle().fill(settings.cardBackground).frame(width: 14, height: 14)
+                        .overlay(Circle().stroke(settings.tonalBorder, lineWidth: 0.8))
+                    Circle().fill(settings.elevatedSurface).frame(width: 14, height: 14)
+                        .overlay(Circle().stroke(settings.tonalBorder, lineWidth: 0.8))
+                    Circle().fill(settings.accentColor).frame(width: 14, height: 14)
                 }
             }
             .padding(14)
             .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
         }
     }
 
+    // MARK: - Smart Capture, 48MP Sensor & Metadata
     private var smartCaptureSection: some View {
         let tierText = settings.qualityTierLabel.uppercased()
         return VStack(alignment: .leading, spacing: 10) {
-            Text("SMART CAPTURE & NIGHT FUSION")
+            Text("PRO CAPTURE & METADATA")
                 .font(.system(size: 11, weight: .bold, design: .monospaced))
                 .foregroundStyle(settings.secondaryText)
                 .padding(.horizontal, 4)
 
             VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Sensor Capture Detail")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(settings.primaryText)
+                        Spacer()
+                        Text(settings.captureDetailMode.rawValue)
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(settings.accentForeground)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(settings.accentColor, in: Capsule())
+                    }
+                    Picker("Capture Detail", selection: Binding(
+                        get: { settings.captureDetailMode },
+                        set: { settings.captureDetailMode = $0 }
+                    )) {
+                        ForEach(CaptureDetailMode.allCases) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    Text("Uses iPhone 16 Pro 48MP / 24MP high-detail sensor readout for sharper 6K & 8K PhotoSpheres")
+                        .font(.caption)
+                        .foregroundStyle(settings.secondaryText)
+                }
+                .padding(14)
+
+                Divider().overlay(settings.dividerColor)
+
+                Toggle(isOn: $settings.tagGPSLocation) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("GPS Location Tagging")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(settings.primaryText)
+                        Text("Embeds exact EXIF GPS coordinates & Photos map pin + True North compass heading")
+                            .font(.caption)
+                            .foregroundStyle(settings.secondaryText)
+                    }
+                }
+                .tint(settings.accentColor)
+                .padding(14)
+
+                Divider().overlay(settings.dividerColor)
+
+                Toggle(isOn: $settings.autoCapPoles) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("On-Device Sky / Ceiling Auto-Cap")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(settings.primaryText)
+                        Text("Smoothly fills uncaptured zenith & nadir poles with natural color gradients (no black holes)")
+                            .font(.caption)
+                            .foregroundStyle(settings.secondaryText)
+                    }
+                }
+                .tint(settings.accentColor)
+                .padding(14)
+
+                Divider().overlay(settings.dividerColor)
+
                 Toggle(isOn: $settings.adaptiveNightFusion) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Adaptive Multi-Frame Fusion")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(settings.primaryText)
-                        Text("Auto-blends multiple frames like Night Mode when held still; switches to fast shutter automatically if shaking")
+                        Text("Auto-blends multiple frames like Night Mode when still; switches to fast shutter if shaking")
                             .font(.caption)
                             .foregroundStyle(settings.secondaryText)
                     }
@@ -220,23 +282,55 @@ struct SettingsView: View {
                 .padding(14)
             }
             .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
         }
     }
 
+    // MARK: - Viewfinder HUD
     private var hudSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("VIEWFINDER HUD")
+            Text("VIEWFINDER HUD & AR GUIDES")
                 .font(.system(size: 11, weight: .bold, design: .monospaced))
                 .foregroundStyle(settings.secondaryText)
                 .padding(.horizontal, 4)
 
             VStack(spacing: 0) {
+                Toggle(isOn: $settings.showMiniRadar) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("3D Mini-Radar Coverage Globe")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(settings.primaryText)
+                        Text("Live rotating corner wireframe sphere showing captured vs remaining angles")
+                            .font(.caption)
+                            .foregroundStyle(settings.secondaryText)
+                    }
+                }
+                .tint(settings.accentColor)
+                .padding(14)
+
+                Divider().overlay(settings.dividerColor)
+
+                Toggle(isOn: $settings.showGhostPreview) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("AR Stitched Ghost Preview")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(settings.primaryText)
+                        Text("Projects translucent 3D footprints of already-captured shots right in the viewfinder")
+                            .font(.caption)
+                            .foregroundStyle(settings.secondaryText)
+                    }
+                }
+                .tint(settings.accentColor)
+                .padding(14)
+
+                Divider().overlay(settings.dividerColor)
+
                 Toggle(isOn: $settings.showTelemetryPill) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Top Telemetry Pill")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(settings.primaryText)
-                        Text("Show shutter speed, FPS & stability pill under Dynamic Island (turn off for ultra-clean viewfinder)")
+                        Text("Show shutter speed, FPS & stability pill under Dynamic Island")
                             .font(.caption)
                             .foregroundStyle(settings.secondaryText)
                     }
@@ -344,9 +438,11 @@ struct SettingsView: View {
                 .padding(14)
             }
             .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
         }
     }
 
+    // MARK: - Processing & Dynamic Island
     private var processingSection: some View {
         let liveSupported = StitchJobManager.shared.areLiveActivitiesSupported
         return VStack(alignment: .leading, spacing: 10) {
@@ -391,8 +487,8 @@ struct SettingsView: View {
                                     .background(settings.accentColor, in: Capsule())
                             }
                             Text(liveSupported
-                                 ? "Shows live stitching progress on Dynamic Island & Lock Screen when you swipe home or switch apps"
-                                 : "Install standalone via SideStore (keep App Extensions) for system Dynamic Island; LiveContainer blocks extensions")
+                                 ? "Compact Timer-style circular progress on Dynamic Island & Lock Screen"
+                                 : "Install standalone via SideStore (keep App Extensions) for system Dynamic Island")
                                 .font(.caption)
                                 .foregroundStyle(settings.secondaryText)
                         }
@@ -443,6 +539,7 @@ struct SettingsView: View {
                 .padding(14)
             }
             .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
         }
     }
 
@@ -482,7 +579,7 @@ struct SettingsView: View {
                     .foregroundStyle(settings.accentColor)
             }
             .padding(14)
-            .background(settings.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(settings.elevatedSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .stroke(settings.accentColor.opacity(0.65), lineWidth: 1.2)
@@ -503,7 +600,7 @@ struct SettingsView: View {
                         Text("Keep Raw EDR Sequences")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(settings.primaryText)
-                        Text("Save captured linear HDR frames so you can re-stitch at 4K or 6K anytime")
+                        Text("Save captured linear HDR frames for 4K / 6K / 8K single or batch re-stitching")
                             .font(.caption)
                             .foregroundStyle(settings.secondaryText)
                     }
@@ -531,20 +628,21 @@ struct SettingsView: View {
                         .foregroundStyle(.red)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
-                        .background(Color.red.opacity(0.14), in: Capsule())
+                        .background(Color.red.opacity(0.16), in: Capsule())
                     }
                 }
                 .padding(14)
             }
             .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
         }
     }
 
     private var footerView: some View {
         VStack(spacing: 3) {
-            Text("SphereHDR v10.0.0 · Pro Flagship Edition")
+            Text("SphereHDR v11.0.0 · Material You + Pro Flagship")
                 .font(.caption2.monospaced())
-                .foregroundStyle(settings.secondaryText.opacity(0.7))
+                .foregroundStyle(settings.secondaryText.opacity(0.75))
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 4)

@@ -1,22 +1,24 @@
 import Foundation
 import UIKit
 import UserNotifications
+import CoreLocation
 import simd
 
 enum SphereStitcher {
     /// Human-readable reason if the most recent stitch returned nil (shown in UI pill/toast).
     static var lastErrorMessage: String?
 
-    /// v9.2 Gyro-Stabilized OpenCV 5.1 AutoStitch Engine:
-    /// SIFT + Gyro-Masked Neighbor Matching + 3D Relative-Angle Outlier Rejection +
-    /// Gravity-Leveled Horizon + Spherical Warper + GraphCut + Multi-Band Blending +
-    /// Apple ISO HDR Gain Map + GPano XMP + Background iOS Task & Live Progress.
+    /// v11.0 Pro AutoStitch Engine:
+    /// SIFT(2200) + Two-Pass Confidence + Gyro-Masked Neighbor Matching + GraphCut Ghost Removal +
+    /// Multi-Band Blending + On-Device Sky/Ceiling Auto-Cap + Apple ISO HDR Gain Map +
+    /// True North Compass GPano XMP + Lossless EXIF GPS Tagging.
     static func stitch(
         shots: [CapturedShot],
         outputWidth: Int,
         outputHeight: Int,
         engine: StitchingEngine = .opencvAutoStitch,
         saveToPhotos: Bool = true,
+        location: CLLocation? = nil,
         progress: @escaping (Double, String) -> Void
     ) async -> StitchedResult? {
         guard !shots.isEmpty else {
@@ -26,6 +28,10 @@ enum SphereStitcher {
         lastErrorMessage = nil
 
         let allowBG = AppSettings.shared.backgroundProcessing
+        let enableAutoCap = AppSettings.shared.autoCapPoles
+        let allowGPS = AppSettings.shared.tagGPSLocation
+        let effectiveLocation = allowGPS ? location : nil
+
         var bgTaskID: UIBackgroundTaskIdentifier = .invalid
         if allowBG {
             bgTaskID = await MainActor.run {
@@ -93,7 +99,7 @@ enum SphereStitcher {
                 outHeight: &panoH,
                 outStatusCode: &statusCode,
                 progressBlock: { pct, stage in
-                    let mapped = 0.08 + pct * 0.78
+                    let mapped = 0.08 + pct * 0.76
                     Task { @MainActor in
                         progress(mapped, stage)
                     }
@@ -110,24 +116,18 @@ enum SphereStitcher {
                 return nil
             }
 
-            await MainActor.run { progress(0.88, "Mapping \(panoW)×\(panoH) sphere to EDR…") }
+            await MainActor.run { progress(0.86, "Mapping \(panoW)×\(panoH) sphere to EDR…") }
 
             let outW = outputWidth
             let outH = outputHeight
             let totalPixels = outW * outH
             var linearRGB = [Float](repeating: 0, count: totalPixels * 3)
-
-            for i in 0..<totalPixels {
-                let o = i * 3
-                linearRGB[o] = 0.004
-                linearRGB[o + 1] = 0.006
-                linearRGB[o + 2] = 0.011
-            }
+            var validMask = [UInt8](repeating: 0, count: totalPixels)
 
             let pw = Int(panoW)
             let ph = Int(panoH)
-            let maxDrawW = Int(Float(outW) * 0.94)
-            let maxDrawH = Int(Float(outH) * 0.90)
+            let maxDrawW = Int(Float(outW) * 0.96)
+            let maxDrawH = Int(Float(outH) * 0.92)
             let scale = min(Float(maxDrawW) / Float(pw), Float(maxDrawH) / Float(ph))
             let dstW = max(16, min(outW, Int(round(Float(pw) * scale))))
             let dstH = max(16, min(outH, Int(round(Float(ph) * scale))))
@@ -173,11 +173,28 @@ enum SphereStitcher {
                             }
                         }
 
-                        let o = (dstRow + offX + dx) * 3
+                        let px = dstRow + offX + dx
+                        let o = px * 3
                         linearRGB[o] = lr
                         linearRGB[o + 1] = lg
                         linearRGB[o + 2] = lb
+                        validMask[px] = 1
                     }
+                }
+            }
+
+            // On-Device Sky / Ceiling & Floor Polar Auto-Cap:
+            // Smoothly synthesizes natural radial polar gradients from the valid horizon/edge pixels
+            // so zenith & nadir never show harsh black holes in 360° or Tiny Planet mode!
+            if enableAutoCap {
+                await MainActor.run { progress(0.90, "Auto-capping sky & ground poles…") }
+                autoCapUnfilledPoles(rgb: &linearRGB, mask: validMask, width: outW, height: outH)
+            } else {
+                for i in 0..<totalPixels where validMask[i] == 0 {
+                    let o = i * 3
+                    linearRGB[o] = 0.004
+                    linearRGB[o + 1] = 0.006
+                    linearRGB[o + 2] = 0.011
                 }
             }
 
@@ -189,11 +206,16 @@ enum SphereStitcher {
             )
 
             var centroid = SIMD3<Float>(0, 0, 0)
-            for s in shots { centroid += s.basis.forward }
+            var avgRoll: Float = 0
+            for s in shots {
+                centroid += s.basis.forward
+                avgRoll += s.basis.roll
+            }
+            avgRoll /= Float(max(1, shots.count))
             let centerYaw = simd_length(centroid) > 0.05 ? atan2(centroid.x, centroid.y) : shots[0].basis.yaw
             let centerPitch = simd_length(centroid) > 0.05 ? asin(max(-1.0, min(1.0, simd_normalize(centroid).z))) : 0.0
 
-            await MainActor.run { progress(0.94, "Encoding Apple EDR Gain Map…") }
+            await MainActor.run { progress(0.94, "Encoding Apple EDR Gain Map & GPS…") }
             let finalHDR = HDRBuffer(width: outW, height: outH, rgb: linearRGB, isEDR: isEDR)
             guard let bundle = HDRProcessor.exportHDRBundle(from: finalHDR) else {
                 lastErrorMessage = "Failed to encode Apple EDR Gain Map."
@@ -205,7 +227,10 @@ enum SphereStitcher {
                 width: outW,
                 height: outH,
                 headingDegrees: Double(centerYaw * 180.0 / .pi),
-                engineName: engine.title
+                pitchDegrees: Double(centerPitch * 180.0 / .pi),
+                rollDegrees: Double(avgRoll * 180.0 / .pi),
+                engineName: engine.title,
+                location: effectiveLocation
             )
 
             let saved = GPanoMetadataWriter.saveLocally(
@@ -215,11 +240,12 @@ enum SphereStitcher {
                 engineTag: engine.shortTag
             )
             if saveToPhotos {
-                _ = await GPanoMetadataWriter.saveToPhotosLibrary(jpegData: gpanoJPEG)
+                _ = await GPanoMetadataWriter.saveToPhotosLibrary(jpegData: gpanoJPEG, location: effectiveLocation)
             }
 
             let elapsed = Date().timeIntervalSince(startTime)
-            let diag = "Gyro-Stabilized AutoStitch · \(pw)×\(ph) · \(String(format: "%.1fs", elapsed))"
+            let gpsTag = effectiveLocation != nil ? " · GPS" : ""
+            let diag = "AutoStitch · \(outW)×\(outH)\(gpsTag) · \(String(format: "%.1fs", elapsed))"
             await MainActor.run { progress(1.0, "Complete (\(String(format: "%.1fs", elapsed)))") }
 
             return StitchedResult(
@@ -230,7 +256,7 @@ enum SphereStitcher {
                 savedItem: saved,
                 centerPitchRad: centerPitch,
                 bounds: bounds,
-                isPartialSphere: true,
+                isPartialSphere: !enableAutoCap,
                 isEDR: isEDR,
                 engine: engine,
                 elapsedSeconds: elapsed,
@@ -252,6 +278,96 @@ enum SphereStitcher {
         }
 
         return result
+    }
+
+    /// Synthesizes smooth, natural sky/ceiling (top) & ground/floor (bottom) gradients for any uncaptured polar regions.
+    private static func autoCapUnfilledPoles(rgb: inout [Float], mask: [UInt8], width: Int, height: Int) {
+        var topY = [Int](repeating: -1, count: width)
+        var botY = [Int](repeating: -1, count: width)
+        var topR = [Float](repeating: 0, count: width)
+        var topG = [Float](repeating: 0, count: width)
+        var topB = [Float](repeating: 0, count: width)
+        var botR = [Float](repeating: 0, count: width)
+        var botG = [Float](repeating: 0, count: width)
+        var botB = [Float](repeating: 0, count: width)
+
+        var sumTopR: Float = 0, sumTopG: Float = 0, sumTopB: Float = 0, topCount: Float = 0
+        var sumBotR: Float = 0, sumBotG: Float = 0, sumBotB: Float = 0, botCount: Float = 0
+
+        for x in 0..<width {
+            for y in 0..<height {
+                if mask[y * width + x] == 1 {
+                    let sy = min(height - 1, y + 2)
+                    let useY = mask[sy * width + x] == 1 ? sy : y
+                    let o = (useY * width + x) * 3
+                    topY[x] = y
+                    topR[x] = rgb[o]; topG[x] = rgb[o + 1]; topB[x] = rgb[o + 2]
+                    sumTopR += rgb[o]; sumTopG += rgb[o + 1]; sumTopB += rgb[o + 2]; topCount += 1
+                    break
+                }
+            }
+            for y in stride(from: height - 1, through: 0, by: -1) {
+                if mask[y * width + x] == 1 {
+                    let sy = max(0, y - 2)
+                    let useY = mask[sy * width + x] == 1 ? sy : y
+                    let o = (useY * width + x) * 3
+                    botY[x] = y
+                    botR[x] = rgb[o]; botG[x] = rgb[o + 1]; botB[x] = rgb[o + 2]
+                    sumBotR += rgb[o]; sumBotG += rgb[o + 1]; sumBotB += rgb[o + 2]; botCount += 1
+                    break
+                }
+            }
+        }
+
+        let avgTopR = topCount > 0 ? sumTopR / topCount : 0.08
+        let avgTopG = topCount > 0 ? sumTopG / topCount : 0.12
+        let avgTopB = topCount > 0 ? sumTopB / topCount : 0.18
+
+        let avgBotR = botCount > 0 ? sumBotR / botCount : 0.05
+        let avgBotG = botCount > 0 ? sumBotG / botCount : 0.05
+        let avgBotB = botCount > 0 ? sumBotB / botCount : 0.06
+
+        // Slight natural zenith glow / nadir softening
+        let zenithR = min(1.0, avgTopR * 0.94 + 0.01)
+        let zenithG = min(1.0, avgTopG * 0.96 + 0.01)
+        let zenithB = min(1.0, avgTopB * 1.02 + 0.015)
+
+        let nadirR = avgBotR * 0.78
+        let nadirG = avgBotG * 0.78
+        let nadirB = avgBotB * 0.78
+
+        let midY = height / 2
+        for y in 0..<height {
+            let row = y * width
+            for x in 0..<width {
+                let idx = row + x
+                if mask[idx] == 1 { continue }
+                let o = idx * 3
+                if y < midY {
+                    let edgeY = topY[x] >= 0 ? topY[x] : midY
+                    let span = Float(max(1, edgeY))
+                    let dist = max(0, min(1, Float(edgeY - y) / span))
+                    let smooth = dist * dist * (3 - 2 * dist)
+                    let er = topY[x] >= 0 ? topR[x] : avgTopR
+                    let eg = topY[x] >= 0 ? topG[x] : avgTopG
+                    let eb = topY[x] >= 0 ? topB[x] : avgTopB
+                    rgb[o]     = er * (1 - smooth) + zenithR * smooth
+                    rgb[o + 1] = eg * (1 - smooth) + zenithG * smooth
+                    rgb[o + 2] = eb * (1 - smooth) + zenithB * smooth
+                } else {
+                    let edgeY = botY[x] >= 0 ? botY[x] : midY
+                    let span = Float(max(1, (height - 1) - edgeY))
+                    let dist = max(0, min(1, Float(y - edgeY) / span))
+                    let smooth = dist * dist * (3 - 2 * dist)
+                    let er = botY[x] >= 0 ? botR[x] : avgBotR
+                    let eg = botY[x] >= 0 ? botG[x] : avgBotG
+                    let eb = botY[x] >= 0 ? botB[x] : avgBotB
+                    rgb[o]     = er * (1 - smooth) + nadirR * smooth
+                    rgb[o + 1] = eg * (1 - smooth) + nadirG * smooth
+                    rgb[o + 2] = eb * (1 - smooth) + nadirB * smooth
+                }
+            }
+        }
     }
 
     private static func hdrBufferToRGBA8(_ buf: HDRBuffer) -> Data {

@@ -18,6 +18,7 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var fpsMode: FPSMode = .auto
     @Published var activeFPS: Int = 60
     @Published var isExposureLocked = false
+    @Published var evBias: Float = 0.0
     @Published var hFovRad: Float = 72.0 * .pi / 180.0
     @Published var vFovRad: Float = 92.0 * .pi / 180.0
     @Published var exposureDurationSeconds: Double = 1.0 / 60.0
@@ -79,6 +80,39 @@ final class CameraManager: NSObject, ObservableObject {
         sessionQueue.async { [weak self] in
             self?.applyFrameRateLocked(mode: mode)
         }
+    }
+
+    /// Manual EV / Exposure Compensation (-2.0 to +2.0 EV)
+    func setEVBias(_ bias: Float) {
+        let clampedUI = max(-2.0, min(2.0, bias))
+        DispatchQueue.main.async { self.evBias = clampedUI }
+        sessionQueue.async { [weak self] in
+            guard let self = self, let cam = self.currentDevice else { return }
+            let clampedHW = max(cam.minExposureTargetBias, min(cam.maxExposureTargetBias, clampedUI))
+            do {
+                try cam.lockForConfiguration()
+                cam.setExposureTargetBias(clampedHW, completionHandler: nil)
+                cam.unlockForConfiguration()
+            } catch { }
+        }
+    }
+
+    /// Updates hardware maxPhotoDimensions for 12MP / 24MP / 48MP capture on iPhone 16 Pro
+    func applyCaptureDetailMode(_ mode: CaptureDetailMode) {
+        sessionQueue.async { [weak self] in
+            guard let self = self, let cam = self.currentDevice else { return }
+            self.applyMaxPhotoDimensionsLocked(cam: cam, mode: mode)
+        }
+    }
+
+    private func applyMaxPhotoDimensionsLocked(cam: AVCaptureDevice, mode: CaptureDetailMode) {
+        let supported = cam.activeFormat.supportedMaxPhotoDimensions
+        guard !supported.isEmpty else { return }
+        let targetW = mode.targetWidth
+        let best = supported.min { a, b in
+            abs(Int(a.width) - Int(targetW)) < abs(Int(b.width) - Int(targetW))
+        } ?? supported.last!
+        self.photoOutput.maxPhotoDimensions = best
     }
 
     func setExposureAndWBLock(_ locked: Bool) {
@@ -217,6 +251,9 @@ final class CameraManager: NSObject, ObservableObject {
                     .sorted(by: { a, b in
                         let da = CMVideoFormatDescriptionGetDimensions(a.formatDescription)
                         let db = CMVideoFormatDescriptionGetDimensions(b.formatDescription)
+                        let maxA = a.supportedMaxPhotoDimensions.map { Int($0.width) * Int($0.height) }.max() ?? 0
+                        let maxB = b.supportedMaxPhotoDimensions.map { Int($0.width) * Int($0.height) }.max() ?? 0
+                        if maxA != maxB { return maxA > maxB }
                         return (da.width * da.height) > (db.width * db.height)
                     })
                     .first {
@@ -225,8 +262,11 @@ final class CameraManager: NSObject, ObservableObject {
                 if cam.isGeometricDistortionCorrectionSupported {
                     cam.isGeometricDistortionCorrectionEnabled = true
                 }
+                let clampedEV = max(cam.minExposureTargetBias, min(cam.maxExposureTargetBias, self.evBias))
+                cam.setExposureTargetBias(clampedEV, completionHandler: nil)
                 cam.unlockForConfiguration()
 
+                self.applyMaxPhotoDimensionsLocked(cam: cam, mode: AppSettings.shared.captureDetailMode)
                 self.applyFrameRateLocked(mode: self.fpsMode)
 
                 let rawDeg: Float = cam.activeFormat.geometricDistortionCorrectedVideoFieldOfView > 10
@@ -265,10 +305,6 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
-    /// Adaptive Night-Mode Multi-Frame Burst & HDR Capture:
-    /// - When camera is steady & Adaptive Fusion is enabled, captures up to 4 frames (respecting hardware maxBracketedCapturePhotoCount)
-    ///   for temporal noise reduction + crisp detail fusion!
-    /// - When camera is shaky, immediately falls back to fast single-frame prioritization so shutter doesn't drag or blur.
     func capturePhoto(
         hdrMode: HDRMode,
         burstFrames: Int = 1,
@@ -290,17 +326,18 @@ final class CameraManager: NSObject, ObservableObject {
 
             let maxBracket = Int(self.photoOutput.maxBracketedCapturePhotoCount)
             let codec: AVVideoCodecType = self.photoOutput.availablePhotoCodecTypes.contains(.hevc) ? .hevc : .jpeg
+            let baseEV = self.evBias
 
-            // Case 1: HDR 3x Radiance Bracket (3 frames, or 4 frames with double 0-EV midtone fusion when rock-solid!)
+            // Case 1: HDR 3x Radiance Bracket (centered around user's manual EV bias!)
             if hdrMode == .bracket3 && maxBracket >= 3 && !isShaky, let device = self.currentDevice {
                 let minBias = device.minExposureTargetBias
                 let maxBias = device.maxExposureTargetBias
-                let biases: [Float]
-                if burstFrames >= 4 && maxBracket >= 4 {
-                    biases = [max(minBias, -2.0), 0.0, 0.0, min(maxBias, 2.0)]
-                } else {
-                    biases = [max(minBias, -2.0), 0.0, min(maxBias, 2.0)]
-                }
+                let lowB = max(minBias, baseEV - 2.0)
+                let midB = max(minBias, min(maxBias, baseEV))
+                let highB = min(maxBias, baseEV + 2.0)
+                let biases: [Float] = (burstFrames >= 4 && maxBracket >= 4)
+                    ? [lowB, midB, midB, highB]
+                    : [lowB, midB, highB]
                 self.activeBiases = biases
                 let bracketed = biases.map {
                     AVCaptureAutoExposureBracketedStillImageSettings.autoExposureSettings(exposureTargetBias: $0)
@@ -315,11 +352,12 @@ final class CameraManager: NSObject, ObservableObject {
                 return
             }
 
-            // Case 2: Adaptive Night-Mode Multi-Frame Burst Fusion (2..4 zero-EV frames when camera is steady!)
+            // Case 2: Adaptive Night-Mode Multi-Frame Burst Fusion
             let clampedBurst = min(max(1, burstFrames), maxBracket)
-            if clampedBurst >= 2 && !isShaky {
+            if clampedBurst >= 2 && !isShaky, let device = self.currentDevice {
                 self.activeIsBurstFusion = true
-                let biases = [Float](repeating: 0.0, count: clampedBurst)
+                let midB = max(device.minExposureTargetBias, min(device.maxExposureTargetBias, baseEV))
+                let biases = [Float](repeating: midB, count: clampedBurst)
                 self.activeBiases = biases
                 let bracketed = biases.map {
                     AVCaptureAutoExposureBracketedStillImageSettings.autoExposureSettings(exposureTargetBias: $0)
@@ -334,14 +372,15 @@ final class CameraManager: NSObject, ObservableObject {
                 return
             }
 
-            // Case 3: Fast Single-Frame Capture (used when shaky or Quality = Fast -> zero motion blur!)
+            // Case 3: Fast Single-Frame Capture (respects 12MP / 24MP / 48MP maxPhotoDimensions!)
             let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: codec])
+            settings.maxPhotoDimensions = self.photoOutput.maxPhotoDimensions
             if isShaky {
                 settings.photoQualityPrioritization = .speed
             } else {
                 settings.photoQualityPrioritization = (hdrMode == .standard) ? .balanced : .quality
             }
-            self.activeBiases = [0.0]
+            self.activeBiases = [baseEV]
             self.photoOutput.capturePhoto(with: settings, delegate: self)
         }
     }
@@ -366,6 +405,7 @@ extension CameraManager: AVCapturePhotoCaptureDelegate {
         let mode = activeHDRMode
         let isBurstFusion = activeIsBurstFusion
         let completion = activeCompletion
+        let maxDim = AppSettings.shared.captureDetailMode.decodeMaxDimension
         collectedPhotoData = []
         activeCompletion = nil
         activeIsBurstFusion = false
@@ -378,15 +418,15 @@ extension CameraManager: AVCapturePhotoCaptureDelegate {
                 finalBuffer = HDRProcessor.fuseMultiFrameBurst(
                     dataList: dataList,
                     expandToHDR: (mode != .standard),
-                    maxDimension: 1400
+                    maxDimension: maxDim
                 )
             } else if mode == .bracket3 && dataList.count >= 2 {
                 let usedBiases = Array(biases.prefix(dataList.count))
-                finalBuffer = HDRProcessor.mergeBracketToLinearHDR(dataList: dataList, evBiases: usedBiases, maxDimension: 1400)
+                finalBuffer = HDRProcessor.mergeBracketToLinearHDR(dataList: dataList, evBiases: usedBiases, maxDimension: maxDim)
             } else if mode == .smartHDR || mode == .bracket3 {
-                finalBuffer = HDRProcessor.decodeToLinearHDR(data: dataList[0], expandToHDR: true, maxDimension: 1400)
+                finalBuffer = HDRProcessor.decodeToLinearHDR(data: dataList[0], expandToHDR: true, maxDimension: maxDim)
             } else {
-                finalBuffer = HDRProcessor.decodeToLinearHDR(data: dataList[0], expandToHDR: false, maxDimension: 1400)
+                finalBuffer = HDRProcessor.decodeToLinearHDR(data: dataList[0], expandToHDR: false, maxDimension: maxDim)
             }
 
             DispatchQueue.main.async {

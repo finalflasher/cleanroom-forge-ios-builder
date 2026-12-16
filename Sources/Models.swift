@@ -37,20 +37,20 @@ enum ThemePreset: String, CaseIterable, Identifiable, Codable {
         case .emerald: return "#34D399"
         case .crimson: return "#FF453A"
         case .violet:  return "#BF5AF2"
-        case .mono:    return "#F5F5F7"
+        case .mono:    return "#E5E5EA"
         case .custom:  return "#FFD60A"
         }
     }
 
     var swatchColor: Color {
         switch self {
-        case .system:  return Color.accentColor
+        case .system:  return Color(red: 0.04, green: 0.52, blue: 1.0)
         case .gold:    return Color(red: 1.0, green: 0.84, blue: 0.04)
         case .blue:    return Color(red: 0.22, green: 0.74, blue: 0.97)
         case .emerald: return Color(red: 0.20, green: 0.83, blue: 0.60)
         case .crimson: return Color(red: 1.0, green: 0.27, blue: 0.23)
         case .violet:  return Color(red: 0.75, green: 0.35, blue: 0.95)
-        case .mono:    return Color(red: 0.96, green: 0.96, blue: 0.97)
+        case .mono:    return Color(red: 0.90, green: 0.90, blue: 0.92)
         case .custom:  return Color(red: 1.0, green: 0.84, blue: 0.04)
         }
     }
@@ -65,20 +65,36 @@ enum ThemePreset: String, CaseIterable, Identifiable, Codable {
     }
 }
 
-enum SurfaceTheme: String, CaseIterable, Identifiable, Codable {
-    case system = "System"
-    case obsidian = "Obsidian"
-    case oled = "OLED"
-
-    var id: String { rawValue }
-}
-
 enum StabilityGraphStyle: String, CaseIterable, Identifiable, Codable {
     case mirrored = "Mirrored"
     case bottomUp = "Bottom ↑"
     case topDown  = "Top ↓"
 
     var id: String { rawValue }
+}
+
+enum CaptureDetailMode: String, CaseIterable, Identifiable, Codable {
+    case mp12 = "12MP"
+    case mp24 = "24MP"
+    case mp48 = "48MP"
+
+    var id: String { rawValue }
+
+    var targetWidth: Int32 {
+        switch self {
+        case .mp12: return 4032
+        case .mp24: return 5712
+        case .mp48: return 8064
+        }
+    }
+
+    var decodeMaxDimension: Int {
+        switch self {
+        case .mp12: return 1400
+        case .mp24: return 1750
+        case .mp48: return 2100
+        }
+    }
 }
 
 enum ThemeColorHelper {
@@ -112,6 +128,13 @@ enum ThemeColorHelper {
         let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
         return lum > 0.58
     }
+
+    static func hsb(fromHex hex: String) -> (h: Double, s: Double, b: Double) {
+        let ui = UIColor(color(fromHex: hex))
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
+        ui.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        return (Double(h), Double(s), Double(b))
+    }
 }
 
 enum StitchingEngine: String, CaseIterable, Identifiable, Codable {
@@ -123,7 +146,7 @@ enum StitchingEngine: String, CaseIterable, Identifiable, Codable {
     var shortTag: String { "AutoStitch" }
     var badge: String { "BUILT-IN · C++" }
     var subtitle: String {
-        "Full OpenCV 5.1 cv::Stitcher on raw photos: Global 3D Bundle Adjustment, Wave Correction, Max-Flow GraphCut & Multi-Band"
+        "OpenCV 5.1 SIFT(2200) + Two-Pass Confidence + GraphCut Ghost Removal + Multi-Band & Sky Auto-Cap"
     }
     var iconName: String { "pano.fill" }
 }
@@ -152,9 +175,6 @@ final class AppSettings: ObservableObject {
     @AppStorage("spherehdr_theme_preset") var themePresetRaw: String = ThemePreset.gold.rawValue {
         willSet { objectWillChange.send() }
     }
-    @AppStorage("spherehdr_surface_theme") var surfaceThemeRaw: String = SurfaceTheme.obsidian.rawValue {
-        willSet { objectWillChange.send() }
-    }
     @AppStorage("spherehdr_custom_accent_hex") var customAccentHex: String = "#FFD60A" {
         willSet { objectWillChange.send() }
     }
@@ -174,6 +194,23 @@ final class AppSettings: ObservableObject {
         willSet { objectWillChange.send() }
     }
 
+    // v11.0 Pro Features
+    @AppStorage("spherehdr_tag_gps") var tagGPSLocation: Bool = true {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage("spherehdr_auto_cap_poles") var autoCapPoles: Bool = true {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage("spherehdr_show_mini_radar") var showMiniRadar: Bool = true {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage("spherehdr_show_ghost_preview") var showGhostPreview: Bool = true {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage("spherehdr_capture_detail_mode") var captureDetailModeRaw: String = CaptureDetailMode.mp24.rawValue {
+        willSet { objectWillChange.send() }
+    }
+
     var engine: StitchingEngine { .opencvAutoStitch }
 
     var themePreset: ThemePreset {
@@ -181,29 +218,28 @@ final class AppSettings: ObservableObject {
         set { themePresetRaw = newValue.rawValue }
     }
 
-    var surfaceTheme: SurfaceTheme {
-        get { SurfaceTheme(rawValue: surfaceThemeRaw) ?? .obsidian }
-        set { surfaceThemeRaw = newValue.rawValue }
-    }
-
     var stabilityGraphStyle: StabilityGraphStyle {
         get { StabilityGraphStyle(rawValue: stabilityGraphStyleRaw) ?? .mirrored }
         set { stabilityGraphStyleRaw = newValue.rawValue }
     }
 
-    var accentColor: Color {
-        switch themePreset {
-        case .system: return Color.accentColor
-        case .custom: return ThemeColorHelper.color(fromHex: customAccentHex)
-        default:      return themePreset.swatchColor
-        }
+    var captureDetailMode: CaptureDetailMode {
+        get { CaptureDetailMode(rawValue: captureDetailModeRaw) ?? .mp24 }
+        set { captureDetailModeRaw = newValue.rawValue }
     }
 
+    // MARK: - Material You Full-App Dynamic Tonal Palette
     var accentHex: String {
         switch themePreset {
         case .custom: return customAccentHex
-        case .system: return ThemeColorHelper.hex(from: Color(UIColor.tintColor))
         default:      return themePreset.hexString
+        }
+    }
+
+    var accentColor: Color {
+        switch themePreset {
+        case .custom: return ThemeColorHelper.color(fromHex: customAccentHex)
+        default:      return themePreset.swatchColor
         }
     }
 
@@ -214,40 +250,58 @@ final class AppSettings: ObservableObject {
         return themePreset.needsDarkForeground ? .black : .white
     }
 
-    var preferredColorScheme: ColorScheme? {
-        switch surfaceTheme {
-        case .system: return nil // Follows iOS Light / Dark wallpaper & system theme automatically!
-        case .obsidian, .oled: return .dark
-        }
+    private var seedHSB: (h: Double, s: Double, b: Double) {
+        ThemeColorHelper.hsb(fromHex: accentHex)
     }
 
+    /// Deep Material You tinted canvas background (changes across entire app with chosen color!)
     var surfaceBackground: Color {
-        switch surfaceTheme {
-        case .system:   return Color(.systemGroupedBackground)
-        case .obsidian: return Color(red: 0.06, green: 0.09, blue: 0.16) // Distinct Deep Slate-Blue
-        case .oled:     return .black                                     // Pure 0-nit OLED Black
-        }
+        let t = seedHSB
+        let sat = t.s < 0.08 ? 0.04 : min(0.42, max(0.24, t.s * 0.45))
+        return Color(hue: t.h, saturation: sat, brightness: 0.09)
     }
 
+    /// Elevated Material You tinted card surface
     var cardBackground: Color {
-        switch surfaceTheme {
-        case .system:   return Color(.secondarySystemGroupedBackground)
-        case .obsidian: return Color(red: 0.11, green: 0.15, blue: 0.25)
-        case .oled:     return Color(red: 0.07, green: 0.07, blue: 0.09)
-        }
+        let t = seedHSB
+        let sat = t.s < 0.08 ? 0.05 : min(0.48, max(0.28, t.s * 0.52))
+        return Color(hue: t.h, saturation: sat, brightness: 0.16)
+    }
+
+    /// Higher-elevation Material You tinted surface (segmented controls, pills, active tiles)
+    var elevatedSurface: Color {
+        let t = seedHSB
+        let sat = t.s < 0.08 ? 0.06 : min(0.54, max(0.32, t.s * 0.58))
+        return Color(hue: t.h, saturation: sat, brightness: 0.23)
+    }
+
+    /// Translucent Material You tinted glass for live camera HUD panels
+    var hudGlassBackground: Color {
+        let t = seedHSB
+        let sat = t.s < 0.08 ? 0.05 : min(0.50, max(0.30, t.s * 0.54))
+        return Color(hue: t.h, saturation: sat, brightness: 0.14).opacity(0.84)
+    }
+
+    /// Subtle accent-tinted border for cards & HUD glass panels
+    var tonalBorder: Color {
+        accentColor.opacity(0.34)
     }
 
     var dividerColor: Color {
-        surfaceTheme == .system ? Color(.separator).opacity(0.45) : Color.white.opacity(0.10)
+        accentColor.opacity(0.20)
     }
 
     var primaryText: Color {
-        surfaceTheme == .system ? Color(.label) : .white
+        let t = seedHSB
+        return Color(hue: t.h, saturation: t.s < 0.08 ? 0.0 : 0.06, brightness: 0.98)
     }
 
     var secondaryText: Color {
-        surfaceTheme == .system ? Color(.secondaryLabel) : Color.white.opacity(0.64)
+        let t = seedHSB
+        return Color(hue: t.h, saturation: t.s < 0.08 ? 0.0 : 0.18, brightness: 0.76)
     }
+
+    var preferredColorScheme: ColorScheme? { .dark }
 
     var qualityTierLabel: String {
         if captureQuality < 0.34 { return "Fast" }
@@ -327,6 +381,7 @@ enum LensOption: String, CaseIterable, Identifiable {
 enum OutputResolution: String, CaseIterable, Identifiable, Codable {
     case res4K = "4K"
     case res6K = "6K"
+    case res8K = "8K"
 
     var id: String { rawValue }
 
@@ -334,6 +389,7 @@ enum OutputResolution: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .res4K: return 4096
         case .res6K: return 6144
+        case .res8K: return 8192
         }
     }
 

@@ -6,6 +6,7 @@ import UIKit
 struct CaptureView: View {
     @StateObject private var camera = CameraManager()
     @StateObject private var motion = MotionManager()
+    @StateObject private var locationManager = LocationManager()
     @ObservedObject private var settings = AppSettings.shared
     @ObservedObject private var jobManager = StitchJobManager.shared
 
@@ -13,6 +14,7 @@ struct CaptureView: View {
     @State private var hdrMode: HDRMode = .bracket3
     @State private var resolution: OutputResolution = .res4K
     @State private var autoLockExposure = true
+    @State private var showEVSlider = false
 
     @State private var targets: [SphereTarget] = []
     @State private var shots: [CapturedShot] = []
@@ -40,7 +42,7 @@ struct CaptureView: View {
     private let hapticNotify = UINotificationFeedbackGenerator()
 
     private var accentGold: Color { settings.accentColor }
-    private let targetBlue = Color(red: 0.35, green: 0.78, blue: 0.98)
+    private var targetTint: Color { settings.accentColor.opacity(0.78) }
     private let warnAmber = Color(red: 1.0, green: 0.62, blue: 0.04)
 
     var capturedCount: Int { shots.count }
@@ -51,7 +53,7 @@ struct CaptureView: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            settings.surfaceBackground.ignoresSafeArea()
 
             if camera.isAuthorized {
                 CameraPreviewView(session: camera.session)
@@ -60,29 +62,47 @@ struct CaptureView: View {
                 VStack(spacing: 12) {
                     Image(systemName: "camera.viewfinder")
                         .font(.system(size: 40, weight: .light))
-                        .foregroundStyle(.white.opacity(0.75))
+                        .foregroundStyle(accentGold.opacity(0.85))
                     Text(camera.statusError ?? "Requesting Camera Access…")
                         .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.8))
+                        .foregroundStyle(settings.primaryText.opacity(0.85))
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 36)
                 }
             }
 
-            // Subtle top & bottom vignette
+            // Subtle Material You tinted top & bottom vignette
             VStack(spacing: 0) {
-                LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 150)
+                LinearGradient(colors: [settings.surfaceBackground.opacity(0.72), .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 155)
                 Spacer()
-                LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 220)
+                LinearGradient(colors: [.clear, settings.surfaceBackground.opacity(0.85)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 230)
             }
             .ignoresSafeArea()
             .allowsHitTesting(false)
 
-            // 1:1 World-Locked 3D PhotoSphere Guidance Overlay
+            // 1:1 World-Locked 3D PhotoSphere Guidance + AR Ghost Preview Overlay
             GeometryReader { geo in
                 ZStack {
+                    if settings.showGhostPreview {
+                        ForEach(Array(shots.enumerated()), id: \.element.id) { idx, shot in
+                            let proj = motion.projectToScreen(
+                                direction: shot.basis.forward,
+                                screenSize: geo.size,
+                                vFovRad: camera.vFovRad
+                            )
+                            if proj.visible {
+                                GhostFrameFootprint(
+                                    index: idx + 1,
+                                    accentColor: accentGold,
+                                    rollRad: shot.basis.roll - motion.basis.roll
+                                )
+                                .position(proj.point)
+                            }
+                        }
+                    }
+
                     ForEach(targets) { target in
                         let proj = motion.projectToScreen(
                             direction: target.direction,
@@ -94,7 +114,7 @@ struct CaptureView: View {
                             MinimalTargetDot(
                                 isCaptured: target.isCaptured,
                                 isAligned: isAligned,
-                                accentBlue: targetBlue,
+                                accentTint: targetTint,
                                 accentGold: accentGold,
                                 scale: CGFloat(settings.overlayScale)
                             )
@@ -107,7 +127,7 @@ struct CaptureView: View {
                         accentGold: accentGold,
                         scale: CGFloat(settings.overlayScale)
                     )
-                        .position(x: geo.size.width * 0.5, y: geo.size.height * 0.5)
+                    .position(x: geo.size.width * 0.5, y: geo.size.height * 0.5)
 
                     MinimalReticleView(
                         progress: holdProgress,
@@ -130,15 +150,38 @@ struct CaptureView: View {
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
 
-            // Ultra-Minimal Pro Camera HUD
+            // Pro Material You Camera HUD
             VStack(spacing: 0) {
                 topGlassBar
                     .padding(.top, 10)
                     .padding(.horizontal, 14)
 
-                if settings.showTelemetryPill {
-                    smartTelemetryPill
-                        .padding(.top, 10)
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if settings.showTelemetryPill {
+                            smartTelemetryPill
+                        }
+                        evQuickBadge
+                    }
+                    Spacer()
+                    if settings.showMiniRadar {
+                        MiniRadarGlobe(
+                            targets: targets,
+                            basis: motion.basis,
+                            accentColor: accentGold,
+                            glassColor: settings.hudGlassBackground,
+                            borderColor: settings.tonalBorder
+                        )
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 10)
+
+                if showEVSlider {
+                    evSliderBar
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
                 // Non-Blocking Minimized Background Stitch Status Pill (when Dynamic Island pill is off)
@@ -151,12 +194,13 @@ struct CaptureView: View {
 
                 if let toast = toastText {
                     Text(toast)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.white)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(settings.primaryText)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 6)
-                        .background(.black.opacity(0.72), in: Capsule())
+                        .background(settings.hudGlassBackground, in: Capsule())
+                        .overlay(Capsule().stroke(settings.tonalBorder, lineWidth: 0.8))
                         .padding(.horizontal, 16)
                         .padding(.top, 8)
                         .transition(.opacity)
@@ -166,7 +210,7 @@ struct CaptureView: View {
 
                 Text(statusLine)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(isTooShakyWarning ? warnAmber : .white.opacity(0.9))
+                    .foregroundStyle(isTooShakyWarning ? warnAmber : settings.primaryText.opacity(0.92))
                     .shadow(color: .black.opacity(0.75), radius: 4, y: 1)
                     .padding(.bottom, 12)
 
@@ -181,7 +225,7 @@ struct CaptureView: View {
                     .padding(.bottom, 22)
             }
 
-            // In-App Dynamic Island Expansion Pill (merges cleanly around the physical Dynamic Island while app is open!)
+            // Ultra-Compact Apple Timer-Style In-App Dynamic Island Pill
             if let job = jobManager.currentJob, job.isMinimized, settings.dynamicIslandEnabled {
                 VStack(spacing: 0) {
                     inAppDynamicIslandPill(job: job)
@@ -194,7 +238,7 @@ struct CaptureView: View {
                 .animation(.spring(response: 0.36, dampingFraction: 0.82), value: job.progress)
             }
 
-            // Foreground Stitching Overlay (ONLY when Background Stitching is OFF & not minimized!)
+            // Foreground Stitching Overlay
             if let job = jobManager.currentJob, !job.isMinimized {
                 foregroundStitchOverlay(job: job)
             }
@@ -204,6 +248,7 @@ struct CaptureView: View {
             UIApplication.shared.isIdleTimerDisabled = true
             camera.checkPermissionsAndStart()
             motion.start()
+            locationManager.startIfEnabled()
             hapticLight.prepare()
             hapticMedium.prepare()
             hapticNotify.prepare()
@@ -213,6 +258,13 @@ struct CaptureView: View {
             UIApplication.shared.isIdleTimerDisabled = false
             camera.stop()
             motion.stop()
+            locationManager.stop()
+        }
+        .onChange(of: settings.tagGPSLocation) { _, _ in
+            locationManager.startIfEnabled()
+        }
+        .onChange(of: settings.captureDetailModeRaw) { _, _ in
+            camera.applyCaptureDetailMode(settings.captureDetailMode)
         }
         .onReceive(alignmentTimer) { now in
             let dt = CGFloat(min(0.05, now.timeIntervalSince(lastTickDate)))
@@ -238,6 +290,69 @@ struct CaptureView: View {
         }
     }
 
+    // MARK: - Manual EV Quick Badge & Expandable Slider
+    private var evQuickBadge: some View {
+        Button {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                showEVSlider.toggle()
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "plusminus.circle.fill")
+                    .font(.system(size: 10, weight: .bold))
+                Text(String(format: "EV %+.1f", camera.evBias))
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                if settings.tagGPSLocation && locationManager.lastLocation != nil {
+                    Image(systemName: "location.fill")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(accentGold)
+                }
+            }
+            .foregroundStyle(abs(camera.evBias) > 0.05 || showEVSlider ? settings.accentForeground : settings.primaryText)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                (abs(camera.evBias) > 0.05 || showEVSlider) ? accentGold : settings.hudGlassBackground,
+                in: Capsule()
+            )
+            .overlay(Capsule().stroke(settings.tonalBorder, lineWidth: 0.8))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var evSliderBar: some View {
+        HStack(spacing: 10) {
+            Text("-2.0")
+                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                .foregroundStyle(settings.secondaryText)
+            Slider(
+                value: Binding(
+                    get: { Double(camera.evBias) },
+                    set: { camera.setEVBias(Float($0)) }
+                ),
+                in: -2.0...2.0,
+                step: 0.1
+            )
+            .tint(accentGold)
+            Text("+2.0")
+                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                .foregroundStyle(settings.secondaryText)
+
+            Button("0.0") {
+                camera.setEVBias(0.0)
+            }
+            .font(.system(size: 10, weight: .bold, design: .monospaced))
+            .foregroundStyle(settings.accentForeground)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(accentGold, in: Capsule())
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(settings.hudGlassBackground, in: Capsule())
+        .overlay(Capsule().stroke(settings.tonalBorder, lineWidth: 0.9))
+    }
+
     // MARK: - Ultra-Compact Apple Timer-Style In-App Dynamic Island Pill
     @ViewBuilder
     private func inAppDynamicIslandPill(job: StitchJob) -> some View {
@@ -253,16 +368,13 @@ struct CaptureView: View {
             }
         } label: {
             HStack(spacing: 0) {
-                // Left wing: tiny SphereHDR app icon (just like iPhone Timer)
                 Image(systemName: hasErr ? "exclamationmark.triangle.fill" : "globe.americas.fill")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(hasErr ? .red : accentGold)
                     .frame(width: 28, height: 28)
 
-                // Center bridge seamlessly aligned behind the physical Dynamic Island camera pill
                 Spacer(minLength: 126)
 
-                // Right wing: tiny circular completion ring (just like iPhone Timer)
                 ZStack {
                     Circle()
                         .stroke((hasErr ? Color.red : accentGold).opacity(0.28), lineWidth: 2.3)
@@ -318,7 +430,7 @@ struct CaptureView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(.ultraThinMaterial, in: Capsule())
+            .background(settings.hudGlassBackground, in: Capsule())
             .overlay(Capsule().stroke(Color.red.opacity(0.65), lineWidth: 1))
         } else if job.isCompleted && job.result != nil {
             HStack(spacing: 10) {
@@ -327,10 +439,10 @@ struct CaptureView: View {
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.black)
+                            .foregroundStyle(settings.accentForeground)
                         Text("PhotoSphere Ready · Tap to View")
                             .font(.caption.weight(.bold))
-                            .foregroundStyle(.black)
+                            .foregroundStyle(settings.accentForeground)
                     }
                 }
                 Button {
@@ -338,9 +450,9 @@ struct CaptureView: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.black.opacity(0.75))
+                        .foregroundStyle(settings.accentForeground.opacity(0.75))
                         .padding(5)
-                        .background(Color.black.opacity(0.14), in: Circle())
+                        .background(settings.accentForeground.opacity(0.14), in: Circle())
                 }
             }
             .padding(.horizontal, 14)
@@ -355,7 +467,7 @@ struct CaptureView: View {
                         .scaleEffect(0.72)
                     Text("BG Stitch \(Int(job.progress * 100))% · \(job.stageText)")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(settings.primaryText)
                         .lineLimit(1)
                     Spacer(minLength: 0)
                 }
@@ -365,18 +477,18 @@ struct CaptureView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(settings.hudGlassBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(accentGold.opacity(0.45), lineWidth: 0.9)
+                    .stroke(settings.tonalBorder, lineWidth: 0.9)
             )
         }
     }
 
-    // MARK: - Foreground Stitch Overlay (with Minimize to Background button!)
+    // MARK: - Foreground Stitch Overlay
     private func foregroundStitchOverlay(job: StitchJob) -> some View {
         ZStack {
-            Color.black.opacity(0.86).ignoresSafeArea()
+            settings.surfaceBackground.opacity(0.88).ignoresSafeArea()
             VStack(spacing: 14) {
                 ProgressView(value: job.progress)
                     .progressViewStyle(.linear)
@@ -385,12 +497,12 @@ struct CaptureView: View {
 
                 Text(job.stageText)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(settings.primaryText)
                     .multilineTextAlignment(.center)
 
                 Text("\(Int(job.progress * 100))% · OpenCV AutoStitch · \(job.resolutionLabel)")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(settings.secondaryText)
 
                 if let err = job.errorMessage {
                     Text(err)
@@ -401,7 +513,7 @@ struct CaptureView: View {
                         jobManager.dismissCurrentJob()
                     }
                     .font(.caption.weight(.bold))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(settings.accentForeground)
                     .padding(.horizontal, 18)
                     .padding(.vertical, 8)
                     .background(accentGold, in: Capsule())
@@ -419,21 +531,22 @@ struct CaptureView: View {
                         .foregroundStyle(accentGold)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 8)
-                        .background(accentGold.opacity(0.16), in: Capsule())
+                        .background(settings.elevatedSurface, in: Capsule())
                         .overlay(Capsule().stroke(accentGold.opacity(0.5), lineWidth: 0.9))
                     }
                     .padding(.top, 4)
                 }
             }
             .padding(26)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(settings.tonalBorder, lineWidth: 1))
         }
     }
 
     private var stabilityColor: Color {
-        if smoothedShake <= 0.075 { return Color(red: 0.20, green: 0.83, blue: 0.60) } // Vivid Emerald Green
-        if smoothedShake <= 0.175 { return Color(red: 1.0, green: 0.78, blue: 0.04) }  // Warm Amber
-        return Color(red: 1.0, green: 0.27, blue: 0.23)                                // Alert Red
+        if smoothedShake <= 0.075 { return Color(red: 0.20, green: 0.83, blue: 0.60) }
+        if smoothedShake <= 0.175 { return Color(red: 1.0, green: 0.78, blue: 0.04) }
+        return Color(red: 1.0, green: 0.27, blue: 0.23)
     }
 
     private var smartTelemetryPill: some View {
@@ -451,12 +564,12 @@ struct CaptureView: View {
                     .frame(width: 6, height: 6)
                 Text("\(camera.shutterLabel) · \(camera.activeFPS)fps")
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.9))
+                    .foregroundStyle(settings.primaryText)
 
                 if settings.showStabilityGraph {
                     Divider()
                         .frame(height: 11)
-                        .overlay(Color.white.opacity(0.22))
+                        .overlay(settings.dividerColor)
                     MiniStabilityGraph(samples: shakeHistory, style: settings.stabilityGraphStyle)
                         .frame(width: 60, height: 16)
                 }
@@ -464,10 +577,10 @@ struct CaptureView: View {
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 5)
-        .background(Color.black.opacity(0.48), in: Capsule())
+        .background(settings.hudGlassBackground, in: Capsule())
         .overlay(
             Capsule().stroke(
-                settings.showStabilityGraph ? stabilityColor.opacity(0.42) : Color.white.opacity(0.14),
+                settings.showStabilityGraph ? stabilityColor.opacity(0.45) : settings.tonalBorder,
                 lineWidth: 0.8
             )
         )
@@ -486,12 +599,20 @@ struct CaptureView: View {
             return "Tap shutter button for 1st shot · Auto-capture starts after"
         }
         if shots.count == 1 {
-            return "1 of \(totalTargets) captured · Align blue dots (Auto-capture ON)"
+            return "1 of \(totalTargets) captured · Align dots (Auto-capture ON)"
         }
         if remaining == 0 {
             return "All targets captured · Tap ✓ to stitch"
         }
         return "\(capturedCount) of \(totalTargets) captured · Tap ✓ to stitch or ✕ to clear"
+    }
+
+    private func cycleResolution() {
+        let all = OutputResolution.allCases
+        if let idx = all.firstIndex(of: resolution) {
+            resolution = all[(idx + 1) % all.count]
+            showToast("Output · \(resolution.rawValue) (\(resolution.width)×\(resolution.height))")
+        }
     }
 
     private var topGlassBar: some View {
@@ -504,7 +625,6 @@ struct CaptureView: View {
         return Group {
             if isTwoRow {
                 VStack(spacing: 0) {
-                    // Row 1: HDR | 4K/6K | FPS (Big, thumb-friendly buttons)
                     HStack(spacing: 0) {
                         Button {
                             let all = HDRMode.allCases
@@ -515,30 +635,29 @@ struct CaptureView: View {
                         } label: {
                             HStack(spacing: 6) {
                                 Circle()
-                                    .fill(hdrMode == .standard ? Color.white.opacity(0.35) : accentGold)
+                                    .fill(hdrMode == .standard ? settings.secondaryText.opacity(0.4) : accentGold)
                                     .frame(width: 7, height: 7)
                                 Text(hdrMode.rawValue)
                                     .font(.system(size: textSize, weight: .bold))
-                                    .foregroundStyle(hdrMode == .standard ? .white.opacity(0.65) : .white)
+                                    .foregroundStyle(hdrMode == .standard ? settings.secondaryText : settings.primaryText)
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, padV)
                         }
 
-                        Divider().frame(height: textSize + 6).overlay(Color.white.opacity(0.20))
+                        Divider().frame(height: textSize + 6).overlay(settings.dividerColor)
 
                         Button {
-                            resolution = (resolution == .res4K) ? .res6K : .res4K
-                            showToast("Output · \(resolution.width)×\(resolution.height)")
+                            cycleResolution()
                         } label: {
                             Text(resolution.rawValue)
                                 .font(.system(size: textSize, weight: .bold, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.95))
+                                .foregroundStyle(resolution == .res8K ? accentGold : settings.primaryText)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, padV)
                         }
 
-                        Divider().frame(height: textSize + 6).overlay(Color.white.opacity(0.20))
+                        Divider().frame(height: textSize + 6).overlay(settings.dividerColor)
 
                         Button {
                             let all = FPSMode.allCases
@@ -550,15 +669,14 @@ struct CaptureView: View {
                         } label: {
                             Text(camera.fpsMode == .auto ? "AUTO" : "\(camera.fpsMode.rawValue)p")
                                 .font(.system(size: textSize, weight: .bold, design: .monospaced))
-                                .foregroundStyle(camera.fpsMode == .fps60 ? accentGold : .white.opacity(0.95))
+                                .foregroundStyle(camera.fpsMode == .fps60 ? accentGold : settings.primaryText)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, padV)
                         }
                     }
 
-                    Divider().overlay(Color.white.opacity(0.14))
+                    Divider().overlay(settings.dividerColor)
 
-                    // Row 2: AE/AWB Lock | Recenter | Settings
                     HStack(spacing: 0) {
                         Button {
                             autoLockExposure.toggle()
@@ -575,12 +693,12 @@ struct CaptureView: View {
                                 Text(autoLockExposure ? "AE Lock" : "AE Auto")
                                     .font(.system(size: max(11, textSize - 2), weight: .semibold))
                             }
-                            .foregroundStyle(autoLockExposure ? accentGold : .white.opacity(0.7))
+                            .foregroundStyle(autoLockExposure ? accentGold : settings.secondaryText)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, max(7, padV - 2))
                         }
 
-                        Divider().frame(height: iconSize + 4).overlay(Color.white.opacity(0.18))
+                        Divider().frame(height: iconSize + 4).overlay(settings.dividerColor)
 
                         Button {
                             resetSession()
@@ -591,12 +709,12 @@ struct CaptureView: View {
                                 Text("Center")
                                     .font(.system(size: max(11, textSize - 2), weight: .semibold))
                             }
-                            .foregroundStyle(.white.opacity(0.88))
+                            .foregroundStyle(settings.primaryText)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, max(7, padV - 2))
                         }
 
-                        Divider().frame(height: iconSize + 4).overlay(Color.white.opacity(0.18))
+                        Divider().frame(height: iconSize + 4).overlay(settings.dividerColor)
 
                         Button {
                             showSettings = true
@@ -613,8 +731,8 @@ struct CaptureView: View {
                         }
                     }
                 }
-                .background(.ultraThinMaterial.opacity(0.88), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.16), lineWidth: 0.9))
+                .background(settings.hudGlassBackground, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.95))
             } else {
                 HStack(spacing: 0) {
                     Button {
@@ -626,30 +744,29 @@ struct CaptureView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Circle()
-                                .fill(hdrMode == .standard ? Color.white.opacity(0.35) : accentGold)
+                                .fill(hdrMode == .standard ? settings.secondaryText.opacity(0.4) : accentGold)
                                 .frame(width: 5.5 * s, height: 5.5 * s)
                             Text(hdrMode.rawValue)
                                 .font(.system(size: textSize, weight: .semibold))
-                                .foregroundStyle(hdrMode == .standard ? .white.opacity(0.6) : .white)
+                                .foregroundStyle(hdrMode == .standard ? settings.secondaryText : settings.primaryText)
                         }
                         .padding(.horizontal, 10 * s)
                         .padding(.vertical, padV)
                     }
 
-                    Divider().frame(height: 13 * s).overlay(Color.white.opacity(0.18))
+                    Divider().frame(height: 13 * s).overlay(settings.dividerColor)
 
                     Button {
-                        resolution = (resolution == .res4K) ? .res6K : .res4K
-                        showToast("Output · \(resolution.width)×\(resolution.height)")
+                        cycleResolution()
                     } label: {
                         Text(resolution.rawValue)
                             .font(.system(size: textSize, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.9))
+                            .foregroundStyle(resolution == .res8K ? accentGold : settings.primaryText)
                             .padding(.horizontal, 9 * s)
                             .padding(.vertical, padV)
                     }
 
-                    Divider().frame(height: 13 * s).overlay(Color.white.opacity(0.18))
+                    Divider().frame(height: 13 * s).overlay(settings.dividerColor)
 
                     Button {
                         let all = FPSMode.allCases
@@ -661,7 +778,7 @@ struct CaptureView: View {
                     } label: {
                         Text(camera.fpsMode == .auto ? "AUTO" : "\(camera.fpsMode.rawValue)p")
                             .font(.system(size: textSize, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(camera.fpsMode == .fps60 ? accentGold : .white.opacity(0.9))
+                            .foregroundStyle(camera.fpsMode == .fps60 ? accentGold : settings.primaryText)
                             .padding(.horizontal, 9 * s)
                             .padding(.vertical, padV)
                     }
@@ -679,7 +796,7 @@ struct CaptureView: View {
                     } label: {
                         Image(systemName: autoLockExposure ? "lock.fill" : "lock.open")
                             .font(.system(size: iconSize, weight: .semibold))
-                            .foregroundStyle(autoLockExposure ? accentGold : .white.opacity(0.55))
+                            .foregroundStyle(autoLockExposure ? accentGold : settings.secondaryText)
                             .frame(width: 28 * s, height: 28 * s)
                     }
 
@@ -688,7 +805,7 @@ struct CaptureView: View {
                     } label: {
                         Image(systemName: "scope")
                             .font(.system(size: iconSize, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.85))
+                            .foregroundStyle(settings.primaryText)
                             .frame(width: 28 * s, height: 28 * s)
                     }
 
@@ -702,8 +819,8 @@ struct CaptureView: View {
                     }
                     .padding(.trailing, 4)
                 }
-                .background(.ultraThinMaterial.opacity(0.85), in: Capsule())
-                .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.75))
+                .background(settings.hudGlassBackground, in: Capsule())
+                .overlay(Capsule().stroke(settings.tonalBorder, lineWidth: 0.85))
             }
         }
     }
@@ -724,16 +841,16 @@ struct CaptureView: View {
                     }
                 } label: {
                     Text(lens.rawValue)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(selected ? accentGold : .white.opacity(0.75))
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(selected ? settings.accentForeground : settings.primaryText.opacity(0.8))
                         .frame(width: 38, height: 30)
-                        .background(selected ? Color.white.opacity(0.16) : Color.clear, in: Circle())
+                        .background(selected ? accentGold : Color.clear, in: Circle())
                 }
             }
         }
         .padding(3)
-        .background(.black.opacity(0.42), in: Capsule())
-        .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 0.75))
+        .background(settings.hudGlassBackground, in: Capsule())
+        .overlay(Capsule().stroke(settings.tonalBorder, lineWidth: 0.8))
     }
 
     private var modeStrip: some View {
@@ -751,7 +868,7 @@ struct CaptureView: View {
                     Text(mode.rawValue)
                         .font(.system(size: 12, weight: selected ? .bold : .medium))
                         .tracking(1.1)
-                        .foregroundStyle(selected ? accentGold : .white.opacity(0.55))
+                        .foregroundStyle(selected ? accentGold : settings.secondaryText)
                 }
             }
         }
@@ -759,7 +876,6 @@ struct CaptureView: View {
 
     private var bottomDeck: some View {
         HStack(spacing: 0) {
-            // Left: Library thumbnail
             HStack {
                 Button {
                     showGallery = true
@@ -772,10 +888,10 @@ struct CaptureView: View {
                                 .scaledToFill()
                         } else {
                             ZStack {
-                                Color.white.opacity(0.12)
+                                settings.hudGlassBackground
                                 Image(systemName: "photo.on.rectangle")
                                     .font(.system(size: 17, weight: .medium))
-                                    .foregroundStyle(.white.opacity(0.85))
+                                    .foregroundStyle(accentGold)
                             }
                         }
                     }
@@ -783,14 +899,14 @@ struct CaptureView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(Color.white.opacity(0.28), lineWidth: 1)
+                            .stroke(settings.tonalBorder, lineWidth: 1.2)
                     )
                 }
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity)
 
-            // Center: Manual 1st-Shot Shutter -> Auto-Capture Ring -> Gold Checkmark to Stitch
+            // Center: Manual 1st-Shot Shutter -> Auto-Capture Ring -> Accent Checkmark to Stitch
             if shots.isEmpty {
                 Button {
                     captureManualFirstShot()
@@ -800,15 +916,15 @@ struct CaptureView: View {
                             .strokeBorder(accentGold, lineWidth: 3.2)
                             .frame(width: 74, height: 74)
                         Circle()
-                            .fill(.white)
+                            .fill(accentGold)
                             .frame(width: 60, height: 60)
                         VStack(spacing: 1) {
                             Image(systemName: "camera.fill")
                                 .font(.system(size: 18, weight: .bold))
-                                .foregroundStyle(.black)
+                                .foregroundStyle(settings.accentForeground)
                             Text("START")
                                 .font(.system(size: 8.5, weight: .heavy, design: .monospaced))
-                                .foregroundStyle(.black.opacity(0.8))
+                                .foregroundStyle(settings.accentForeground.opacity(0.85))
                         }
                     }
                 }
@@ -819,7 +935,7 @@ struct CaptureView: View {
                 } label: {
                     ZStack {
                         Circle()
-                            .strokeBorder(.white.opacity(0.25), lineWidth: 2.5)
+                            .strokeBorder(settings.tonalBorder, lineWidth: 2.5)
                             .frame(width: 72, height: 72)
                         Circle()
                             .trim(from: 0, to: max(0.05, captureFraction))
@@ -831,14 +947,14 @@ struct CaptureView: View {
                             .frame(width: 56, height: 56)
                         Image(systemName: "checkmark")
                             .font(.system(size: 24, weight: .bold))
-                            .foregroundStyle(.black)
+                            .foregroundStyle(settings.accentForeground)
                     }
                 }
                 .disabled(camera.isCapturing)
             } else {
                 ZStack {
                     Circle()
-                        .strokeBorder(.white.opacity(0.22), lineWidth: 2.5)
+                        .strokeBorder(settings.tonalBorder, lineWidth: 2.5)
                         .frame(width: 72, height: 72)
                     Circle()
                         .trim(from: 0, to: max(0.04, captureFraction))
@@ -848,20 +964,18 @@ struct CaptureView: View {
                     VStack(spacing: 1) {
                         Text("\(capturedCount)/\(totalTargets)")
                             .font(.system(size: 13, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(settings.primaryText)
                         Text("AUTO")
                             .font(.system(size: 9, weight: .semibold))
                             .tracking(0.8)
-                            .foregroundStyle(accentGold.opacity(0.9))
+                            .foregroundStyle(accentGold)
                     }
                 }
             }
 
-            // Right of Capture Button: Red Clear-All Cross (✕) + Undo Last Shot
             HStack(spacing: 10) {
                 Spacer(minLength: 0)
 
-                // Red Cross Button: Clears ALL captured shots & restarts from 0!
                 Button {
                     hapticMedium.impactOccurred()
                     resetSession()
@@ -880,15 +994,15 @@ struct CaptureView: View {
                 }
                 .disabled(shots.isEmpty || camera.isCapturing)
 
-                // Undo Last Shot
                 Button {
                     undoLastShot()
                 } label: {
                     Image(systemName: "arrow.uturn.backward")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(shots.isEmpty ? .white.opacity(0.22) : .white.opacity(0.9))
+                        .foregroundStyle(shots.isEmpty ? settings.secondaryText.opacity(0.35) : settings.primaryText)
                         .frame(width: 38, height: 38)
-                        .background(.white.opacity(shots.isEmpty ? 0.06 : 0.14), in: Circle())
+                        .background(settings.hudGlassBackground, in: Circle())
+                        .overlay(Circle().stroke(settings.tonalBorder, lineWidth: 0.7))
                 }
                 .disabled(shots.isEmpty || camera.isCapturing)
             }
@@ -896,6 +1010,7 @@ struct CaptureView: View {
         }
     }
 
+    // MARK: - Alignment & Capture Logic
     private func handleAlignmentTick(dt: CGFloat) {
         if !hasInitializedTargets && motion.isAvailable {
             hasInitializedTargets = true
@@ -903,7 +1018,6 @@ struct CaptureView: View {
             return
         }
 
-        // Smooth EMA filter eliminates rapid text/color flicker
         smoothedShake = smoothedShake * 0.82 + motion.angularSpeed * 0.18
         graphTickCounter += 1
         if graphTickCounter >= 3 {
@@ -933,7 +1047,6 @@ struct CaptureView: View {
             }
         }
 
-        // Require manual 1st shot before auto-capture activates!
         if shots.isEmpty {
             holdProgress = 0
             isTooShakyWarning = false
@@ -943,7 +1056,6 @@ struct CaptureView: View {
 
         let inTargetZone = bestAngle < 3.6
         if inTargetZone, let tid = bestID {
-            // If hand is wildly moving (> 0.42 rad/s), pause briefly; otherwise adapt shutter/burst automatically!
             if motion.angularSpeed > 0.42 {
                 isTooShakyWarning = true
                 holdProgress = max(0, holdProgress - dt * 2.0)
@@ -975,7 +1087,6 @@ struct CaptureView: View {
     private func captureManualFirstShot() {
         guard !camera.isCapturing, shots.isEmpty else { return }
 
-        // If user isn't already aiming close to a target dot, recenter the sphere grid on their current heading!
         var bestID: Int?
         var bestAngle: Float = 999
         for t in targets where !t.isCaptured {
@@ -1093,6 +1204,7 @@ struct CaptureView: View {
         guard !shots.isEmpty else { return }
         let captured = shots
         let startMinimized = settings.backgroundProcessing
+        let loc = settings.tagGPSLocation ? locationManager.lastLocation : nil
 
         jobManager.enqueue(
             shots: captured,
@@ -1100,13 +1212,13 @@ struct CaptureView: View {
             hdrMode: hdrMode,
             resolution: resolution,
             saveRaw: settings.saveRawSessions,
-            startMinimized: startMinimized
+            startMinimized: startMinimized,
+            location: loc
         ) { res in
             self.lastThumbnail = res.edrImage
         }
 
         if startMinimized {
-            // Immediately free the camera so user can start a new PhotoSphere while stitching runs in background!
             shots.removeAll()
             motion.resetNodalAnchor()
             camera.setExposureAndWBLock(false)
@@ -1125,10 +1237,93 @@ struct CaptureView: View {
     }
 }
 
+// MARK: - 3D Mini-Radar Coverage Globe (Corner HUD)
+private struct MiniRadarGlobe: View {
+    let targets: [SphereTarget]
+    let basis: CameraBasis
+    let accentColor: Color
+    let glassColor: Color
+    let borderColor: Color
+
+    var body: some View {
+        let captured = targets.filter { $0.isCaptured }.count
+        VStack(spacing: 3) {
+            Canvas { ctx, size in
+                let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+                let r = min(size.width, size.height) * 0.42
+
+                // Outer wireframe globe circle + equator ring
+                let globeRect = CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)
+                ctx.stroke(Path(ellipseIn: globeRect), with: .color(accentColor.opacity(0.32)), lineWidth: 1.0)
+                let eqRect = CGRect(x: center.x - r, y: center.y - r * 0.32, width: r * 2, height: r * 0.64)
+                ctx.stroke(Path(ellipseIn: eqRect), with: .color(accentColor.opacity(0.18)), lineWidth: 0.7)
+
+                // Plot all 3D target dots rotated into current camera viewing frame
+                for t in targets {
+                    let d = simd_normalize(t.direction)
+                    let xCam = simd_dot(d, basis.right)
+                    let yCam = simd_dot(d, basis.up)
+                    let zCam = simd_dot(d, basis.forward)
+                    let px = center.x + CGFloat(xCam) * r
+                    let py = center.y - CGFloat(yCam) * r
+                    let isFront = zCam >= 0
+                    let dotR: CGFloat = t.isCaptured ? (isFront ? 3.2 : 2.1) : (isFront ? 2.4 : 1.5)
+                    let rect = CGRect(x: px - dotR, y: py - dotR, width: dotR * 2, height: dotR * 2)
+
+                    if t.isCaptured {
+                        ctx.fill(Path(ellipseIn: rect), with: .color(accentColor.opacity(isFront ? 0.95 : 0.35)))
+                    } else {
+                        ctx.stroke(Path(ellipseIn: rect), with: .color(Color.white.opacity(isFront ? 0.65 : 0.22)), lineWidth: 0.9)
+                    }
+                }
+
+                // Live forward reticle crosshair at center of globe
+                let crossRect = CGRect(x: center.x - 4, y: center.y - 4, width: 8, height: 8)
+                ctx.stroke(Path(ellipseIn: crossRect), with: .color(.white.opacity(0.9)), lineWidth: 1.2)
+            }
+            .frame(width: 58, height: 58)
+
+            Text("\(captured)/\(max(1, targets.count))")
+                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                .foregroundStyle(accentColor)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 5)
+        .background(glassColor, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(borderColor, lineWidth: 0.85))
+    }
+}
+
+// MARK: - AR Stitched Ghost Preview Footprint
+private struct GhostFrameFootprint: View {
+    let index: Int
+    let accentColor: Color
+    let rollRad: Float
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(accentColor.opacity(0.11))
+                .frame(width: 74, height: 96)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(accentColor.opacity(0.45), style: StrokeStyle(lineWidth: 1.1, dash: [4, 3]))
+                )
+            Text("#\(index)")
+                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .foregroundStyle(accentColor.opacity(0.85))
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(Color.black.opacity(0.45), in: Capsule())
+        }
+        .rotationEffect(.radians(Double(rollRad)))
+    }
+}
+
 private struct MinimalTargetDot: View {
     let isCaptured: Bool
     let isAligned: Bool
-    let accentBlue: Color
+    let accentTint: Color
     let accentGold: Color
     let scale: CGFloat
 
@@ -1137,14 +1332,14 @@ private struct MinimalTargetDot: View {
         ZStack {
             if isCaptured {
                 Circle()
-                    .fill(Color.white.opacity(0.48))
+                    .fill(accentGold.opacity(0.55))
                     .frame(width: 7 * s, height: 7 * s)
             } else {
                 Circle()
-                    .fill(isAligned ? accentGold.opacity(0.24) : accentBlue.opacity(0.20))
+                    .fill(isAligned ? accentGold.opacity(0.28) : accentTint.opacity(0.22))
                     .frame(width: (isAligned ? 34 : 26) * s, height: (isAligned ? 34 : 26) * s)
                 Circle()
-                    .fill(isAligned ? accentGold : accentBlue)
+                    .fill(isAligned ? accentGold : accentTint)
                     .frame(width: (isAligned ? 14 : 12) * s, height: (isAligned ? 14 : 12) * s)
                     .overlay(Circle().stroke(.white.opacity(0.92), lineWidth: max(1.4, 1.2 * s)))
             }

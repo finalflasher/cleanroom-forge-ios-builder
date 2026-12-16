@@ -42,10 +42,17 @@ final class MotionManager: ObservableObject {
             return
         }
         motion.deviceMotionUpdateInterval = 1.0 / 100.0
-        let frame: CMAttitudeReferenceFrame =
-            CMMotionManager.availableAttitudeReferenceFrames().contains(.xArbitraryCorrectedZVertical)
-            ? .xArbitraryCorrectedZVertical
-            : .xArbitraryZVertical
+        let avail = CMMotionManager.availableAttitudeReferenceFrames()
+        let frame: CMAttitudeReferenceFrame
+        if avail.contains(.xTrueNorthZVertical) {
+            frame = .xTrueNorthZVertical
+        } else if avail.contains(.xMagneticNorthZVertical) {
+            frame = .xMagneticNorthZVertical
+        } else if avail.contains(.xArbitraryCorrectedZVertical) {
+            frame = .xArbitraryCorrectedZVertical
+        } else {
+            frame = .xArbitraryZVertical
+        }
 
         motion.startDeviceMotionUpdates(using: frame, to: queue) { [weak self] data, _ in
             guard let self = self, let data = data else { return }

@@ -2,19 +2,71 @@ import Foundation
 import UIKit
 import Photos
 import CoreImage
+import CoreLocation
+import ImageIO
+import UniformTypeIdentifiers
 
 enum GPanoMetadataWriter {
+    /// Losslessly injects standard EXIF GPS coordinates into JPEG data (preserves Apple ISO HDR Gain Map intact).
+    static func embedEXIFGPS(jpegData: Data, location: CLLocation?) -> Data {
+        guard let loc = location,
+              let src = CGImageSourceCreateWithData(jpegData as CFData, nil) else {
+            return jpegData
+        }
+        let outData = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(outData, UTType.jpeg.identifier as CFString, 1, nil) else {
+            return jpegData
+        }
+
+        let lat = loc.coordinate.latitude
+        let lon = loc.coordinate.longitude
+        let alt = loc.altitude
+
+        let timeFmt = DateFormatter()
+        timeFmt.timeZone = TimeZone(abbreviation: "UTC")
+        timeFmt.dateFormat = "HH:mm:ss.SS"
+
+        let dateFmt = DateFormatter()
+        dateFmt.timeZone = TimeZone(abbreviation: "UTC")
+        dateFmt.dateFormat = "yyyy:MM:dd"
+
+        let gpsDict: [CFString: Any] = [
+            kCGImagePropertyGPSLatitude: abs(lat),
+            kCGImagePropertyGPSLatitudeRef: lat >= 0 ? "N" : "S",
+            kCGImagePropertyGPSLongitude: abs(lon),
+            kCGImagePropertyGPSLongitudeRef: lon >= 0 ? "E" : "W",
+            kCGImagePropertyGPSAltitude: abs(alt),
+            kCGImagePropertyGPSAltitudeRef: alt >= 0 ? 0 : 1,
+            kCGImagePropertyGPSTimeStamp: timeFmt.string(from: loc.timestamp),
+            kCGImagePropertyGPSDateStamp: dateFmt.string(from: loc.timestamp)
+        ]
+
+        let metaProps: [CFString: Any] = [
+            kCGImagePropertyGPSDictionary: gpsDict
+        ]
+
+        if CGImageDestinationCopyImageSource(dest, src, metaProps as CFDictionary, nil) {
+            return outData as Data
+        }
+        return jpegData
+    }
+
     static func embedGPanoXMP(
         jpegData: Data,
         width: Int,
         height: Int,
         headingDegrees: Double = 0.0,
-        engineName: String = "SphereHDR iOS"
+        pitchDegrees: Double = 0.0,
+        rollDegrees: Double = 0.0,
+        engineName: String = "SphereHDR iOS",
+        location: CLLocation? = nil
     ) -> Data {
-        guard jpegData.count > 4, jpegData[0] == 0xFF, jpegData[1] == 0xD8 else {
-            return jpegData
+        let gpsTagged = embedEXIFGPS(jpegData: jpegData, location: location)
+        guard gpsTagged.count > 4, gpsTagged[0] == 0xFF, gpsTagged[1] == 0xD8 else {
+            return gpsTagged
         }
 
+        let normHeading = ((headingDegrees.truncatingRemainder(dividingBy: 360.0)) + 360.0).truncatingRemainder(dividingBy: 360.0)
         let xmpXML = """
         <?xpacket begin="\u{FEFF}" id="W5M0MpCehiHzreSzNTczkc9d"?>
         <x:xmpmeta xmlns:x="adobe:ns:meta/">
@@ -23,7 +75,7 @@ enum GPanoMetadataWriter {
               xmlns:GPano="http://ns.google.com/photos/1.0/panorama/"
               GPano:UsePanoramaViewer="True"
               GPano:ProjectionType="equirectangular"
-              GPano:CaptureSoftware="SphereHDR iOS 7.0"
+              GPano:CaptureSoftware="SphereHDR iOS 11.0"
               GPano:StitchingSoftware="SphereHDR \(engineName)"
               GPano:FullPanoWidthPixels="\(width)"
               GPano:FullPanoHeightPixels="\(height)"
@@ -31,7 +83,9 @@ enum GPanoMetadataWriter {
               GPano:CroppedAreaImageHeightPixels="\(height)"
               GPano:CroppedAreaLeftPixels="0"
               GPano:CroppedAreaTopPixels="0"
-              GPano:PoseHeadingDegrees="\(String(format: "%.1f", headingDegrees))"
+              GPano:PoseHeadingDegrees="\(String(format: "%.1f", normHeading))"
+              GPano:PosePitchDegrees="\(String(format: "%.1f", pitchDegrees))"
+              GPano:PoseRollDegrees="\(String(format: "%.1f", rollDegrees))"
               GPano:InitialViewHeadingDegrees="0.0"
               GPano:InitialViewPitchDegrees="0.0"/>
           </rdf:RDF>
@@ -41,12 +95,12 @@ enum GPanoMetadataWriter {
 
         guard let header = "http://ns.adobe.com/xap/1.0/\0".data(using: .utf8),
               let body = xmpXML.data(using: .utf8) else {
-            return jpegData
+            return gpsTagged
         }
 
         let payload = header + body
         let segmentLength = payload.count + 2
-        guard segmentLength <= 65535 else { return jpegData }
+        guard segmentLength <= 65535 else { return gpsTagged }
 
         var app1 = Data()
         app1.append(0xFF)
@@ -55,10 +109,10 @@ enum GPanoMetadataWriter {
         app1.append(UInt8(segmentLength & 0xFF))
         app1.append(payload)
 
-        var output = Data(capacity: jpegData.count + app1.count)
-        output.append(jpegData.prefix(2))
+        var output = Data(capacity: gpsTagged.count + app1.count)
+        output.append(gpsTagged.prefix(2))
         output.append(app1)
-        output.append(jpegData.dropFirst(2))
+        output.append(gpsTagged.dropFirst(2))
         return output
     }
 
@@ -93,7 +147,7 @@ enum GPanoMetadataWriter {
         return UIImage(data: data)
     }
 
-    static func saveToPhotosLibrary(jpegData: Data) async -> Bool {
+    static func saveToPhotosLibrary(jpegData: Data, location: CLLocation? = nil) async -> Bool {
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else { return false }
 
@@ -101,6 +155,9 @@ enum GPanoMetadataWriter {
             PHPhotoLibrary.shared().performChanges({
                 let req = PHAssetCreationRequest.forAsset()
                 req.addResource(with: .photo, data: jpegData, options: nil)
+                if let loc = location {
+                    req.location = loc
+                }
             }) { success, _ in
                 cont.resume(returning: success)
             }
@@ -115,7 +172,7 @@ enum GPanoMetadataWriter {
             options: [.skipsHiddenFiles]
         ) else { return [] }
 
-        let knownTags = Set(["AutoStitch", "SuperPoint", "DISK", "VisionEDR", "OpenCV", "Neural", "Hybrid"])
+        let knownTags = Set(["AutoStitch", "SuperPoint", "DISK", "VisionEDR", "OpenCV", "Neural", "Hybrid", "Level", "TinyPlanet"])
 
         return urls
             .filter { $0.pathExtension.lowercased() == "jpg" }
