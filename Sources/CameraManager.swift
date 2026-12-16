@@ -101,7 +101,9 @@ final class CameraManager: NSObject, ObservableObject {
     func applyCaptureDetailMode(_ mode: CaptureDetailMode) {
         sessionQueue.async { [weak self] in
             guard let self = self, let cam = self.currentDevice else { return }
+            self.session.beginConfiguration()
             self.applyMaxPhotoDimensionsLocked(cam: cam, mode: mode)
+            self.session.commitConfiguration()
         }
     }
 
@@ -240,14 +242,18 @@ final class CameraManager: NSObject, ObservableObject {
                 }
 
                 try cam.lockForConfiguration()
-                if let best60 = cam.formats
-                    .filter({ fmt in
-                        let dims = CMVideoFormatDescriptionGetDimensions(fmt.formatDescription)
-                        let aspect = Float(dims.width) / max(1, Float(dims.height))
-                        let is4x3 = abs(aspect - (4.0 / 3.0)) < 0.08
-                        let has60 = fmt.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= 59.5 }
-                        return is4x3 && has60
-                    })
+                let wantHiRes = AppSettings.shared.captureDetailMode == .mp48
+                let candidates = cam.formats.filter { fmt in
+                    let dims = CMVideoFormatDescriptionGetDimensions(fmt.formatDescription)
+                    let aspect = Float(dims.width) / max(1, Float(dims.height))
+                    let is4x3 = abs(aspect - (4.0 / 3.0)) < 0.08
+                    if wantHiRes {
+                        return is4x3
+                    }
+                    let has60 = fmt.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= 59.5 }
+                    return is4x3 && has60
+                }
+                if let best60 = candidates
                     .sorted(by: { a, b in
                         let da = CMVideoFormatDescriptionGetDimensions(a.formatDescription)
                         let db = CMVideoFormatDescriptionGetDimensions(b.formatDescription)

@@ -146,7 +146,6 @@ struct SettingsView: View {
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(settings.primaryText)
 
-                // Live tonal swatch preview strip
                 HStack(spacing: 6) {
                     Text("Tonal Palette")
                         .font(.caption2.weight(.semibold))
@@ -177,7 +176,7 @@ struct SettingsView: View {
                 .padding(.horizontal, 4)
 
             VStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text("Sensor Capture Detail")
                             .font(.subheadline.weight(.semibold))
@@ -190,15 +189,30 @@ struct SettingsView: View {
                             .padding(.vertical, 3)
                             .background(settings.accentColor, in: Capsule())
                     }
-                    Picker("Capture Detail", selection: Binding(
-                        get: { settings.captureDetailMode },
-                        set: { settings.captureDetailMode = $0 }
-                    )) {
+
+                    // Reliable Material You segmented button bar (zero ScrollView/Picker conflict)
+                    HStack(spacing: 6) {
                         ForEach(CaptureDetailMode.allCases) { mode in
-                            Text(mode.rawValue).tag(mode)
+                            let selected = settings.captureDetailMode == mode
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.16)) {
+                                    settings.captureDetailModeRaw = mode.rawValue
+                                }
+                            } label: {
+                                Text(mode.rawValue)
+                                    .font(.system(size: 13, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(selected ? settings.accentForeground : settings.primaryText.opacity(0.85))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 9)
+                                    .background(
+                                        selected ? settings.accentColor : settings.elevatedSurface,
+                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    )
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
-                    .pickerStyle(.segmented)
+
                     Text("Uses iPhone 16 Pro 48MP / 24MP high-detail sensor readout for sharper 6K & 8K PhotoSpheres")
                         .font(.caption)
                         .foregroundStyle(settings.secondaryText)
@@ -227,7 +241,7 @@ struct SettingsView: View {
                         Text("On-Device Sky / Ceiling Auto-Cap")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(settings.primaryText)
-                        Text("Smoothly fills uncaptured zenith & nadir poles with natural color gradients (no black holes)")
+                        Text("Smoothly fills uncaptured zenith & nadir poles with natural color gradients")
                             .font(.caption)
                             .foregroundStyle(settings.secondaryText)
                     }
@@ -330,7 +344,7 @@ struct SettingsView: View {
                         Text("Top Telemetry Pill")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(settings.primaryText)
-                        Text("Show shutter speed, FPS & stability pill under Dynamic Island")
+                        Text("Show shutter speed, FPS & stability pill below top controls")
                             .font(.caption)
                             .foregroundStyle(settings.secondaryText)
                     }
@@ -357,19 +371,32 @@ struct SettingsView: View {
                     if settings.showStabilityGraph {
                         Divider().overlay(settings.dividerColor)
 
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: 8) {
                             Text("Stability Graph Style")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(settings.primaryText)
-                            Picker("Graph Style", selection: Binding(
-                                get: { settings.stabilityGraphStyle },
-                                set: { settings.stabilityGraphStyle = $0 }
-                            )) {
+
+                            HStack(spacing: 6) {
                                 ForEach(StabilityGraphStyle.allCases) { st in
-                                    Text(st.rawValue).tag(st)
+                                    let selected = settings.stabilityGraphStyle == st
+                                    Button {
+                                        withAnimation(.easeInOut(duration: 0.16)) {
+                                            settings.stabilityGraphStyleRaw = st.rawValue
+                                        }
+                                    } label: {
+                                        Text(st.rawValue)
+                                            .font(.system(size: 12, weight: .bold))
+                                            .foregroundStyle(selected ? settings.accentForeground : settings.primaryText.opacity(0.85))
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 8)
+                                            .background(
+                                                selected ? settings.accentColor : settings.elevatedSurface,
+                                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
                                 }
                             }
-                            .pickerStyle(.segmented)
                         }
                         .padding(14)
                     }
@@ -442,11 +469,11 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - Processing & Dynamic Island
+    // MARK: - Processing & System Dynamic Island
     private var processingSection: some View {
         let liveSupported = StitchJobManager.shared.areLiveActivitiesSupported
         return VStack(alignment: .leading, spacing: 10) {
-            Text("PROCESSING & DYNAMIC ISLAND")
+            Text("PROCESSING & SYSTEM DYNAMIC ISLAND")
                 .font(.system(size: 11, weight: .bold, design: .monospaced))
                 .foregroundStyle(settings.secondaryText)
                 .padding(.horizontal, 4)
@@ -457,7 +484,7 @@ struct SettingsView: View {
                         Text("Background Stitching")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(settings.primaryText)
-                        Text("Runs stitching minimized so you can keep shooting or switch apps immediately")
+                        Text("Runs stitching in the background so you can keep shooting or switch apps immediately")
                             .font(.caption)
                             .foregroundStyle(settings.secondaryText)
                     }
@@ -476,10 +503,10 @@ struct SettingsView: View {
                     Toggle(isOn: $settings.dynamicIslandEnabled) {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
-                                Text("Dynamic Island Progress")
+                                Text("System Dynamic Island")
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(settings.primaryText)
-                                Text(liveSupported ? "READY" : "IN-APP PILL")
+                                Text(liveSupported ? "ENABLED" : "NEEDS EXTENSION")
                                     .font(.system(size: 8.5, weight: .bold, design: .monospaced))
                                     .foregroundStyle(settings.accentForeground)
                                     .padding(.horizontal, 6)
@@ -487,8 +514,8 @@ struct SettingsView: View {
                                     .background(settings.accentColor, in: Capsule())
                             }
                             Text(liveSupported
-                                 ? "Compact Timer-style circular progress on Dynamic Island & Lock Screen"
-                                 : "Install standalone via SideStore (keep App Extensions) for system Dynamic Island")
+                                 ? "Real iOS Live Activity on Dynamic Island & Lock Screen (visible when you swipe Home or switch apps — iOS hides it while the app itself is open)"
+                                 : "Enable Live Activities in iOS Settings -> SphereHDR and choose 'Keep App Extensions (Register App ID for Each Extension)' in SideStore")
                                 .font(.caption)
                                 .foregroundStyle(settings.secondaryText)
                         }
@@ -502,12 +529,12 @@ struct SettingsView: View {
                             } label: {
                                 HStack(spacing: 5) {
                                     Image(systemName: "waveform.path.ecg")
-                                    Text("Test Dynamic Island (10s)")
+                                    Text("Test System Island (10s)")
                                 }
                                 .font(.caption.weight(.bold))
                                 .foregroundStyle(settings.accentForeground)
                                 .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
+                                .padding(.vertical, 7)
                                 .background(settings.accentColor, in: Capsule())
                             }
                             .buttonStyle(.plain)
@@ -516,7 +543,7 @@ struct SettingsView: View {
                                 Text(jobManager.liveActivityDiagnostic)
                                     .font(.caption2)
                                     .foregroundStyle(settings.secondaryText)
-                                    .lineLimit(2)
+                                    .lineLimit(3)
                             }
                         }
                     }
@@ -640,7 +667,7 @@ struct SettingsView: View {
 
     private var footerView: some View {
         VStack(spacing: 3) {
-            Text("SphereHDR v11.0.0 · Material You + Pro Flagship")
+            Text("SphereHDR v11.1.0 · System Island + Precision Align")
                 .font(.caption2.monospaced())
                 .foregroundStyle(settings.secondaryText.opacity(0.75))
         }

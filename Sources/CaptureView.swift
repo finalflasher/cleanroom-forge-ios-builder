@@ -23,6 +23,7 @@ struct CaptureView: View {
 
     // Pure Auto-Capture alignment & adaptive stability state
     @State private var lockedTargetID: Int?
+    @State private var isAlignedOnFirstDot = false
     @State private var holdProgress: CGFloat = 0
     @State private var isTooShakyWarning = false
     @State private var smoothedShake: Float = 0
@@ -132,7 +133,7 @@ struct CaptureView: View {
                     MinimalReticleView(
                         progress: holdProgress,
                         isCapturing: camera.isCapturing,
-                        isAligned: lockedTargetID != nil && holdProgress > 0.04,
+                        isAligned: (shots.isEmpty && isAlignedOnFirstDot) || (lockedTargetID != nil && holdProgress > 0.04),
                         isShaky: isTooShakyWarning,
                         accentGold: accentGold,
                         warnAmber: warnAmber,
@@ -185,7 +186,7 @@ struct CaptureView: View {
                 }
 
                 // Non-Blocking Minimized Background Stitch Status Pill (when Dynamic Island pill is off)
-                if let job = jobManager.currentJob, job.isMinimized, !settings.dynamicIslandEnabled {
+                if let job = jobManager.currentJob, job.isMinimized {
                     backgroundStitchPill(job: job)
                         .padding(.top, 8)
                         .padding(.horizontal, 18)
@@ -223,19 +224,6 @@ struct CaptureView: View {
                 bottomDeck
                     .padding(.horizontal, 22)
                     .padding(.bottom, 22)
-            }
-
-            // Ultra-Compact Apple Timer-Style In-App Dynamic Island Pill
-            if let job = jobManager.currentJob, job.isMinimized, settings.dynamicIslandEnabled {
-                VStack(spacing: 0) {
-                    inAppDynamicIslandPill(job: job)
-                        .padding(.top, 11)
-                        .padding(.horizontal, 16)
-                    Spacer()
-                }
-                .ignoresSafeArea(edges: .top)
-                .transition(.scale(scale: 0.75, anchor: .top).combined(with: .opacity))
-                .animation(.spring(response: 0.36, dampingFraction: 0.82), value: job.progress)
             }
 
             // Foreground Stitching Overlay
@@ -351,59 +339,6 @@ struct CaptureView: View {
         .padding(.vertical, 8)
         .background(settings.hudGlassBackground, in: Capsule())
         .overlay(Capsule().stroke(settings.tonalBorder, lineWidth: 0.9))
-    }
-
-    // MARK: - Ultra-Compact Apple Timer-Style In-App Dynamic Island Pill
-    @ViewBuilder
-    private func inAppDynamicIslandPill(job: StitchJob) -> some View {
-        let clamped = max(0.03, min(1.0, job.progress))
-        let hasErr = (job.errorMessage != nil)
-        let isDone = job.isCompleted
-
-        Button {
-            if isDone && job.result != nil {
-                jobManager.openCompletedJob()
-            } else if hasErr {
-                jobManager.dismissCurrentJob()
-            }
-        } label: {
-            HStack(spacing: 0) {
-                Image(systemName: hasErr ? "exclamationmark.triangle.fill" : "globe.americas.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(hasErr ? .red : accentGold)
-                    .frame(width: 28, height: 28)
-
-                Spacer(minLength: 126)
-
-                ZStack {
-                    Circle()
-                        .stroke((hasErr ? Color.red : accentGold).opacity(0.28), lineWidth: 2.3)
-                    Circle()
-                        .trim(from: 0, to: isDone ? 1.0 : clamped)
-                        .stroke(
-                            hasErr ? Color.red : accentGold,
-                            style: StrokeStyle(lineWidth: 2.3, lineCap: .round)
-                        )
-                        .rotationEffect(.degrees(-90))
-
-                    if isDone {
-                        Image(systemName: hasErr ? "xmark" : "checkmark")
-                            .font(.system(size: 8.5, weight: .black))
-                            .foregroundStyle(hasErr ? .red : accentGold)
-                    }
-                }
-                .frame(width: 17, height: 17)
-                .frame(width: 28, height: 28)
-            }
-            .padding(.horizontal, 6)
-            .frame(width: 204, height: 37)
-            .background(Color.black, in: Capsule())
-            .overlay(
-                Capsule().stroke((hasErr ? Color.red : accentGold).opacity(isDone ? 0.65 : 0.30), lineWidth: 0.8)
-            )
-            .shadow(color: .black.opacity(0.5), radius: 8, y: 2)
-        }
-        .buttonStyle(.plain)
     }
 
     // MARK: - Floating Non-Blocking Background Stitch Pill
@@ -596,7 +531,9 @@ struct CaptureView: View {
         }
         let remaining = targets.filter { !$0.isCaptured }.count
         if shots.isEmpty {
-            return "Tap shutter button for 1st shot · Auto-capture starts after"
+            return isAlignedOnFirstDot
+                ? "Dot aligned · Tap capture button to start"
+                : "Align circle with any dot to unlock capture"
         }
         if shots.count == 1 {
             return "1 of \(totalTargets) captured · Align dots (Auto-capture ON)"
@@ -841,10 +778,10 @@ struct CaptureView: View {
                     }
                 } label: {
                     Text(lens.rawValue)
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(selected ? settings.accentForeground : settings.primaryText.opacity(0.8))
-                        .frame(width: 38, height: 30)
-                        .background(selected ? accentGold : Color.clear, in: Circle())
+                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                        .foregroundStyle(selected ? settings.accentForeground : settings.primaryText.opacity(0.85))
+                        .frame(width: 46, height: 32)
+                        .background(selected ? accentGold : Color.clear, in: Capsule())
                 }
             }
         }
@@ -906,29 +843,36 @@ struct CaptureView: View {
             }
             .frame(maxWidth: .infinity)
 
-            // Center: Manual 1st-Shot Shutter -> Auto-Capture Ring -> Accent Checkmark to Stitch
+            // Center: Capture button ONLY appears when reticle is aligned on a target dot!
             if shots.isEmpty {
-                Button {
-                    captureManualFirstShot()
-                } label: {
-                    ZStack {
-                        Circle()
-                            .strokeBorder(accentGold, lineWidth: 3.2)
-                            .frame(width: 74, height: 74)
-                        Circle()
-                            .fill(accentGold)
-                            .frame(width: 60, height: 60)
-                        VStack(spacing: 1) {
-                            Image(systemName: "camera.fill")
-                                .font(.system(size: 18, weight: .bold))
-                                .foregroundStyle(settings.accentForeground)
-                            Text("START")
-                                .font(.system(size: 8.5, weight: .heavy, design: .monospaced))
-                                .foregroundStyle(settings.accentForeground.opacity(0.85))
+                ZStack {
+                    Color.clear.frame(width: 74, height: 74)
+                    if isAlignedOnFirstDot {
+                        Button {
+                            captureManualFirstShot()
+                        } label: {
+                            ZStack {
+                                Circle()
+                                    .strokeBorder(accentGold, lineWidth: 3.2)
+                                    .frame(width: 74, height: 74)
+                                Circle()
+                                    .fill(accentGold)
+                                    .frame(width: 60, height: 60)
+                                VStack(spacing: 1) {
+                                    Image(systemName: "camera.fill")
+                                        .font(.system(size: 18, weight: .bold))
+                                        .foregroundStyle(settings.accentForeground)
+                                    Text("START")
+                                        .font(.system(size: 8.5, weight: .heavy, design: .monospaced))
+                                        .foregroundStyle(settings.accentForeground.opacity(0.85))
+                                }
+                            }
                         }
+                        .disabled(camera.isCapturing || !camera.isAuthorized)
+                        .transition(.scale(scale: 0.65).combined(with: .opacity))
                     }
                 }
-                .disabled(camera.isCapturing || !camera.isAuthorized)
+                .animation(.spring(response: 0.24, dampingFraction: 0.78), value: isAlignedOnFirstDot)
             } else if shots.count >= 2 {
                 Button {
                     finishAndStitch()
@@ -1050,9 +994,15 @@ struct CaptureView: View {
         if shots.isEmpty {
             holdProgress = 0
             isTooShakyWarning = false
-            lockedTargetID = bestAngle < 10.0 ? bestID : nil
+            let aligned = bestAngle < 4.5 && bestID != nil
+            if aligned && !isAlignedOnFirstDot {
+                hapticLight.impactOccurred()
+            }
+            isAlignedOnFirstDot = aligned
+            lockedTargetID = aligned ? bestID : nil
             return
         }
+        if isAlignedOnFirstDot { isAlignedOnFirstDot = false }
 
         let inTargetZone = bestAngle < 3.6
         if inTargetZone, let tid = bestID {
@@ -1085,36 +1035,11 @@ struct CaptureView: View {
     }
 
     private func captureManualFirstShot() {
-        guard !camera.isCapturing, shots.isEmpty else { return }
-
-        var bestID: Int?
-        var bestAngle: Float = 999
-        for t in targets where !t.isCaptured {
-            let dotVal = max(-1.0, min(1.0, simd_dot(simd_normalize(t.direction), motion.basis.forward)))
-            let angleDeg = acos(dotVal) * 180.0 / .pi
-            if angleDeg < bestAngle {
-                bestAngle = angleDeg
-                bestID = t.id
-            }
-        }
-
-        if bestAngle > 14.0 || targets.isEmpty {
-            regenerateTargets()
-            bestID = nil
-            bestAngle = 999
-            for t in targets where !t.isCaptured {
-                let dotVal = max(-1.0, min(1.0, simd_dot(simd_normalize(t.direction), motion.basis.forward)))
-                let angleDeg = acos(dotVal) * 180.0 / .pi
-                if angleDeg < bestAngle {
-                    bestAngle = angleDeg
-                    bestID = t.id
-                }
-            }
-        }
-
+        guard !camera.isCapturing, shots.isEmpty, isAlignedOnFirstDot, let tid = lockedTargetID else { return }
         let plan = settings.adaptiveCapturePlan(angularSpeed: smoothedShake)
+        isAlignedOnFirstDot = false
         captureCurrentFrame(
-            targetID: bestID ?? 0,
+            targetID: tid,
             burstFrames: plan.burstFrames,
             isShaky: plan.isShaky
         )

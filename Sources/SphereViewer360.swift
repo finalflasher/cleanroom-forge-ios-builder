@@ -15,7 +15,7 @@ struct SphereViewer360Sheet: View {
 
     @Environment(\.dismiss) private var dismiss
 
-    @State private var viewMode: Int = 0 // 0 = 360° Sphere, 1 = Flat HDR, 2 = Tiny Planet
+    @State private var viewMode: Int = 0 // 0 = 360° Sphere, 1 = Flat HDR
     @State private var useGyro = false
     @State private var showShareSheet = false
     @State private var savedBanner: String?
@@ -28,13 +28,6 @@ struct SphereViewer360Sheet: View {
     @State private var straightenPitchDeg: Double = 0
     @State private var straightenYawDeg: Double = 0
     @State private var isExportingTransform = false
-
-    // Tiny Planet / Little World state
-    @State private var planetZoom: Double = 1.0
-    @State private var planetSpinDeg: Double = 0
-    @State private var planetInvert: Bool = false
-    @State private var tinyPlanetImage: UIImage?
-    @State private var isRenderingPlanet = false
 
     @ObservedObject private var settings = AppSettings.shared
     private var accentGold: Color { settings.accentColor }
@@ -71,23 +64,9 @@ struct SphereViewer360Sheet: View {
                     yawOffsetDeg: straightenYawDeg
                 )
                 .ignoresSafeArea()
-            } else if viewMode == 1 {
+            } else {
                 ZoomableFlatHDRView(image: croppedEDRImage ?? edrImage)
                     .ignoresSafeArea()
-            } else {
-                ZStack {
-                    if let planet = tinyPlanetImage {
-                        ZoomableFlatHDRView(image: planet)
-                            .ignoresSafeArea()
-                    }
-                    if isRenderingPlanet {
-                        ProgressView("Rendering Tiny Planet…")
-                            .tint(accentGold)
-                            .foregroundStyle(settings.primaryText)
-                            .padding(18)
-                            .background(settings.hudGlassBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    }
-                }
             }
 
             VStack {
@@ -106,11 +85,10 @@ struct SphereViewer360Sheet: View {
 
                     Spacer()
 
-                    // 360° | Flat | Planet Mode Switcher
+                    // 360° | Flat HDR Switcher
                     HStack(spacing: 2) {
                         modeChip(title: "360°", index: 0)
-                        modeChip(title: isPartialSphere ? "Flat" : "Flat HDR", index: 1)
-                        modeChip(title: "Planet", index: 2)
+                        modeChip(title: isPartialSphere ? "Flat Crop" : "Flat HDR", index: 1)
                     }
                     .padding(3)
                     .background(settings.hudGlassBackground, in: Capsule())
@@ -172,16 +150,9 @@ struct SphereViewer360Sheet: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
-                // Tiny Planet Controls Panel (Planet mode)
-                if viewMode == 2 {
-                    tinyPlanetControlPanel
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 10)
-                }
-
                 // Bottom Action Bar
                 HStack(spacing: 12) {
-                    if let url = fileURL, viewMode != 2 {
+                    if let url = fileURL {
                         Button {
                             showShareSheet = true
                         } label: {
@@ -198,19 +169,7 @@ struct SphereViewer360Sheet: View {
                         }
                     }
 
-                    if viewMode == 2 {
-                        Button {
-                            exportTinyPlanetToPhotos()
-                        } label: {
-                            Label(isExportingTransform ? "Exporting…" : "Save Tiny Planet", systemImage: "globe.badge.chevron.backward")
-                                .font(.subheadline.weight(.bold))
-                                .foregroundStyle(settings.accentForeground)
-                                .padding(.horizontal, 18)
-                                .padding(.vertical, 11)
-                                .background(accentGold, in: Capsule())
-                        }
-                        .disabled(isExportingTransform)
-                    } else if isPartialSphere && hdrBuffer != nil && bounds != nil && viewMode == 1 {
+                    if isPartialSphere && hdrBuffer != nil && bounds != nil && viewMode == 1 {
                         Button {
                             saveCroppedFlatHDR()
                         } label: {
@@ -248,13 +207,12 @@ struct SphereViewer360Sheet: View {
     private func modeChip(title: String, index: Int) -> some View {
         Button {
             if index == 1 { prepareCroppedIfNeeded() }
-            if index == 2 && tinyPlanetImage == nil { renderTinyPlanetPreview() }
             withAnimation(.easeInOut(duration: 0.2)) { viewMode = index }
         } label: {
             Text(title)
                 .font(.caption.bold())
                 .foregroundStyle(viewMode == index ? settings.accentForeground : settings.primaryText.opacity(0.82))
-                .padding(.horizontal, 11)
+                .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .background(viewMode == index ? accentGold : Color.clear, in: Capsule())
         }
@@ -298,95 +256,23 @@ struct SphereViewer360Sheet: View {
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
     }
 
-    // MARK: - Tiny Planet Controls Panel
-    private var tinyPlanetControlPanel: some View {
-        VStack(spacing: 10) {
-            HStack {
-                Text(planetInvert ? "RABBIT HOLE MODE" : "TINY PLANET MODE")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundStyle(settings.secondaryText)
-                Spacer()
-                Button {
-                    planetInvert.toggle()
-                    renderTinyPlanetPreview()
-                } label: {
-                    Label(planetInvert ? "Tiny Planet" : "Rabbit Hole", systemImage: "arrow.triangle.2.circlepath")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(settings.accentForeground)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(accentGold, in: Capsule())
-                }
-            }
-
-            sliderRow(title: "Zoom", value: $planetZoom, range: 0.45...2.2, suffix: "×", onDone: renderTinyPlanetPreview)
-            sliderRow(title: "Spin", value: $planetSpinDeg, range: -180...180, suffix: "°", onDone: renderTinyPlanetPreview)
-        }
-        .padding(14)
-        .background(settings.hudGlassBackground, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
-    }
-
     private func sliderRow(
         title: String,
         value: Binding<Double>,
         range: ClosedRange<Double>,
-        suffix: String,
-        onDone: (() -> Void)? = nil
+        suffix: String
     ) -> some View {
         HStack(spacing: 8) {
             Text(title)
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(settings.primaryText)
                 .frame(width: 60, alignment: .leading)
-            Slider(value: value, in: range) { editing in
-                if !editing { onDone?() }
-            }
-            .tint(accentGold)
+            Slider(value: value, in: range)
+                .tint(accentGold)
             Text(String(format: "%.1f%@", value.wrappedValue, suffix))
                 .font(.system(size: 10, weight: .bold, design: .monospaced))
                 .foregroundStyle(accentGold)
                 .frame(width: 48, alignment: .trailing)
-        }
-    }
-
-    // MARK: - Tiny Planet & Straighten Renderers
-    private func renderTinyPlanetPreview() {
-        let img = edrImage
-        let zoom = Float(planetZoom)
-        let spin = Float(planetSpinDeg)
-        let inv = planetInvert
-        isRenderingPlanet = true
-        DispatchQueue.global(qos: .userInitiated).async {
-            let rendered = SphereTransformEngine.renderTinyPlanet(from: img, size: 1024, zoom: zoom, spinDeg: spin, invert: inv)
-            DispatchQueue.main.async {
-                self.tinyPlanetImage = rendered
-                self.isRenderingPlanet = false
-            }
-        }
-    }
-
-    private func exportTinyPlanetToPhotos() {
-        guard !isExportingTransform else { return }
-        isExportingTransform = true
-        let img = edrImage
-        let zoom = Float(planetZoom)
-        let spin = Float(planetSpinDeg)
-        let inv = planetInvert
-        Task {
-            let data: Data? = await Task.detached(priority: .userInitiated) {
-                guard let highRes = SphereTransformEngine.renderTinyPlanet(from: img, size: 2048, zoom: zoom, spinDeg: spin, invert: inv) else {
-                    return nil
-                }
-                return highRes.jpegData(compressionQuality: 0.94)
-            }.value
-
-            await MainActor.run { isExportingTransform = false }
-            if let jpeg = data {
-                _ = GPanoMetadataWriter.saveLocally(jpegData: jpeg, width: 2048, height: 2048, engineTag: "TinyPlanet")
-                let ok = await GPanoMetadataWriter.saveToPhotosLibrary(jpegData: jpeg)
-                showBanner(ok ? "Saved 2048×2048 Tiny Planet to Photos!" : "Saved locally · Photos permission needed")
-            }
         }
     }
 
@@ -474,36 +360,8 @@ struct SphereViewer360Sheet: View {
     }
 }
 
-// MARK: - On-Device Stereographic Tiny Planet & 3D Equirectangular Straighten Engine
+// MARK: - 3D Equirectangular Straighten Engine
 private enum SphereTransformEngine {
-    static func renderTinyPlanet(from image: UIImage, size: Int, zoom: Float, spinDeg: Float, invert: Bool) -> UIImage? {
-        guard let (srcBytes, srcW, srcH) = extractRGBA(image) else { return nil }
-        var dst = [UInt8](repeating: 255, count: size * size * 4)
-        let half = Float(size) * 0.5
-        let spinRad = spinDeg * .pi / 180.0
-        let scale = max(0.25, zoom) * 1.45
-
-        for y in 0..<size {
-            let ny = (Float(y) - half) / half
-            let row = y * size
-            for x in 0..<size {
-                let nx = (Float(x) - half) / half
-                let r = sqrtf(nx * nx + ny * ny) / scale
-                let theta = atan2f(ny, nx) + spinRad
-                // Stereographic projection: lat from -pi/2 (nadir) to +pi/2 (zenith)
-                var lat = 2.0 * atanf(r) - (.pi * 0.5)
-                if invert { lat = -lat }
-
-                var u = (theta / (2.0 * .pi)) + 0.5
-                u = u - floorf(u)
-                let v = max(0.0, min(0.9999, 0.5 - (lat / .pi)))
-
-                sampleBilinear(src: srcBytes, srcW: srcW, srcH: srcH, u: u, v: v, dst: &dst, dstOffset: (row + x) * 4)
-            }
-        }
-        return makeUIImage(fromRGBA: dst, width: size, height: size)
-    }
-
     static func rotateEquirectangular(image: UIImage, rollDeg: Float, pitchDeg: Float, yawDeg: Float) -> UIImage? {
         guard let (srcBytes, srcW, srcH) = extractRGBA(image) else { return nil }
         let outW = min(srcW, 4096)
