@@ -24,6 +24,7 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var statusError: String?
 
     var isLowShutterSpeed: Bool {
+        // Only flag slow shutter when shutter is genuinely slower than 1/32s (not when locked at 60fps!)
         exposureDurationSeconds > (1.0 / 32.0)
     }
 
@@ -113,48 +114,59 @@ final class CameraManager: NSObject, ObservableObject {
             let iso = cam.iso
             let validDur = (dur.isFinite && dur > 0) ? dur : (1.0 / 60.0)
 
-            // In AUTO FPS mode, step between 60fps (bright) and 30fps (low light) dynamically
-            let desiredFPS: Int
+            let minDur = CMTimeGetSeconds(cam.activeVideoMinFrameDuration)
+            let maxFPSFromMin = (minDur.isFinite && minDur > 0) ? Int(round(1.0 / minDur)) : 60
+            // True live FPS is capped by exposure duration if shutter is slower than 1/60s
+            let shutterCapFPS = Int(round(1.0 / max(1.0 / 60.0, validDur)))
+            let measuredFPS = min(maxFPSFromMin, max(15, shutterCapFPS))
+
             if self.fpsMode == .auto {
-                desiredFPS = (validDur > (1.0 / 40.0) || iso > 550) ? 30 : 60
-                if desiredFPS != self.activeFPS {
-                    self.applyTargetFPS(cam: cam, targetFPS: desiredFPS)
+                let desiredFPS = (validDur > (1.0 / 40.0) || iso > 650) ? 30 : 60
+                if desiredFPS != maxFPSFromMin {
+                    self.applyTargetFPS(cam: cam, targetFPS: desiredFPS, hardLock: false)
                 }
             }
 
             DispatchQueue.main.async {
                 self.exposureDurationSeconds = validDur
                 self.currentISO = iso
+                self.activeFPS = (self.fpsMode == .fps60) ? min(60, measuredFPS) : measuredFPS
             }
         }
     }
 
     private func applyFrameRateLocked(mode: FPSMode) {
         guard let cam = currentDevice else { return }
-        let target: Int
         switch mode {
-        case .fps60: target = 60
-        case .fps30: target = 30
+        case .fps60:
+            // HARD LOCK to 60fps: forces both min and max frame duration to 1/60s (shutter <= 1/60s)!
+            applyTargetFPS(cam: cam, targetFPS: 60, hardLock: true)
+        case .fps30:
+            applyTargetFPS(cam: cam, targetFPS: 30, hardLock: true)
         case .auto:
             let dur = CMTimeGetSeconds(cam.exposureDuration)
-            target = (dur.isFinite && dur > (1.0 / 40.0)) ? 30 : 60
+            let target = (dur.isFinite && dur > (1.0 / 40.0)) ? 30 : 60
+            applyTargetFPS(cam: cam, targetFPS: target, hardLock: false)
         }
-        applyTargetFPS(cam: cam, targetFPS: target)
     }
 
-    private func applyTargetFPS(cam: AVCaptureDevice, targetFPS: Int) {
+    private func applyTargetFPS(cam: AVCaptureDevice, targetFPS: Int, hardLock: Bool) {
         let supports60 = cam.activeFormat.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= 59.5 }
         let clampedFPS = (targetFPS >= 60 && supports60) ? 60 : 30
         do {
             try cam.lockForConfiguration()
-            if fpsMode == .auto {
-                // Allow iOS Auto Low-Light FPS drop down to 24-30fps while peaking at 60fps
+            if hardLock {
+                // Disable Apple's Low-Light Auto FPS Boost so 60fps NEVER drops to 30fps when locked!
+                if cam.isLowLightBoostSupported {
+                    cam.automaticallyEnablesLowLightBoostWhenAvailable = false
+                }
+                let exact = CMTime(value: 1, timescale: CMTimeScale(clampedFPS))
+                cam.activeVideoMinFrameDuration = exact
+                cam.activeVideoMaxFrameDuration = exact
+            } else {
+                // AUTO mode: peaks at 60fps, smoothly allows dropping down to 24-30fps in low light
                 cam.activeVideoMinFrameDuration = CMTime(value: 1, timescale: CMTimeScale(clampedFPS))
                 cam.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: 24)
-            } else {
-                let dur = CMTime(value: 1, timescale: CMTimeScale(clampedFPS))
-                cam.activeVideoMinFrameDuration = dur
-                cam.activeVideoMaxFrameDuration = dur
             }
             cam.unlockForConfiguration()
             DispatchQueue.main.async { self.activeFPS = clampedFPS }
@@ -165,7 +177,8 @@ final class CameraManager: NSObject, ObservableObject {
         sessionQueue.async { [weak self] in
             guard let self = self else { return }
             self.session.beginConfiguration()
-            self.session.sessionPreset = .photo
+            // CRITICAL: .inputPriority prevents commitConfiguration() from resetting activeFormat back to 30fps!
+            self.session.sessionPreset = .inputPriority
 
             if let existing = self.currentInput {
                 self.session.removeInput(existing)
@@ -196,7 +209,7 @@ final class CameraManager: NSObject, ObservableObject {
                     self.photoOutput.maxPhotoQualityPrioritization = .quality
                 }
 
-                // Prefer a high-res 4:3 format that supports 60fps preview!
+                // Select highest-resolution 4:3 format that natively supports >= 60fps!
                 try cam.lockForConfiguration()
                 if let best60 = cam.formats
                     .filter({ fmt in
@@ -238,6 +251,8 @@ final class CameraManager: NSObject, ObservableObject {
             }
 
             self.session.commitConfiguration()
+            // Re-apply frame duration after commitConfiguration so iOS honors hard 60fps lock
+            self.applyFrameRateLocked(mode: self.fpsMode)
             if !self.session.isRunning {
                 self.session.startRunning()
             }

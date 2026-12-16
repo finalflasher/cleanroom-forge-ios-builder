@@ -1,32 +1,35 @@
 import Foundation
 import UIKit
+import CoreImage
+import Vision
 import simd
 
 enum SphereStitcher {
     private struct PreparedShot {
         let buffer: HDRBuffer
-        let edgeMap: [Float] // Precomputed Sobel edge-magnitude map for sub-degree structural alignment
         var basis: CameraBasis
         let invTanHalfH: Float
         let invTanHalfV: Float
         var gainR: Float = 1.0
         var gainG: Float = 1.0
         var gainB: Float = 1.0
+        /// Residual inverse perspective warp in normalized equirectangular [0..1] coords
+        /// computed by Apple Vision GPU/ANE Homographic Registration!
+        var invWarpUV: simd_float3x3 = matrix_identity_float3x3
     }
 
     private struct PyramidLevel {
         let width: Int
         let height: Int
-        var rgb: [Float]    // width * height * 3
-        var weight: [Float] // width * height
+        var rgb: [Float]
+        var weight: [Float]
     }
 
-    /// 4-Stage Pro Seamless Linear-HDR Stitcher (v3.0):
-    /// 1) 3-DoF (Yaw, Pitch, Roll) Edge-Gradient + Log-Luminance Alignment (locks walls, doors & horizons)
-    /// 2) Per-Channel Linear RGB Exposure & Optical Vignette Gain Compensation
-    /// 3) Sharp Center-Trust Voronoi Seam Partitioning
+    /// 4-Stage Apple Vision GPU/ANE + Energy-Minimizing Optimal Seam + Linear-EDR Multi-Band Stitcher (v4.0):
+    /// 1) Apple Vision VNHomographicImageRegistrationRequest (8-DoF GPU/ANE sub-pixel alignment + parallax warp)
+    /// 2) Linear RGB Exposure & Vignette Gain Compensation
+    /// 3) Energy-Minimizing Optimal Seam Carving (bends seams around doorframes/edges into smooth regions)
     /// 4) Normalized-Convolution 3-Level Narrow-Band Laplacian Pyramid Blending in Linear Float32 EDR
-    ///    (eliminates wide blurry smear & dark border bleed while keeping seams invisible!)
     static func stitch(
         shots: [CapturedShot],
         outputWidth: Int,
@@ -38,11 +41,9 @@ enum SphereStitcher {
         return await Task.detached(priority: .userInitiated) {
             let isEDR = shots.contains(where: { $0.hdrBuffer.isEDR })
 
-            await MainActor.run { progress(0.03, "1/4 Extracting edge features…") }
             var prepared: [PreparedShot] = shots.map { s in
                 PreparedShot(
                     buffer: s.hdrBuffer,
-                    edgeMap: computeEdgeMap(s.hdrBuffer),
                     basis: s.basis,
                     invTanHalfH: 1.0 / tan(max(0.2, s.hFovRad) * 0.5),
                     invTanHalfV: 1.0 / tan(max(0.2, s.vFovRad) * 0.5)
@@ -64,88 +65,52 @@ enum SphereStitcher {
             }
 
             // =========================================================================
-            // STAGE 1: 3-DoF (Yaw, Pitch, Roll) Edge-Guided Photometric Registration
+            // STAGE 1: Apple Vision GPU/ANE Homographic Registration (8-DoF Parallax Fix)
             // =========================================================================
-            await MainActor.run { progress(0.06, "1/4 Aligning edges (3-DoF)…") }
+            await MainActor.run { progress(0.05, "1/4 Vision AI homography alignment…") }
             if prepared.count >= 2 {
-                refineAlignment3DoF(&prepared, centerYaw: centerYaw) { p in
-                    Task { @MainActor in progress(0.06 + p * 0.18, "1/4 Aligning edges (3-DoF)…") }
+                alignWithAppleVision(&prepared, centerYaw: centerYaw) { p in
+                    Task { @MainActor in progress(0.05 + p * 0.22, "1/4 Vision AI homography alignment…") }
                 }
             }
 
             // =========================================================================
             // STAGE 2: Linear RGB Exposure & White-Balance Gain Compensation
             // =========================================================================
-            await MainActor.run { progress(0.26, "2/4 Matching HDR exposure…") }
+            await MainActor.run { progress(0.28, "2/4 Matching HDR exposure…") }
             if prepared.count >= 2 {
                 computeGainCompensation(&prepared, centerYaw: centerYaw)
             }
 
             // =========================================================================
-            // STAGE 3: Optimal Center-Trust Voronoi Seam Map & Bounding Box
+            // STAGE 3: Energy-Minimizing Optimal Seam Carving (Graph-Cut Style)
             // =========================================================================
-            await MainActor.run { progress(0.32, "3/4 Computing optimal seams…") }
+            await MainActor.run { progress(0.34, "3/4 Carving optimal seams…") }
 
             let outW = outputWidth
             let outH = outputHeight
             let totalPixels = outW * outH
 
-            var sinYaw = [Float](repeating: 0, count: outW)
-            var cosYaw = [Float](repeating: 0, count: outW)
-            let twoPi: Float = 2.0 * .pi
-            for x in 0..<outW {
-                let u = (Float(x) + 0.5) / Float(outW)
-                let yaw = centerYaw + (u - 0.5) * twoPi
-                sinYaw[x] = sin(yaw)
-                cosYaw[x] = cos(yaw)
-            }
+            // Solve optimal minimum-error seams on a fast 512x256 grid, then project to full res
+            let seamW = 512, seamH = 256
+            let coarseOwners = computeOptimalSeamMap(prepared: prepared, centerYaw: centerYaw, seamW: seamW, seamH: seamH)
 
             var ownerMap = [Int16](repeating: -1, count: totalPixels)
             var minX = outW - 1, maxX = 0, minY = outH - 1, maxY = 0
             var coveredCount = 0
 
+            let invOutW = 1.0 / Float(outW)
             let invOutH = 1.0 / Float(outH)
-            let halfPi: Float = .pi * 0.5
 
             for y in 0..<outH {
-                let v = (Float(y) + 0.5) * invOutH
-                let pitch = halfPi - v * .pi
-                let cosP = cos(pitch)
-                let sinP = sin(pitch)
-                let rowIdx = y * outW
-
+                let sy = min(seamH - 1, Int((Float(y) + 0.5) * invOutH * Float(seamH)))
+                let sRow = sy * seamW
+                let oRow = y * outW
                 for x in 0..<outW {
-                    let dx = sinYaw[x] * cosP
-                    let dy = cosYaw[x] * cosP
-                    let dz = sinP
-
-                    var bestIdx: Int16 = -1
-                    var bestVal: Float = -1
-
-                    for i in 0..<prepared.count {
-                        let s = prepared[i]
-                        let f = s.basis.forward
-                        let cz = dx * f.x + dy * f.y + dz * f.z
-                        if cz <= 0.14 { continue }
-
-                        let r = s.basis.right
-                        let u = s.basis.up
-                        let invCz = 1.0 / cz
-                        let nx = (dx * r.x + dy * r.y + dz * r.z) * invCz * s.invTanHalfH
-                        if nx <= -0.99 || nx >= 0.99 { continue }
-                        let ny = -(dx * u.x + dy * u.y + dz * u.z) * invCz * s.invTanHalfV
-                        if ny <= -0.99 || ny >= 0.99 { continue }
-
-                        let distSq = nx * nx + ny * ny
-                        let score = max(0.0001, (1.0 - nx * nx) * (1.0 - ny * ny) / (1.0 + distSq * 0.8))
-                        if score > bestVal {
-                            bestVal = score
-                            bestIdx = Int16(i)
-                        }
-                    }
-
-                    if bestIdx >= 0 {
-                        ownerMap[rowIdx + x] = bestIdx
+                    let sx = min(seamW - 1, Int((Float(x) + 0.5) * invOutW * Float(seamW)))
+                    let owner = coarseOwners[sRow + sx]
+                    if owner >= 0 {
+                        ownerMap[oRow + x] = owner
                         coveredCount += 1
                         if x < minX { minX = x }
                         if x > maxX { maxX = x }
@@ -163,8 +128,7 @@ enum SphereStitcher {
             let isPartial = coverageRatio < 0.72
 
             // =========================================================================
-            // STAGE 4: Normalized-Convolution 3-Level Narrow-Band Multi-Band Pyramid
-            // (Zero dark border bleed + zero wide blurry smear + seamless transitions!)
+            // STAGE 4: Normalized-Convolution 3-Level Narrow-Band Multi-Band HDR Blend
             // =========================================================================
             let numLevels = 3
             var accumLevels: [PyramidLevel] = []
@@ -185,14 +149,12 @@ enum SphereStitcher {
             var shotValid = [Float](repeating: 0, count: totalPixels)
 
             for shotIdx in 0..<prepared.count {
-                let pct = 0.36 + 0.50 * (Double(shotIdx) / Double(max(1, prepared.count)))
+                let pct = 0.42 + 0.44 * (Double(shotIdx) / Double(max(1, prepared.count)))
                 await MainActor.run {
-                    progress(pct, "4/4 Seamless HDR blend (\(shotIdx + 1)/\(prepared.count))…")
+                    progress(pct, "4/4 Multi-band EDR blend (\(shotIdx + 1)/\(prepared.count))…")
                 }
 
                 let s = prepared[shotIdx]
-                let bw = s.buffer.width
-                let bh = s.buffer.height
                 let targetOwner = Int16(shotIdx)
 
                 shotRGB.withUnsafeMutableBufferPointer { $0.initialize(repeating: 0) }
@@ -201,53 +163,17 @@ enum SphereStitcher {
 
                 var hasAnyPixel = false
                 s.buffer.rgb.withUnsafeBufferPointer { src in
+                    let bw = s.buffer.width
+                    let bh = s.buffer.height
                     for y in 0..<outH {
                         let v = (Float(y) + 0.5) * invOutH
-                        let pitch = halfPi - v * .pi
-                        let cosP = cos(pitch)
-                        let sinP = sin(pitch)
                         let rowIdx = y * outW
-
                         for x in 0..<outW {
-                            let dx = sinYaw[x] * cosP
-                            let dy = cosYaw[x] * cosP
-                            let dz = sinP
-
-                            let f = s.basis.forward
-                            let cz = dx * f.x + dy * f.y + dz * f.z
-                            if cz <= 0.14 { continue }
-
-                            let r = s.basis.right
-                            let u = s.basis.up
-                            let invCz = 1.0 / cz
-                            let nx = (dx * r.x + dy * r.y + dz * r.z) * invCz * s.invTanHalfH
-                            if nx <= -0.99 || nx >= 0.99 { continue }
-                            let ny = -(dx * u.x + dy * u.y + dz * u.z) * invCz * s.invTanHalfV
-                            if ny <= -0.99 || ny >= 0.99 { continue }
-
-                            let fx = (nx + 1.0) * 0.5 * Float(bw - 1)
-                            let fy = (ny + 1.0) * 0.5 * Float(bh - 1)
-                            let x0 = Int(fx)
-                            let y0 = Int(fy)
-                            let x1 = min(x0 + 1, bw - 1)
-                            let y1 = min(y0 + 1, bh - 1)
-                            let tx = fx - Float(x0)
-                            let ty = fy - Float(y0)
-
-                            let i00 = (y0 * bw + x0) * 3
-                            let i10 = (y0 * bw + x1) * 3
-                            let i01 = (y1 * bw + x0) * 3
-                            let i11 = (y1 * bw + x1) * 3
-
-                            let w00 = (1 - tx) * (1 - ty)
-                            let w10 = tx * (1 - ty)
-                            let w01 = (1 - tx) * ty
-                            let w11 = tx * ty
-
-                            let vig: Float = 1.0 + 0.10 * (nx * nx + ny * ny)
-                            let pr = (src[i00] * w00 + src[i10] * w10 + src[i01] * w01 + src[i11] * w11) * s.gainR * vig
-                            let pg = (src[i00 + 1] * w00 + src[i10 + 1] * w10 + src[i01 + 1] * w01 + src[i11 + 1] * w11) * s.gainG * vig
-                            let pb = (src[i00 + 2] * w00 + src[i10 + 2] * w10 + src[i01 + 2] * w01 + src[i11 + 2] * w11) * s.gainB * vig
+                            let u = (Float(x) + 0.5) * invOutW
+                            guard let (pr, pg, pb) = sampleShot(
+                                s, src: src, bw: bw, bh: bh,
+                                u: u, v: v, centerYaw: centerYaw
+                            ) else { continue }
 
                             let pIdx = rowIdx + x
                             shotRGB[pIdx * 3] = pr
@@ -264,8 +190,6 @@ enum SphereStitcher {
 
                 guard hasAnyPixel else { continue }
 
-                // Normalized-Convolution Pyramid: every downsample divides by blurred validity mask
-                // so invalid black regions NEVER bleed into seams!
                 var curRGB = shotRGB
                 var curValid = shotValid
                 var curMask = shotMask
@@ -280,7 +204,6 @@ enum SphereStitcher {
 
                         let count = cw * ch
                         for i in 0..<count {
-                            // Only contribute where this shot has valid image data!
                             let m = curMask[i] * curValid[i]
                             if m > 0.0005 {
                                 let o = i * 3
@@ -312,7 +235,7 @@ enum SphereStitcher {
                 }
             }
 
-            await MainActor.run { progress(0.88, "Reconstructing HDR sphere…") }
+            await MainActor.run { progress(0.88, "Reconstructing EDR sphere…") }
             for level in 0..<numLevels {
                 let count = accumLevels[level].width * accumLevels[level].height
                 for i in 0..<count {
@@ -388,171 +311,224 @@ enum SphereStitcher {
         }.value
     }
 
-    // MARK: - Precompute Sobel Edge Magnitude Map (for exposure-invariant structural alignment)
-    private static func computeEdgeMap(_ buf: HDRBuffer) -> [Float] {
-        let w = buf.width, h = buf.height
-        let count = w * h
-        var lum = [Float](repeating: 0, count: count)
-        buf.rgb.withUnsafeBufferPointer { src in
-            for i in 0..<count {
-                let o = i * 3
-                lum[i] = logf(1.0 + 0.2126 * src[o] + 0.7152 * src[o + 1] + 0.0722 * src[o + 2])
-            }
-        }
-        var edges = [Float](repeating: 0, count: count)
-        for y in 1..<(h - 1) {
-            let rm = (y - 1) * w, r0 = y * w, rp = (y + 1) * w
-            for x in 1..<(w - 1) {
-                let gx = -lum[rm + x - 1] + lum[rm + x + 1]
-                         - 2 * lum[r0 + x - 1] + 2 * lum[r0 + x + 1]
-                         - lum[rp + x - 1] + lum[rp + x + 1]
-                let gy = -lum[rm + x - 1] - 2 * lum[rm + x] - lum[rm + x + 1]
-                         + lum[rp + x - 1] + 2 * lum[rp + x] + lum[rp + x + 1]
-                edges[r0 + x] = sqrt(gx * gx + gy * gy)
-            }
-        }
-        return edges
+    // MARK: - Unified Equirectangular Shot Sampler (Applies Apple Vision Residual Homography!)
+    @inline(__always)
+    private static func sampleShot(
+        _ s: PreparedShot,
+        src: UnsafeBufferPointer<Float>,
+        bw: Int,
+        bh: Int,
+        u: Float,
+        v: Float,
+        centerYaw: Float
+    ) -> (Float, Float, Float)? {
+        // Apply Vision inverse homography in normalized UV space
+        let p = s.invWarpUV * SIMD3<Float>(u, v, 1.0)
+        guard abs(p.z) > 0.0001 else { return nil }
+        var wu = p.x / p.z
+        let wv = p.y / p.z
+        guard wv >= 0.0 && wv <= 1.0 else { return nil }
+        if wu < 0 { wu += 1.0 } else if wu >= 1.0 { wu -= 1.0 }
+
+        let yaw = centerYaw + (wu - 0.5) * 2.0 * Float.pi
+        let pitch = Float.pi * 0.5 - wv * Float.pi
+        let cosP = cos(pitch)
+        let dx = sin(yaw) * cosP
+        let dy = cos(yaw) * cosP
+        let dz = sin(pitch)
+
+        let f = s.basis.forward
+        let cz = dx * f.x + dy * f.y + dz * f.z
+        if cz <= 0.14 { return nil }
+
+        let r = s.basis.right
+        let up = s.basis.up
+        let invCz = 1.0 / cz
+        let nx = (dx * r.x + dy * r.y + dz * r.z) * invCz * s.invTanHalfH
+        if nx <= -0.99 || nx >= 0.99 { return nil }
+        let ny = -(dx * up.x + dy * up.y + dz * up.z) * invCz * s.invTanHalfV
+        if ny <= -0.99 || ny >= 0.99 { return nil }
+
+        let fx = (nx + 1.0) * 0.5 * Float(bw - 1)
+        let fy = (ny + 1.0) * 0.5 * Float(bh - 1)
+        let x0 = Int(fx), y0 = Int(fy)
+        let x1 = min(x0 + 1, bw - 1), y1 = min(y0 + 1, bh - 1)
+        let tx = fx - Float(x0), ty = fy - Float(y0)
+
+        let i00 = (y0 * bw + x0) * 3, i10 = (y0 * bw + x1) * 3
+        let i01 = (y1 * bw + x0) * 3, i11 = (y1 * bw + x1) * 3
+        let w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty)
+        let w01 = (1 - tx) * ty,       w11 = tx * ty
+
+        let vig: Float = 1.0 + 0.10 * (nx * nx + ny * ny)
+        let pr = (src[i00] * w00 + src[i10] * w10 + src[i01] * w01 + src[i11] * w11) * s.gainR * vig
+        let pg = (src[i00 + 1] * w00 + src[i10 + 1] * w10 + src[i01 + 1] * w01 + src[i11 + 1] * w11) * s.gainG * vig
+        let pb = (src[i00 + 2] * w00 + src[i10 + 2] * w10 + src[i01 + 2] * w01 + src[i11 + 2] * w11) * s.gainB * vig
+        return (pr, pg, pb)
     }
 
-    // MARK: - Stage 1: 3-DoF (Yaw, Pitch, Roll) Edge-Gradient + Luminance Registration
-    private static func refineAlignment3DoF(
+    // MARK: - Stage 1: Apple Vision GPU/ANE Homographic Registration
+    private static func alignWithAppleVision(
         _ shots: inout [PreparedShot],
         centerYaw: Float,
         onStep: (Double) -> Void
     ) {
-        let cw = 480, ch = 240
-        let count = cw * ch
-        var canvasLum = [Float](repeating: 0, count: count)
-        var canvasEdge = [Float](repeating: 0, count: count)
-        var canvasValid = [Bool](repeating: false, count: count)
+        let W = 1024, H = 512
+        let count = W * H
+        var refGray = [UInt8](repeating: 0, count: count)
+        var refValid = [Bool](repeating: false, count: count)
 
-        var rayX = [Float](repeating: 0, count: count)
-        var rayY = [Float](repeating: 0, count: count)
-        var rayZ = [Float](repeating: 0, count: count)
-        for y in 0..<ch {
-            let pitch = Float.pi * 0.5 - (Float(y) + 0.5) / Float(ch) * Float.pi
-            let cp = cos(pitch), sp = sin(pitch)
-            for x in 0..<cw {
-                let yaw = centerYaw + ((Float(x) + 0.5) / Float(cw) - 0.5) * 2.0 * Float.pi
-                let idx = y * cw + x
-                rayX[idx] = sin(yaw) * cp
-                rayY[idx] = cos(yaw) * cp
-                rayZ[idx] = sp
-            }
-        }
-
-        func splatShot(_ s: PreparedShot) {
+        func renderShotToGray(_ s: PreparedShot) -> ([UInt8], [Bool], Int, Int, Int, Int) {
+            var gray = [UInt8](repeating: 0, count: count)
+            var valid = [Bool](repeating: false, count: count)
+            var minX = W - 1, maxX = 0, minY = H - 1, maxY = 0
             let bw = s.buffer.width, bh = s.buffer.height
-            s.buffer.rgb.withUnsafeBufferPointer { src in
-                for idx in 0..<count {
-                    let f = s.basis.forward
-                    let cz = rayX[idx] * f.x + rayY[idx] * f.y + rayZ[idx] * f.z
-                    if cz <= 0.25 { continue }
-                    let r = s.basis.right, u = s.basis.up
-                    let invCz = 1.0 / cz
-                    let nx = (rayX[idx] * r.x + rayY[idx] * r.y + rayZ[idx] * r.z) * invCz * s.invTanHalfH
-                    if abs(nx) >= 0.92 { continue }
-                    let ny = -(rayX[idx] * u.x + rayY[idx] * u.y + rayZ[idx] * u.z) * invCz * s.invTanHalfV
-                    if abs(ny) >= 0.92 { continue }
+            let invW = 1.0 / Float(W), invH = 1.0 / Float(H)
 
-                    let sx = min(bw - 1, max(0, Int((nx + 1) * 0.5 * Float(bw - 1))))
-                    let sy = min(bh - 1, max(0, Int((ny + 1) * 0.5 * Float(bh - 1))))
-                    let pIdx = sy * bw + sx
-                    let o = pIdx * 3
-                    let lum = logf(1.0 + 0.2126 * src[o] + 0.7152 * src[o + 1] + 0.0722 * src[o + 2])
-                    let edg = s.edgeMap[pIdx]
-                    if !canvasValid[idx] {
-                        canvasLum[idx] = lum
-                        canvasEdge[idx] = edg
-                        canvasValid[idx] = true
-                    } else {
-                        canvasLum[idx] = 0.5 * (canvasLum[idx] + lum)
-                        canvasEdge[idx] = 0.5 * (canvasEdge[idx] + edg)
+            s.buffer.rgb.withUnsafeBufferPointer { src in
+                for y in 0..<H {
+                    let v = (Float(y) + 0.5) * invH
+                    let row = y * W
+                    for x in 0..<W {
+                        let u = (Float(x) + 0.5) * invW
+                        guard let (r, g, b) = sampleShot(s, src: src, bw: bw, bh: bh, u: u, v: v, centerYaw: centerYaw) else { continue }
+                        let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                        // Log-compressed perceptual grayscale for exposure-robust Vision matching
+                        let gVal = min(255.0, max(0.0, logf(1.0 + lum * 4.0) / logf(5.0) * 255.0))
+                        gray[row + x] = UInt8(gVal)
+                        valid[row + x] = true
+                        if x < minX { minX = x }; if x > maxX { maxX = x }
+                        if y < minY { minY = y }; if y > maxY { maxY = y }
                     }
                 }
             }
+            return (gray, valid, minX, maxX, minY, maxY)
         }
 
-        splatShot(shots[0])
+        func splatIntoRef(_ s: PreparedShot) {
+            let (gray, valid, _, _, _, _) = renderShotToGray(s)
+            for i in 0..<count where valid[i] {
+                refGray[i] = refValid[i] ? UInt8((Int(refGray[i]) + Int(gray[i])) / 2) : gray[i]
+                refValid[i] = true
+            }
+        }
+
+        func makeGrayCIImage(from buf: [UInt8], x0: Int, y0: Int, pw: Int, ph: Int) -> CIImage? {
+            var rgba = [UInt8](repeating: 255, count: pw * ph * 4)
+            for py in 0..<ph {
+                // Vision / CoreImage uses bottom-left origin, so flip Y for clean pixel coordinate match
+                let srcRow = (y0 + (ph - 1 - py)) * W + x0
+                let dstRow = py * pw * 4
+                for px in 0..<pw {
+                    let v = buf[srcRow + px]
+                    let o = dstRow + px * 4
+                    rgba[o] = v; rgba[o + 1] = v; rgba[o + 2] = v; rgba[o + 3] = 255
+                }
+            }
+            let data = Data(rgba)
+            return CIImage(
+                bitmapData: data,
+                bytesPerRow: pw * 4,
+                size: CGSize(width: pw, height: ph),
+                format: .RGBA8,
+                colorSpace: CGColorSpaceCreateDeviceRGB()
+            )
+        }
+
+        splatIntoRef(shots[0])
 
         for i in 1..<shots.count {
             onStep(Double(i) / Double(shots.count))
-            let s = shots[i]
-            let bw = s.buffer.width, bh = s.buffer.height
+            let (shotGray, shotValid, sMinX, sMaxX, sMinY, sMaxY) = renderShotToGray(shots[i])
 
-            var overlapIndices: [Int] = []
-            overlapIndices.reserveCapacity(1800)
-            let f0 = s.basis.forward
-            for idx in stride(from: 0, to: count, by: 2) {
-                if !canvasValid[idx] { continue }
-                let cz = rayX[idx] * f0.x + rayY[idx] * f0.y + rayZ[idx] * f0.z
-                if cz > 0.30 { overlapIndices.append(idx) }
+            // Find overlap bounding box (skip if wraps across x=0/W boundary)
+            let spansEdge = (sMinX <= 2 && sMaxX >= W - 3)
+            if !spansEdge && sMaxX > sMinX + 24 && sMaxY > sMinY + 24 {
+                var oMinX = W - 1, oMaxX = 0, oMinY = H - 1, oMaxY = 0
+                var overlapPixels = 0
+                for y in sMinY...sMaxY {
+                    let row = y * W
+                    for x in sMinX...sMaxX {
+                        if shotValid[row + x] && refValid[row + x] {
+                            overlapPixels += 1
+                            if x < oMinX { oMinX = x }; if x > oMaxX { oMaxX = x }
+                            if y < oMinY { oMinY = y }; if y > oMaxY { oMaxY = y }
+                        }
+                    }
+                }
+
+                let pw = oMaxX - oMinX + 1
+                let ph = oMaxY - oMinY + 1
+
+                if overlapPixels > 400 && pw >= 32 && ph >= 32,
+                   let refCI = makeGrayCIImage(from: refGray, x0: oMinX, y0: oMinY, pw: pw, ph: ph),
+                   let curCI = makeGrayCIImage(from: shotGray, x0: oMinX, y0: oMinY, pw: pw, ph: ph) {
+
+                    // Try Apple Vision GPU/ANE 8-DoF Homographic Registration first!
+                    let homoReq = VNHomographicImageRegistrationRequest(targetedCIImage: refCI)
+                    let transReq = VNTranslationalImageRegistrationRequest(targetedCIImage: refCI)
+                    let handler = VNImageRequestHandler(ciImage: curCI, options: [:])
+                    try? handler.perform([homoReq, transReq])
+
+                    var appliedWarp = false
+
+                    if let obs = homoReq.results?.first as? VNImageHomographicAlignmentObservation {
+                        let H_pix = obs.warpTransform // maps cur patch bottom-left pixels -> ref patch bottom-left pixels
+                        // Validate homography stability on all 4 corners of the patch
+                        let corners = [
+                            SIMD3<Float>(0, 0, 1),
+                            SIMD3<Float>(Float(pw), 0, 1),
+                            SIMD3<Float>(0, Float(ph), 1),
+                            SIMD3<Float>(Float(pw), Float(ph), 1)
+                        ]
+                        var maxDisp: Float = 0
+                        var validH = true
+                        let det = simd_determinant(H_pix)
+                        if !det.isFinite || det < 0.55 || det > 1.8 { validH = false }
+                        for c in corners where validH {
+                            let tc = H_pix * c
+                            if abs(tc.z) < 0.2 { validH = false; break }
+                            let dx = (tc.x / tc.z) - c.x
+                            let dy = (tc.y / tc.z) - c.y
+                            maxDisp = max(maxDisp, hypot(dx, dy))
+                        }
+
+                        // Accept clean homography if corner shift is realistic (<= 11% of canvas height, ~20 degrees max)
+                        if validH && maxDisp > 0.25 && maxDisp < Float(H) * 0.11 {
+                            // Convert bottom-left patch pixel H -> top-left normalized equirectangular UV invWarpUV!
+                            // Mapping top-left UV (u, v) -> patch bottom-left pixel (px, py):
+                            //   px = u * W - oMinX
+                            //   py = (oMinY + ph - 1) - v * H
+                            let uvToPatch = simd_float3x3(rows: [
+                                SIMD3<Float>(Float(W), 0, -Float(oMinX)),
+                                SIMD3<Float>(0, -Float(H), Float(oMinY + ph - 1)),
+                                SIMD3<Float>(0, 0, 1)
+                            ])
+                            let patchToUV = uvToPatch.inverse
+                            let invH_pix = H_pix.inverse
+                            shots[i].invWarpUV = patchToUV * invH_pix * uvToPatch
+                            appliedWarp = true
+                        }
+                    }
+
+                    // Fallback to Apple Vision Translational alignment if homography had too few corners
+                    if !appliedWarp, let tObs = transReq.results?.first as? VNImageTranslationAlignmentObservation {
+                        let t = tObs.alignmentTransform
+                        let disp = hypot(Float(t.tx), Float(t.ty))
+                        if disp > 0.25 && disp < Float(H) * 0.10 {
+                            let du = -Float(t.tx) / Float(W)
+                            let dv = Float(t.ty) / Float(H) // flip Y back from bottom-left to top-left
+                            shots[i].invWarpUV = simd_float3x3(rows: [
+                                SIMD3<Float>(1, 0, du),
+                                SIMD3<Float>(0, 1, dv),
+                                SIMD3<Float>(0, 0, 1)
+                            ])
+                        }
+                    }
+                }
             }
 
-            if overlapIndices.count >= 50 {
-                func evalError(dYaw: Float, dPitch: Float, dRoll: Float) -> Float {
-                    let testBasis = s.basis.adjusted(deltaYaw: dYaw, deltaPitch: dPitch, deltaRoll: dRoll)
-                    let f = testBasis.forward, r = testBasis.right, u = testBasis.up
-                    var err: Float = 0
-                    var hits = 0
-                    s.buffer.rgb.withUnsafeBufferPointer { src in
-                        for idx in overlapIndices {
-                            let cz = rayX[idx] * f.x + rayY[idx] * f.y + rayZ[idx] * f.z
-                            if cz <= 0.25 { continue }
-                            let invCz = 1.0 / cz
-                            let nx = (rayX[idx] * r.x + rayY[idx] * r.y + rayZ[idx] * r.z) * invCz * s.invTanHalfH
-                            if abs(nx) >= 0.90 { continue }
-                            let ny = -(rayX[idx] * u.x + rayY[idx] * u.y + rayZ[idx] * u.z) * invCz * s.invTanHalfV
-                            if abs(ny) >= 0.90 { continue }
-
-                            let sx = min(bw - 1, max(0, Int((nx + 1) * 0.5 * Float(bw - 1))))
-                            let sy = min(bh - 1, max(0, Int((ny + 1) * 0.5 * Float(bh - 1))))
-                            let pIdx = sy * bw + sx
-                            let o = pIdx * 3
-                            let lum = logf(1.0 + 0.2126 * src[o] + 0.7152 * src[o + 1] + 0.0722 * src[o + 2])
-                            let edg = s.edgeMap[pIdx]
-                            // Weighted structural edge + luminance error (locks doorframes & wall lines!)
-                            err += abs(lum - canvasLum[idx]) + 2.2 * abs(edg - canvasEdge[idx])
-                            hits += 1
-                        }
-                    }
-                    guard hits >= 30 else { return 999.0 }
-                    return err / Float(hits)
-                }
-
-                let deg2rad = Float.pi / 180.0
-                var bestY: Float = 0, bestP: Float = 0, bestR: Float = 0
-                var bestErr = evalError(dYaw: 0, dPitch: 0, dRoll: 0)
-
-                // Coarse Yaw/Pitch search (±4.0° in 0.8° steps)
-                for dy in stride(from: Float(-4.0), through: 4.0, by: 0.8) {
-                    for dp in stride(from: Float(-4.0), through: 4.0, by: 0.8) {
-                        let e = evalError(dYaw: dy * deg2rad, dPitch: dp * deg2rad, dRoll: 0)
-                        if e < bestErr {
-                            bestErr = e; bestY = dy * deg2rad; bestP = dp * deg2rad
-                        }
-                    }
-                }
-                // Roll search (±2.0° in 0.5° steps)
-                for dr in stride(from: Float(-2.0), through: 2.0, by: 0.5) {
-                    let e = evalError(dYaw: bestY, dPitch: bestP, dRoll: dr * deg2rad)
-                    if e < bestErr {
-                        bestErr = e; bestR = dr * deg2rad
-                    }
-                }
-                // Fine 3-DoF refinement (±0.6° in 0.2° steps)
-                let baseY = bestY, baseP = bestP, baseR = bestR
-                for dy in stride(from: Float(-0.6), through: 0.6, by: 0.2) {
-                    for dp in stride(from: Float(-0.6), through: 0.6, by: 0.2) {
-                        let e = evalError(dYaw: baseY + dy * deg2rad, dPitch: baseP + dp * deg2rad, dRoll: baseR)
-                        if e < bestErr {
-                            bestErr = e; bestY = baseY + dy * deg2rad; bestP = baseP + dp * deg2rad
-                        }
-                    }
-                }
-                shots[i].basis = s.basis.adjusted(deltaYaw: bestY, deltaPitch: bestP, deltaRoll: bestR)
-            }
-            splatShot(shots[i])
+            splatIntoRef(shots[i])
         }
     }
 
@@ -564,21 +540,7 @@ enum SphereStitcher {
         var refG = [Float](repeating: 0, count: count)
         var refB = [Float](repeating: 0, count: count)
         var refValid = [Bool](repeating: false, count: count)
-
-        var rayX = [Float](repeating: 0, count: count)
-        var rayY = [Float](repeating: 0, count: count)
-        var rayZ = [Float](repeating: 0, count: count)
-        for y in 0..<ch {
-            let pitch = Float.pi * 0.5 - (Float(y) + 0.5) / Float(ch) * Float.pi
-            let cp = cos(pitch), sp = sin(pitch)
-            for x in 0..<cw {
-                let yaw = centerYaw + ((Float(x) + 0.5) / Float(cw) - 0.5) * 2.0 * Float.pi
-                let idx = y * cw + x
-                rayX[idx] = sin(yaw) * cp
-                rayY[idx] = cos(yaw) * cp
-                rayZ[idx] = sp
-            }
-        }
+        let invW = 1.0 / Float(cw), invH = 1.0 / Float(ch)
 
         for i in 0..<shots.count {
             let s = shots[i]
@@ -589,27 +551,20 @@ enum SphereStitcher {
 
             if i > 0 {
                 s.buffer.rgb.withUnsafeBufferPointer { src in
-                    for idx in 0..<count {
-                        guard refValid[idx] else { continue }
-                        let f = s.basis.forward
-                        let cz = rayX[idx] * f.x + rayY[idx] * f.y + rayZ[idx] * f.z
-                        if cz <= 0.25 { continue }
-                        let r = s.basis.right, u = s.basis.up
-                        let invCz = 1.0 / cz
-                        let nx = (rayX[idx] * r.x + rayY[idx] * r.y + rayZ[idx] * r.z) * invCz * s.invTanHalfH
-                        if abs(nx) >= 0.90 { continue }
-                        let ny = -(rayX[idx] * u.x + rayY[idx] * u.y + rayZ[idx] * u.z) * invCz * s.invTanHalfV
-                        if abs(ny) >= 0.90 { continue }
-
-                        let sx = min(bw - 1, max(0, Int((nx + 1) * 0.5 * Float(bw - 1))))
-                        let sy = min(bh - 1, max(0, Int((ny + 1) * 0.5 * Float(bh - 1))))
-                        let o = (sy * bw + sx) * 3
-                        let cr = src[o], cg = src[o + 1], cb = src[o + 2]
-                        let lum = 0.2126 * cr + 0.7152 * cg + 0.0722 * cb
-                        if lum > 0.03 && lum < 0.85 {
-                            sumRefR += refR[idx]; sumRefG += refG[idx]; sumRefB += refB[idx]
-                            sumCurR += cr; sumCurG += cg; sumCurB += cb
-                            hits += 1
+                    for y in 0..<ch {
+                        let v = (Float(y) + 0.5) * invH
+                        let row = y * cw
+                        for x in 0..<cw {
+                            let idx = row + x
+                            guard refValid[idx] else { continue }
+                            let u = (Float(x) + 0.5) * invW
+                            guard let (cr, cg, cb) = sampleShot(s, src: src, bw: bw, bh: bh, u: u, v: v, centerYaw: centerYaw) else { continue }
+                            let lum = 0.2126 * cr + 0.7152 * cg + 0.0722 * cb
+                            if lum > 0.03 && lum < 0.85 {
+                                sumRefR += refR[idx]; sumRefG += refG[idx]; sumRefB += refB[idx]
+                                sumCurR += cr; sumCurG += cg; sumCurB += cb
+                                hits += 1
+                            }
                         }
                     }
                 }
@@ -617,32 +572,23 @@ enum SphereStitcher {
                     let gR = max(0.75, min(1.35, sumRefR / max(0.001, sumCurR)))
                     let gG = max(0.75, min(1.35, sumRefG / max(0.001, sumCurG)))
                     let gB = max(0.75, min(1.35, sumRefB / max(0.001, sumCurB)))
-                    shots[i].gainR = 0.20 + 0.80 * gR
-                    shots[i].gainG = 0.20 + 0.80 * gG
-                    shots[i].gainB = 0.20 + 0.80 * gB
+                    shots[i].gainR = 0.18 + 0.82 * gR
+                    shots[i].gainG = 0.18 + 0.82 * gG
+                    shots[i].gainB = 0.18 + 0.82 * gB
                 }
             }
 
-            let sgR = shots[i].gainR, sgG = shots[i].gainG, sgB = shots[i].gainB
-            s.buffer.rgb.withUnsafeBufferPointer { src in
-                for idx in 0..<count {
-                    let f = s.basis.forward
-                    let cz = rayX[idx] * f.x + rayY[idx] * f.y + rayZ[idx] * f.z
-                    if cz <= 0.25 { continue }
-                    let r = s.basis.right, u = s.basis.up
-                    let invCz = 1.0 / cz
-                    let nx = (rayX[idx] * r.x + rayY[idx] * r.y + rayZ[idx] * r.z) * invCz * s.invTanHalfH
-                    if abs(nx) >= 0.90 { continue }
-                    let ny = -(rayX[idx] * u.x + rayY[idx] * u.y + rayZ[idx] * u.z) * invCz * s.invTanHalfV
-                    if abs(ny) >= 0.90 { continue }
-
-                    let sx = min(bw - 1, max(0, Int((nx + 1) * 0.5 * Float(bw - 1))))
-                    let sy = min(bh - 1, max(0, Int((ny + 1) * 0.5 * Float(bh - 1))))
-                    let o = (sy * bw + sx) * 3
-                    if !refValid[idx] {
-                        refR[idx] = src[o] * sgR
-                        refG[idx] = src[o + 1] * sgG
-                        refB[idx] = src[o + 2] * sgB
+            let updated = shots[i]
+            updated.buffer.rgb.withUnsafeBufferPointer { src in
+                for y in 0..<ch {
+                    let v = (Float(y) + 0.5) * invH
+                    let row = y * cw
+                    for x in 0..<cw {
+                        let idx = row + x
+                        if refValid[idx] { continue }
+                        let u = (Float(x) + 0.5) * invW
+                        guard let (cr, cg, cb) = sampleShot(updated, src: src, bw: bw, bh: bh, u: u, v: v, centerYaw: centerYaw) else { continue }
+                        refR[idx] = cr; refG[idx] = cg; refB[idx] = cb
                         refValid[idx] = true
                     }
                 }
@@ -650,7 +596,104 @@ enum SphereStitcher {
         }
     }
 
-    // MARK: - Normalized-Convolution Pyramid Helpers (Zero Black Bleed!)
+    // MARK: - Stage 3: Energy-Minimizing Optimal Seam Carving (Photometric Potts Relaxation)
+    private static func computeOptimalSeamMap(
+        prepared: [PreparedShot],
+        centerYaw: Float,
+        seamW: Int,
+        seamH: Int
+    ) -> [Int16] {
+        let count = seamW * seamH
+        let invW = 1.0 / Float(seamW), invH = 1.0 / Float(seamH)
+
+        // Store top-2 candidate shots per pixel along with their perceptual color & center-trust score
+        var best1 = [Int16](repeating: -1, count: count)
+        var best2 = [Int16](repeating: -1, count: count)
+        var score1 = [Float](repeating: -1, count: count)
+        var score2 = [Float](repeating: -1, count: count)
+        var col1 = [SIMD3<Float>](repeating: .zero, count: count)
+        var col2 = [SIMD3<Float>](repeating: .zero, count: count)
+
+        for i in 0..<prepared.count {
+            let s = prepared[i]
+            let bw = s.buffer.width, bh = s.buffer.height
+            let idx16 = Int16(i)
+
+            s.buffer.rgb.withUnsafeBufferPointer { src in
+                for y in 0..<seamH {
+                    let v = (Float(y) + 0.5) * invH
+                    let row = y * seamW
+                    for x in 0..<seamW {
+                        let u = (Float(x) + 0.5) * invW
+                        guard let (r, g, b) = sampleShot(s, src: src, bw: bw, bh: bh, u: u, v: v, centerYaw: centerYaw) else { continue }
+
+                        // Approximate center-trust score from dot(ray, forward)
+                        let yaw = centerYaw + (u - 0.5) * 2.0 * Float.pi
+                        let pitch = Float.pi * 0.5 - v * Float.pi
+                        let cp = cos(pitch)
+                        let ray = SIMD3<Float>(sin(yaw) * cp, cos(yaw) * cp, sin(pitch))
+                        let score = max(0.01, simd_dot(ray, s.basis.forward))
+                        let col = SIMD3<Float>(logf(1 + r), logf(1 + g), logf(1 + b))
+                        let p = row + x
+
+                        if score > score1[p] {
+                            best2[p] = best1[p]; score2[p] = score1[p]; col2[p] = col1[p]
+                            best1[p] = idx16;    score1[p] = score;     col1[p] = col
+                        } else if score > score2[p] {
+                            best2[p] = idx16;    score2[p] = score;     col2[p] = col
+                        }
+                    }
+                }
+            }
+        }
+
+        // Start with center-trust Voronoi labels, then run 5 passes of minimum-error seam relaxation!
+        // Where a pixel has 2 overlapping shots, pick the label that minimizes seam jump with neighbors.
+        var owner = best1
+        var nextOwner = owner
+
+        func colorOf(pixel p: Int, label: Int16) -> SIMD3<Float>? {
+            if best1[p] == label { return col1[p] }
+            if best2[p] == label { return col2[p] }
+            return nil
+        }
+
+        for _ in 0..<5 {
+            for y in 1..<(seamH - 1) {
+                let row = y * seamW
+                for x in 0..<seamW {
+                    let p = row + x
+                    let l1 = best1[p], l2 = best2[p]
+                    guard l1 >= 0 && l2 >= 0 else { continue }
+
+                    let xm = (x == 0) ? (seamW - 1) : (x - 1)
+                    let xp = (x == seamW - 1) ? 0 : (x + 1)
+                    let neighbors = [row + xm, row + xp, (y - 1) * seamW + x, (y + 1) * seamW + x]
+
+                    var cost1: Float = (1.0 - score1[p]) * 0.15
+                    var cost2: Float = (1.0 - score2[p]) * 0.15
+
+                    for n in neighbors {
+                        let nl = owner[n]
+                        guard nl >= 0 else { continue }
+                        if nl != l1 {
+                            let cN = colorOf(pixel: n, label: nl) ?? col1[n]
+                            cost1 += 0.08 + simd_length(col1[p] - cN) * 2.5
+                        }
+                        if nl != l2 {
+                            let cN = colorOf(pixel: n, label: nl) ?? col1[n]
+                            cost2 += 0.08 + simd_length(col2[p] - cN) * 2.5
+                        }
+                    }
+                    nextOwner[p] = (cost2 < cost1) ? l2 : l1
+                }
+            }
+            owner = nextOwner
+        }
+        return owner
+    }
+
+    // MARK: - Normalized-Convolution Pyramid Helpers
 
     private static func downsampleNormalizedRGB(_ src: [Float], valid: [Float], width: Int, height: Int) -> ([Float], [Float], Int, Int) {
         let dstW = max(2, (width + 1) / 2)
@@ -659,7 +702,6 @@ enum SphereStitcher {
         var tmpW = [Float](repeating: 0, count: dstW * height)
         let k: [Float] = [1, 4, 6, 4, 1]
 
-        // Horizontal pass with 360° wrap + validity weighting
         for y in 0..<height {
             let sRow = y * width
             let dRow = y * dstW
@@ -692,7 +734,6 @@ enum SphereStitcher {
             }
         }
 
-        // Vertical pass with validity weighting
         var dstRGB = [Float](repeating: 0, count: dstW * dstH * 3)
         var dstValid = [Float](repeating: 0, count: dstW * dstH)
         for dy in 0..<dstH {
