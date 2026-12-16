@@ -235,7 +235,11 @@ struct CaptureView: View {
         .statusBarHidden(false)
         .onAppear {
             UIApplication.shared.isIdleTimerDisabled = true
+            settings.captureDetailMode = resolution.linkedDetailMode
             camera.checkPermissionsAndStart()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                camera.applyResolutionProfile(resolution)
+            }
             motion.start()
             locationManager.startIfEnabled()
             hapticLight.prepare()
@@ -578,7 +582,9 @@ struct CaptureView: View {
         let all = OutputResolution.allCases
         if let idx = all.firstIndex(of: resolution) {
             resolution = all[(idx + 1) % all.count]
-            showToast("Output · \(resolution.rawValue) (\(resolution.width)×\(resolution.height))")
+            settings.captureDetailMode = resolution.linkedDetailMode
+            camera.applyResolutionProfile(resolution)
+            showToast(resolution.profileToast)
         }
     }
 
@@ -1002,7 +1008,7 @@ struct CaptureView: View {
             shakeHistory.removeFirst()
             shakeHistory.append(norm)
         }
-        let plan = settings.adaptiveCapturePlan(angularSpeed: smoothedShake)
+        let resPlan = resolution.capturePlan(angularSpeed: smoothedShake)
 
         let hasBlockingModal = (jobManager.currentJob != nil && !(jobManager.currentJob?.isMinimized ?? true))
         guard !camera.isCapturing, !hasBlockingModal, !targets.isEmpty else {
@@ -1046,8 +1052,9 @@ struct CaptureView: View {
             }
 
             if settings.dotLockMode == .autoGreen {
-                // Auto mode: strictly wait until stability graph reaches GREEN (<= 0.080 rad/s)
-                let isGreenStable = (smoothedShake <= 0.080 && motion.angularSpeed <= 0.11)
+                // Auto mode: strictly wait until stability graph reaches GREEN (matched to 4K/6K/8K tier)
+                let greenLimit = resolution.greenStabilityThreshold
+                let isGreenStable = (smoothedShake <= greenLimit && motion.angularSpeed <= greenLimit * 1.45)
                 if !isGreenStable {
                     isTooShakyWarning = true
                     holdProgress = max(0, holdProgress - dt * 1.4)
@@ -1058,7 +1065,7 @@ struct CaptureView: View {
                         holdProgress = 0
                         captureCurrentFrame(
                             targetID: tid,
-                            burstFrames: plan.burstFrames,
+                            burstFrames: resPlan.burstFrames,
                             isShaky: false
                         )
                     }
@@ -1071,8 +1078,8 @@ struct CaptureView: View {
                     holdProgress = 0
                     captureCurrentFrame(
                         targetID: tid,
-                        burstFrames: plan.burstFrames,
-                        isShaky: plan.isShaky
+                        burstFrames: resPlan.burstFrames,
+                        isShaky: resPlan.isShaky
                     )
                 }
             }
@@ -1085,12 +1092,12 @@ struct CaptureView: View {
 
     private func captureManualFirstShot() {
         guard !camera.isCapturing, shots.isEmpty, isAlignedOnFirstDot, let tid = lockedTargetID else { return }
-        let plan = settings.adaptiveCapturePlan(angularSpeed: smoothedShake)
+        let resPlan = resolution.capturePlan(angularSpeed: smoothedShake)
         isAlignedOnFirstDot = false
         captureCurrentFrame(
             targetID: tid,
-            burstFrames: plan.burstFrames,
-            isShaky: plan.isShaky
+            burstFrames: resPlan.burstFrames,
+            isShaky: resPlan.isShaky
         )
         showToast("1st shot captured · Auto-capture active")
     }

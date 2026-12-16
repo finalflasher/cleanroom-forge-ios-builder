@@ -424,6 +424,65 @@ enum OutputResolution: String, CaseIterable, Identifiable, Codable {
     }
 
     var height: Int { width / 2 }
+
+    var linkedDetailMode: CaptureDetailMode {
+        switch self {
+        case .res4K: return .mp12
+        case .res6K: return .mp24
+        case .res8K: return .mp48
+        }
+    }
+
+    /// Maximum allowed shutter exposure duration (seconds) matched to each resolution tier:
+    /// 4K = fast handheld (1/60s), 6K = balanced (1/30s), 8K = steady low-ISO detail (1/8s)
+    var maxShutterDurationSeconds: Double {
+        switch self {
+        case .res4K: return 1.0 / 60.0
+        case .res6K: return 1.0 / 30.0
+        case .res8K: return 1.0 / 8.0
+        }
+    }
+
+    /// Auto-Green stability threshold (rad/s): 4K is forgiving for handheld, 8K waits for rock-steady hold
+    var greenStabilityThreshold: Float {
+        switch self {
+        case .res4K: return 0.115
+        case .res6K: return 0.080
+        case .res8K: return 0.055
+        }
+    }
+
+    var profileTitle: String {
+        switch self {
+        case .res4K: return "Fast"
+        case .res6K: return "Balanced"
+        case .res8K: return "Max Detail"
+        }
+    }
+
+    var profileToast: String {
+        switch self {
+        case .res4K: return "4K · Fast (12MP · Quick Shutter ≤1/60s)"
+        case .res6K: return "6K · Balanced (24MP · Normal 1/30–1/50s)"
+        case .res8K: return "8K · Max Detail (48MP · Steady Slow Shutter)"
+        }
+    }
+
+    func capturePlan(angularSpeed: Float) -> (burstFrames: Int, isShaky: Bool) {
+        switch self {
+        case .res4K:
+            // Fast handheld: 1x crisp fast shutter (2x only when completely still)
+            return (angularSpeed <= 0.04 ? 2 : 1, angularSpeed > 0.18)
+        case .res6K:
+            // Balanced everyday pro: 2-3x fusion when steady
+            let frames = angularSpeed <= 0.08 ? 3 : (angularSpeed <= 0.15 ? 2 : 1)
+            return (frames, angularSpeed > 0.16)
+        case .res8K:
+            // Tripod / rock-steady max detail: 4x deep fusion for ultra-clean 8K
+            let frames = angularSpeed <= 0.06 ? 4 : (angularSpeed <= 0.12 ? 3 : 2)
+            return (frames, angularSpeed > 0.12)
+        }
+    }
 }
 
 /// Linear Display P3 Float32 HDR buffer (values > 1.0 represent real EDR luminance headroom).

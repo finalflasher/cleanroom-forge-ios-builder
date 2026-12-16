@@ -107,6 +107,37 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
+    /// Unified 4K / 6K / 8K profile: automatically configures sensor MP (12/24/48MP), shutter speed cap & photo quality prioritization.
+    func applyResolutionProfile(_ res: OutputResolution) {
+        sessionQueue.async { [weak self] in
+            guard let self = self, let cam = self.currentDevice else { return }
+            self.session.beginConfiguration()
+            self.applyMaxPhotoDimensionsLocked(cam: cam, mode: res.linkedDetailMode)
+            switch res {
+            case .res4K:
+                self.photoOutput.maxPhotoQualityPrioritization = .speed
+            case .res6K:
+                self.photoOutput.maxPhotoQualityPrioritization = .balanced
+            case .res8K:
+                self.photoOutput.maxPhotoQualityPrioritization = .quality
+            }
+            self.session.commitConfiguration()
+
+            do {
+                try cam.lockForConfiguration()
+                let targetMax = CMTime(seconds: res.maxShutterDurationSeconds, preferredTimescale: 1000)
+                let minDur = cam.activeFormat.minExposureDuration
+                let maxDur = cam.activeFormat.maxExposureDuration
+                if CMTimeCompare(targetMax, minDur) >= 0 && CMTimeCompare(targetMax, maxDur) <= 0 {
+                    cam.activeMaxExposureDuration = targetMax
+                } else {
+                    cam.activeMaxExposureDuration = .invalid
+                }
+                cam.unlockForConfiguration()
+            } catch { }
+        }
+    }
+
     private func applyMaxPhotoDimensionsLocked(cam: AVCaptureDevice, mode: CaptureDetailMode) {
         let supported = cam.activeFormat.supportedMaxPhotoDimensions
         guard !supported.isEmpty else { return }
