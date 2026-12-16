@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "11.1.0",
+          "buildVersion": "16",
+          "date": "2026-12-16T17:57:06Z",
+          "localizedDescription": "v11.1.0: Removed fake in-app Dynamic Island (real iOS System Dynamic Island only), strict dot-aligned 1st-shot Capture button, fixed 0.5x/1x pill fit, fixed 12MP/24MP/48MP & Graph Style toggles, and removed Tiny Planet/Rabbit Hole.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v11.1.0/SphereHDR_v11.1.0.ipa",
+          "size": 3933205,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "11.0.0",
           "buildVersion": "15",
           "date": "2026-12-16T17:23:24Z",
@@ -83,11 +92,11 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "11.0.0",
-      "versionDate": "2026-12-16T17:23:24Z",
-      "versionDescription": "v11.0.0 Flagship: Full-App Material You Dynamic Theme (removed App Surface), EXIF GPS Tagging + True North GPano, 1-Tap Tiny Planet & Rabbit Hole Export, Viewer Straighten (Roll/Pitch/Yaw), 3D Mini-Radar Globe, AR Ghost Preview, Manual EV Slider (-2/+2), 48MP/24MP Sensor Mode, Sky/Ceiling Auto-Cap, 8K Export, Batch Raw Re-Stitch Queue, Timer-Style Dynamic Island & Mirrored Graph.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v11.0.0/SphereHDR_v11.0.0.ipa",
-      "size": 3965058
+      "version": "11.1.0",
+      "versionDate": "2026-12-16T17:57:06Z",
+      "versionDescription": "v11.1.0: Removed fake in-app Dynamic Island (real iOS System Dynamic Island only), strict dot-aligned 1st-shot Capture button, fixed 0.5x/1x pill fit, fixed 12MP/24MP/48MP & Graph Style toggles, and removed Tiny Planet/Rabbit Hole.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v11.1.0/SphereHDR_v11.1.0.ipa",
+      "size": 3933205
     }
   ],
   "news": [
