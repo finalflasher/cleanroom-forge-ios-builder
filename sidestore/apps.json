@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "11.4.0",
+          "buildVersion": "19",
+          "date": "2026-12-16T20:37:00Z",
+          "localizedDescription": "v11.4.0: Fixed 84% stitch hang (fast deterministic DpSeamFinder at 0.14 MP instead of stalling GraphCut), added tappable in-app Stitch Queue stack sheet (Active + Waiting FIFO list + Completed history + Resume/Skip controls), and automatic foreground resume.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v11.4.0/SphereHDR_v11.4.0.ipa",
+          "size": 4147462,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "11.3.0",
           "buildVersion": "18",
           "date": "2026-12-16T20:11:00Z",
@@ -110,11 +119,11 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "11.3.0",
-      "versionDate": "2026-12-16T20:11:00Z",
-      "versionDescription": "v11.3.0: Fixed Dynamic Island right progress ring clipping, added strict sequential disk-backed stitch queue (zero multi-sequence crashes), Lock Screen CPU CoreImage fallback + Pause/Auto-Resume, and Dot Lock Mode (Auto Green stability gate vs Manual) with 0.5s\u20132.5s timing slider.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v11.3.0/SphereHDR_v11.3.0.ipa",
-      "size": 4009233
+      "version": "11.4.0",
+      "versionDate": "2026-12-16T20:37:00Z",
+      "versionDescription": "v11.4.0: Fixed 84% stitch hang (fast deterministic DpSeamFinder at 0.14 MP instead of stalling GraphCut), added tappable in-app Stitch Queue stack sheet (Active + Waiting FIFO list + Completed history + Resume/Skip controls), and automatic foreground resume.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v11.4.0/SphereHDR_v11.4.0.ipa",
+      "size": 4147462
     }
   ],
   "news": [
