@@ -120,10 +120,11 @@
         //   H ~ K * R * K^-1   =>   R_raw = K^-1 * H * K
         double cx = 0.5 * (double)width;
         double cy = 0.5 * (double)height;
-        cv::Mat K = (cv::Mat_<double>(3, 3) <<
-            (double)fx, 0.0, cx,
-            0.0, (double)fy, cy,
-            0.0, 0.0, 1.0);
+        cv::Mat K = cv::Mat::eye(3, 3, CV_64F);
+        K.at<double>(0, 0) = (double)fx;
+        K.at<double>(0, 2) = cx;
+        K.at<double>(1, 1) = (double)fy;
+        K.at<double>(1, 2) = cy;
         cv::Mat Kinv = K.inv();
         cv::Mat H64;
         H.convertTo(H64, CV_64F);
