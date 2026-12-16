@@ -44,7 +44,7 @@ struct SettingsView: View {
             }
             .confirmationDialog("Delete all saved raw sequences?", isPresented: $showClearConfirm, titleVisibility: .visible) {
                 Button("Delete All Raw Data", role: .destructive) {
-                    RawSessionStore.deleteAll()
+                    RawSessionStore.listSessions().forEach { RawSessionStore.deleteSession($0) }
                     refreshRawStats()
                 }
                 Button("Cancel", role: .cancel) {}
