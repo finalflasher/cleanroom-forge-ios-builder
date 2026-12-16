@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "11.5.0",
+          "buildVersion": "20",
+          "date": "2026-12-16T21:27:30Z",
+          "localizedDescription": "v11.5.0: Simplified 4-category Settings hub (Appearance, Capture & Timing, Viewfinder & HUD, Processing & Storage) and unified 4K/6K/8K camera profiles (4K = 12MP Fast <=1/60s, 6K = 24MP Balanced 1/30-1/50s, 8K = 48MP Max Detail slow shutter + 4x fusion).",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v11.5.0/SphereHDR_v11.5.0.ipa",
+          "size": 4144254,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "11.4.0",
           "buildVersion": "19",
           "date": "2026-12-16T20:37:00Z",
@@ -119,11 +128,11 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "11.4.0",
-      "versionDate": "2026-12-16T20:37:00Z",
-      "versionDescription": "v11.4.0: Fixed 84% stitch hang (fast deterministic DpSeamFinder at 0.14 MP instead of stalling GraphCut), added tappable in-app Stitch Queue stack sheet (Active + Waiting FIFO list + Completed history + Resume/Skip controls), and automatic foreground resume.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v11.4.0/SphereHDR_v11.4.0.ipa",
-      "size": 4147462
+      "version": "11.5.0",
+      "versionDate": "2026-12-16T21:27:30Z",
+      "versionDescription": "v11.5.0: Simplified 4-category Settings hub (Appearance, Capture & Timing, Viewfinder & HUD, Processing & Storage) and unified 4K/6K/8K camera profiles (4K = 12MP Fast <=1/60s, 6K = 24MP Balanced 1/30-1/50s, 8K = 48MP Max Detail slow shutter + 4x fusion).",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v11.5.0/SphereHDR_v11.5.0.ipa",
+      "size": 4144254
     }
   ],
   "news": [
