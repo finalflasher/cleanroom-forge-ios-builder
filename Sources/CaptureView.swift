@@ -23,7 +23,9 @@ struct CaptureView: View {
     @State private var lockedTargetID: Int?
     @State private var holdProgress: CGFloat = 0
     @State private var isTooShakyWarning = false
-    @State private var liveAdaptiveBadge: String = "STILL · 3×"
+    @State private var smoothedShake: Float = 0
+    @State private var shakeHistory: [CGFloat] = Array(repeating: 0.08, count: 18)
+    @State private var graphTickCounter: Int = 0
     @State private var lastTickDate = Date()
     @State private var flashOpacity: Double = 0
 
@@ -128,8 +130,10 @@ struct CaptureView: View {
                     .padding(.top, 10)
                     .padding(.horizontal, 14)
 
-                smartTelemetryPill
-                    .padding(.top, 10)
+                if settings.showTelemetryPill {
+                    smartTelemetryPill
+                        .padding(.top, 10)
+                }
 
                 // Non-Blocking Minimized Background Stitch Status Pill!
                 if let job = jobManager.currentJob, job.isMinimized {
@@ -178,6 +182,7 @@ struct CaptureView: View {
         }
         .statusBarHidden(false)
         .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = true
             camera.checkPermissionsAndStart()
             motion.start()
             hapticLight.prepare()
@@ -186,6 +191,7 @@ struct CaptureView: View {
             loadLatestThumbnail()
         }
         .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
             camera.stop()
             motion.stop()
         }
@@ -349,43 +355,48 @@ struct CaptureView: View {
         }
     }
 
+    private var stabilityColor: Color {
+        if smoothedShake <= 0.075 { return Color(red: 0.20, green: 0.83, blue: 0.60) } // Vivid Emerald Green
+        if smoothedShake <= 0.175 { return Color(red: 1.0, green: 0.78, blue: 0.04) }  // Warm Amber
+        return Color(red: 1.0, green: 0.27, blue: 0.23)                                // Alert Red
+    }
+
     private var smartTelemetryPill: some View {
         HStack(spacing: 8) {
-            if isTooShakyWarning {
-                Image(systemName: "hand.raised.fill")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.black)
-                Text("SHAKY · FAST SHUTTER (\(camera.shutterLabel))")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.black)
-            } else if motion.isNodalDrifting && !shots.isEmpty {
+            if motion.isNodalDrifting && !shots.isEmpty {
                 Image(systemName: "scope")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(warnAmber)
-                Text("PIVOT DRIFT · KEEP PHONE CENTERED")
+                Text("PIVOT DRIFT · KEEP CENTERED")
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .foregroundStyle(warnAmber)
             } else {
                 Circle()
-                    .fill(camera.isLowShutterSpeed ? warnAmber : Color.green.opacity(0.85))
+                    .fill(stabilityColor)
                     .frame(width: 6, height: 6)
                 Text("\(camera.shutterLabel) · \(camera.activeFPS)fps")
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.88))
-                if settings.adaptiveNightFusion {
-                    Text("· \(liveAdaptiveBadge)")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundStyle(accentGold)
+                    .foregroundStyle(.white.opacity(0.9))
+
+                if settings.showStabilityGraph {
+                    Divider()
+                        .frame(height: 11)
+                        .overlay(Color.white.opacity(0.22))
+                    MiniStabilityGraph(samples: shakeHistory, tintColor: stabilityColor)
+                        .frame(width: 56, height: 15)
                 }
             }
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 5)
-        .background(
-            isTooShakyWarning ? warnAmber : Color.black.opacity(0.45),
-            in: Capsule()
+        .background(Color.black.opacity(0.48), in: Capsule())
+        .overlay(
+            Capsule().stroke(
+                settings.showStabilityGraph ? stabilityColor.opacity(0.42) : Color.white.opacity(0.14),
+                lineWidth: 0.8
+            )
         )
-        .animation(.easeInOut(duration: 0.18), value: isTooShakyWarning)
+        .animation(.easeInOut(duration: 0.22), value: stabilityColor)
     }
 
     private var statusLine: String {
@@ -669,8 +680,16 @@ struct CaptureView: View {
             return
         }
 
-        let plan = settings.adaptiveCapturePlan(angularSpeed: motion.angularSpeed)
-        liveAdaptiveBadge = plan.badge
+        // Smooth EMA filter eliminates rapid text/color flicker
+        smoothedShake = smoothedShake * 0.82 + motion.angularSpeed * 0.18
+        graphTickCounter += 1
+        if graphTickCounter >= 3 {
+            graphTickCounter = 0
+            let norm = CGFloat(min(1.0, max(0.08, smoothedShake / 0.28)))
+            shakeHistory.removeFirst()
+            shakeHistory.append(norm)
+        }
+        let plan = settings.adaptiveCapturePlan(angularSpeed: smoothedShake)
 
         let hasBlockingModal = (jobManager.currentJob != nil && !(jobManager.currentJob?.isMinimized ?? true))
         guard !camera.isCapturing, !hasBlockingModal, !targets.isEmpty else {
@@ -905,5 +924,24 @@ private struct MinimalHorizonBar: View {
                 .frame(width: 22, height: 1.5)
         }
         .rotationEffect(.radians(Double(rollRad)))
+    }
+}
+
+private struct MiniStabilityGraph: View {
+    let samples: [CGFloat]
+    let tintColor: Color
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 1.6) {
+            ForEach(Array(samples.enumerated()), id: \.offset) { _, val in
+                let barColor: Color = val < 0.30
+                    ? Color(red: 0.20, green: 0.83, blue: 0.60)
+                    : (val < 0.65 ? Color(red: 1.0, green: 0.78, blue: 0.04) : Color(red: 1.0, green: 0.27, blue: 0.23))
+                Capsule()
+                    .fill(barColor.opacity(0.92))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: max(2.5, val * 14.5))
+            }
+        }
     }
 }

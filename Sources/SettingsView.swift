@@ -27,6 +27,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 20) {
                         appearanceSection
                         smartCaptureSection
+                        hudSection
                         processingSection
                         engineSection
                         rawLabSection
@@ -213,6 +214,48 @@ struct SettingsView: View {
         }
     }
 
+    private var hudSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("VIEWFINDER HUD")
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundStyle(settings.secondaryText)
+                .padding(.horizontal, 4)
+
+            VStack(spacing: 0) {
+                Toggle(isOn: $settings.showTelemetryPill) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Top Telemetry Pill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(settings.primaryText)
+                        Text("Show shutter speed, FPS & stability pill under Dynamic Island (turn off for ultra-clean viewfinder)")
+                            .font(.caption)
+                            .foregroundStyle(settings.secondaryText)
+                    }
+                }
+                .tint(settings.accentColor)
+                .padding(14)
+
+                if settings.showTelemetryPill {
+                    Divider().overlay(Color.white.opacity(0.08))
+
+                    Toggle(isOn: $settings.showStabilityGraph) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Live Stability Graph")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(settings.primaryText)
+                            Text("Color-coded mini shake graph (Green = Still, Amber = Moving, Red = Shaky) instead of flickering text")
+                                .font(.caption)
+                                .foregroundStyle(settings.secondaryText)
+                        }
+                    }
+                    .tint(settings.accentColor)
+                    .padding(14)
+                }
+            }
+            .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+    }
+
     private var processingSection: some View {
         let liveSupported = StitchJobManager.shared.areLiveActivitiesSupported
         return VStack(alignment: .leading, spacing: 10) {
@@ -380,7 +423,7 @@ struct SettingsView: View {
 
     private var footerView: some View {
         VStack(spacing: 3) {
-            Text("SphereHDR v9.0.0 · Dynamic Island + Custom Themes")
+            Text("SphereHDR v9.1.0 · Stability Graph + Always-Awake")
                 .font(.caption2.monospaced())
                 .foregroundStyle(settings.secondaryText.opacity(0.7))
         }

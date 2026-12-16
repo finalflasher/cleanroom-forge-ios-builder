@@ -150,6 +150,12 @@ final class AppSettings: ObservableObject {
     @AppStorage("spherehdr_custom_accent_hex") var customAccentHex: String = "#FFD60A" {
         willSet { objectWillChange.send() }
     }
+    @AppStorage("spherehdr_show_stability_graph") var showStabilityGraph: Bool = true {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage("spherehdr_show_telemetry_pill") var showTelemetryPill: Bool = true {
+        willSet { objectWillChange.send() }
+    }
 
     var engine: StitchingEngine { .opencvAutoStitch }
 
