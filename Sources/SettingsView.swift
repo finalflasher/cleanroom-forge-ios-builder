@@ -4,6 +4,7 @@ import UserNotifications
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var settings = AppSettings.shared
+    @ObservedObject private var jobManager = StitchJobManager.shared
     @State private var rawCount: Int = 0
     @State private var rawTotalMB: Double = 0
     @State private var showClearConfirm = false
@@ -285,27 +286,55 @@ struct SettingsView: View {
 
                 Divider().overlay(Color.white.opacity(0.08))
 
-                Toggle(isOn: $settings.dynamicIslandEnabled) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text("Dynamic Island Progress")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(settings.primaryText)
-                            Text(liveSupported ? "READY" : "IN-APP PILL")
-                                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                                .foregroundStyle(settings.accentForeground)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(settings.accentColor, in: Capsule())
+                VStack(alignment: .leading, spacing: 10) {
+                    Toggle(isOn: $settings.dynamicIslandEnabled) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text("Dynamic Island Progress")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(settings.primaryText)
+                                Text(liveSupported ? "READY" : "IN-APP PILL")
+                                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(settings.accentForeground)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(settings.accentColor, in: Capsule())
+                            }
+                            Text(liveSupported
+                                 ? "Shows live stitching progress on Dynamic Island & Lock Screen when you swipe home or switch apps"
+                                 : "Install standalone via SideStore (keep App Extensions) for system Dynamic Island; LiveContainer blocks extensions")
+                                .font(.caption)
+                                .foregroundStyle(settings.secondaryText)
                         }
-                        Text(liveSupported
-                             ? "Shows live background stitching progress in Dynamic Island & Lock Screen"
-                             : "Install via SideStore standalone for system Dynamic Island; uses top pill inside LiveContainer")
-                            .font(.caption)
-                            .foregroundStyle(settings.secondaryText)
+                    }
+                    .tint(settings.accentColor)
+
+                    if settings.dynamicIslandEnabled {
+                        HStack(spacing: 10) {
+                            Button {
+                                jobManager.runDynamicIslandTest()
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "waveform.path.ecg")
+                                    Text("Test Dynamic Island (10s)")
+                                }
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(settings.accentForeground)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(settings.accentColor, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+
+                            if !jobManager.liveActivityDiagnostic.isEmpty {
+                                Text(jobManager.liveActivityDiagnostic)
+                                    .font(.caption2)
+                                    .foregroundStyle(settings.secondaryText)
+                                    .lineLimit(2)
+                            }
+                        }
                     }
                 }
-                .tint(settings.accentColor)
                 .padding(14)
 
                 Divider().overlay(Color.white.opacity(0.08))
@@ -423,7 +452,7 @@ struct SettingsView: View {
 
     private var footerView: some View {
         VStack(spacing: 3) {
-            Text("SphereHDR v9.1.0 · Stability Graph + Always-Awake")
+            Text("SphereHDR v9.2.0 · Gyro-Stabilized + Manual Start")
                 .font(.caption2.monospaced())
                 .foregroundStyle(settings.secondaryText.opacity(0.7))
         }

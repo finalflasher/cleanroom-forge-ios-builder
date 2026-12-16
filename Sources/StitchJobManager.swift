@@ -21,9 +21,12 @@ final class StitchJobManager: ObservableObject {
 
     @Published var currentJob: StitchJob?
     @Published var completedResultToOpen: StitchedResult?
+    @Published var isLiveActivityActive: Bool = false
+    @Published var liveActivityDiagnostic: String = ""
 
     private var liveActivity: Activity<StitchActivityAttributes>?
     private var lastLiveActivityUpdate = Date.distantPast
+    private var lastLiveStageText: String = ""
 
     private init() {}
 
@@ -41,11 +44,11 @@ final class StitchJobManager: ObservableObject {
         onComplete: ((StitchedResult) -> Void)? = nil
     ) {
         let resLabel = "\(resolution.width)×\(resolution.height)"
-        let initialStage = saveRaw ? "Saving raw EDR frames…" : "Starting OpenCV AutoStitch…"
+        let initialStage = saveRaw ? "Saving raw EDR frames…" : "Starting Gyro AutoStitch…"
         let job = StitchJob(
             frameCount: shots.count,
             resolutionLabel: resLabel,
-            progress: 0.02,
+            progress: 0.03,
             stageText: initialStage,
             isMinimized: startMinimized
         )
@@ -126,6 +129,32 @@ final class StitchJobManager: ObservableObject {
         }
     }
 
+    /// Runs a quick 10-second live test of Dynamic Island so the user can swipe home & verify immediately!
+    func runDynamicIslandTest() {
+        startDynamicIslandIfEnabled(
+            frameCount: 12,
+            resolutionLabel: "4K Test",
+            stageText: "Swipe Home to see Dynamic Island…"
+        )
+        guard liveActivity != nil else { return }
+
+        Task {
+            let steps: [(Double, String)] = [
+                (0.25, "Testing Dynamic Island (25%)…"),
+                (0.55, "Testing Dynamic Island (55%)…"),
+                (0.85, "Testing Dynamic Island (85%)…")
+            ]
+            for (pct, text) in steps {
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                if self.currentJob != nil { return } // real stitch took over
+                self.updateDynamicIsland(progress: pct, stageText: text, isCompleted: false, hasError: false)
+            }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if self.currentJob != nil { return }
+            await self.endDynamicIsland(progress: 1.0, stageText: "Dynamic Island Works!", isCompleted: true, hasError: false)
+        }
+    }
+
     func minimizeCurrentJob() {
         currentJob?.isMinimized = true
     }
@@ -143,16 +172,26 @@ final class StitchJobManager: ObservableObject {
 
     // MARK: - Dynamic Island Live Activity Lifecycle
     private func startDynamicIslandIfEnabled(frameCount: Int, resolutionLabel: String, stageText: String) {
-        guard AppSettings.shared.dynamicIslandEnabled else { return }
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        guard AppSettings.shared.dynamicIslandEnabled else {
+            liveActivityDiagnostic = "Toggle is OFF"
+            isLiveActivityActive = false
+            return
+        }
 
-        // Clean up any stale prior activity first
-        if let existing = liveActivity {
+        let authInfo = ActivityAuthorizationInfo()
+        guard authInfo.areActivitiesEnabled else {
+            liveActivityDiagnostic = "iOS Live Activities disabled (enable in iOS Settings -> SphereHDR, or install standalone via SideStore instead of LiveContainer)"
+            isLiveActivityActive = false
+            return
+        }
+
+        // End any stale activities from earlier sessions cleanly
+        for existing in Activity<StitchActivityAttributes>.activities {
             Task {
                 await existing.end(nil, dismissalPolicy: .immediate)
             }
-            liveActivity = nil
         }
+        liveActivity = nil
 
         let attrs = StitchActivityAttributes(
             frameCount: frameCount,
@@ -160,7 +199,7 @@ final class StitchJobManager: ObservableObject {
             accentHex: AppSettings.shared.accentHex
         )
         let state = StitchActivityAttributes.ContentState(
-            progress: 0.02,
+            progress: 0.03,
             stageText: stageText,
             isCompleted: false,
             hasError: false
@@ -172,16 +211,23 @@ final class StitchJobManager: ObservableObject {
                 pushType: nil
             )
             lastLiveActivityUpdate = Date()
+            lastLiveStageText = stageText
+            isLiveActivityActive = true
+            liveActivityDiagnostic = "Active (swipe Home / switch apps to view on Dynamic Island)"
         } catch {
             liveActivity = nil
+            isLiveActivityActive = false
+            liveActivityDiagnostic = "Failed: \(error.localizedDescription)"
         }
     }
 
     private func updateDynamicIsland(progress: Double, stageText: String, isCompleted: Bool, hasError: Bool) {
         guard let act = liveActivity else { return }
         let now = Date()
-        guard now.timeIntervalSince(lastLiveActivityUpdate) >= 0.35 || progress >= 0.99 else { return }
+        let stageChanged = (stageText != lastLiveStageText)
+        guard stageChanged || now.timeIntervalSince(lastLiveActivityUpdate) >= 0.30 || progress >= 0.99 else { return }
         lastLiveActivityUpdate = now
+        lastLiveStageText = stageText
 
         let state = StitchActivityAttributes.ContentState(
             progress: progress,
@@ -202,8 +248,9 @@ final class StitchJobManager: ObservableObject {
             isCompleted: isCompleted,
             hasError: hasError
         )
-        let dismissAfter = Date().addingTimeInterval(5.0)
+        let dismissAfter = Date().addingTimeInterval(8.0)
         await act.end(.init(state: finalState, staleDate: nil), dismissalPolicy: .after(dismissAfter))
         liveActivity = nil
+        isLiveActivityActive = false
     }
 }

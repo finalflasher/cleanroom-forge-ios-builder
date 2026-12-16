@@ -408,7 +408,10 @@ struct CaptureView: View {
         }
         let remaining = targets.filter { !$0.isCaptured }.count
         if shots.isEmpty {
-            return "Align center ring over any blue dot — auto-captures"
+            return "Tap shutter button for 1st shot · Auto-capture starts after"
+        }
+        if shots.count == 1 {
+            return "1 of \(totalTargets) captured · Align blue dots (Auto-capture ON)"
         }
         if remaining == 0 {
             return "All targets captured · Tap ✓ to stitch"
@@ -589,8 +592,30 @@ struct CaptureView: View {
             }
             .frame(maxWidth: .infinity)
 
-            // Center: Pure Auto-Capture Progress Ring / Gold Checkmark to Stitch
-            if shots.count >= 2 {
+            // Center: Manual 1st-Shot Shutter -> Auto-Capture Ring -> Gold Checkmark to Stitch
+            if shots.isEmpty {
+                Button {
+                    captureManualFirstShot()
+                } label: {
+                    ZStack {
+                        Circle()
+                            .strokeBorder(accentGold, lineWidth: 3.2)
+                            .frame(width: 74, height: 74)
+                        Circle()
+                            .fill(.white)
+                            .frame(width: 60, height: 60)
+                        VStack(spacing: 1) {
+                            Image(systemName: "camera.fill")
+                                .font(.system(size: 18, weight: .bold))
+                                .foregroundStyle(.black)
+                            Text("START")
+                                .font(.system(size: 8.5, weight: .heavy, design: .monospaced))
+                                .foregroundStyle(.black.opacity(0.8))
+                        }
+                    }
+                }
+                .disabled(camera.isCapturing || !camera.isAuthorized)
+            } else if shots.count >= 2 {
                 Button {
                     finishAndStitch()
                 } label: {
@@ -618,7 +643,7 @@ struct CaptureView: View {
                         .strokeBorder(.white.opacity(0.22), lineWidth: 2.5)
                         .frame(width: 72, height: 72)
                     Circle()
-                        .trim(from: 0, to: max(0.001, captureFraction))
+                        .trim(from: 0, to: max(0.04, captureFraction))
                         .stroke(accentGold, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                         .frame(width: 72, height: 72)
                         .rotationEffect(.degrees(-90))
@@ -710,6 +735,14 @@ struct CaptureView: View {
             }
         }
 
+        // Require manual 1st shot before auto-capture activates!
+        if shots.isEmpty {
+            holdProgress = 0
+            isTooShakyWarning = false
+            lockedTargetID = bestAngle < 10.0 ? bestID : nil
+            return
+        }
+
         let inTargetZone = bestAngle < 3.6
         if inTargetZone, let tid = bestID {
             // If hand is wildly moving (> 0.42 rad/s), pause briefly; otherwise adapt shutter/burst automatically!
@@ -739,6 +772,44 @@ struct CaptureView: View {
             lockedTargetID = bestAngle < 10.0 ? bestID : nil
             holdProgress = max(0, holdProgress - dt * 3.5)
         }
+    }
+
+    private func captureManualFirstShot() {
+        guard !camera.isCapturing, shots.isEmpty else { return }
+
+        // If user isn't already aiming close to a target dot, recenter the sphere grid on their current heading!
+        var bestID: Int?
+        var bestAngle: Float = 999
+        for t in targets where !t.isCaptured {
+            let dotVal = max(-1.0, min(1.0, simd_dot(simd_normalize(t.direction), motion.basis.forward)))
+            let angleDeg = acos(dotVal) * 180.0 / .pi
+            if angleDeg < bestAngle {
+                bestAngle = angleDeg
+                bestID = t.id
+            }
+        }
+
+        if bestAngle > 14.0 || targets.isEmpty {
+            regenerateTargets()
+            bestID = nil
+            bestAngle = 999
+            for t in targets where !t.isCaptured {
+                let dotVal = max(-1.0, min(1.0, simd_dot(simd_normalize(t.direction), motion.basis.forward)))
+                let angleDeg = acos(dotVal) * 180.0 / .pi
+                if angleDeg < bestAngle {
+                    bestAngle = angleDeg
+                    bestID = t.id
+                }
+            }
+        }
+
+        let plan = settings.adaptiveCapturePlan(angularSpeed: smoothedShake)
+        captureCurrentFrame(
+            targetID: bestID ?? 0,
+            burstFrames: plan.burstFrames,
+            isShaky: plan.isShaky
+        )
+        showToast("1st shot captured · Auto-capture active")
     }
 
     private func captureCurrentFrame(targetID: Int, burstFrames: Int, isShaky: Bool) {

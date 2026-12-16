@@ -7,8 +7,10 @@ enum SphereStitcher {
     /// Human-readable reason if the most recent stitch returned nil (shown in UI pill/toast).
     static var lastErrorMessage: String?
 
-    /// v8.0 Streamlined OpenCV 5.1 AutoStitch Engine (`cv::Stitcher::PANORAMA` on original rectilinear frames)
-    /// + Apple ISO HDR Gain Map + GPano XMP + Background iOS Task & Completion Notification.
+    /// v9.2 Gyro-Stabilized OpenCV 5.1 AutoStitch Engine:
+    /// SIFT + Gyro-Masked Neighbor Matching + 3D Relative-Angle Outlier Rejection +
+    /// Gravity-Leveled Horizon + Spherical Warper + GraphCut + Multi-Band Blending +
+    /// Apple ISO HDR Gain Map + GPano XMP + Background iOS Task & Live Progress.
     static func stitch(
         shots: [CapturedShot],
         outputWidth: Int,
@@ -51,20 +53,31 @@ enum SphereStitcher {
             let startTime = Date()
             let isEDR = shots.contains(where: { $0.hdrBuffer.isEDR })
 
-            await MainActor.run { progress(0.08, "1/3 Preparing \(shots.count) rectilinear frames…") }
+            await MainActor.run { progress(0.06, "Preparing \(shots.count) rectilinear frames…") }
 
             var rgbaFrames: [Data] = []
             var widths: [NSNumber] = []
             var heights: [NSNumber] = []
+            var hFovs: [NSNumber] = []
+            var gyroFloats: [Float] = []
             rgbaFrames.reserveCapacity(shots.count)
+            gyroFloats.reserveCapacity(shots.count * 9)
 
             for shot in shots {
                 rgbaFrames.append(hdrBufferToRGBA8(shot.hdrBuffer))
                 widths.append(NSNumber(value: shot.hdrBuffer.width))
                 heights.append(NSNumber(value: shot.hdrBuffer.height))
+                hFovs.append(NSNumber(value: Double(shot.hFovRad)))
+
+                let b = shot.basis
+                gyroFloats.append(contentsOf: [
+                    b.right.x, b.right.y, b.right.z,
+                    b.up.x, b.up.y, b.up.z,
+                    b.forward.x, b.forward.y, b.forward.z
+                ])
             }
 
-            await MainActor.run { progress(0.28, "2/3 OpenCV 5.1 Bundle Adjustment & GraphCut…") }
+            let gyroData = gyroFloats.withUnsafeBufferPointer { Data(buffer: $0) }
 
             var panoW: Int32 = 0
             var panoH: Int32 = 0
@@ -74,9 +87,17 @@ enum SphereStitcher {
                 withRGBAFrames: rgbaFrames,
                 widths: widths,
                 heights: heights,
+                gyroBasisFloats: gyroData,
+                hFovRadians: hFovs,
                 outWidth: &panoW,
                 outHeight: &panoH,
-                outStatusCode: &statusCode
+                outStatusCode: &statusCode,
+                progressBlock: { pct, stage in
+                    let mapped = 0.08 + pct * 0.78
+                    Task { @MainActor in
+                        progress(mapped, stage)
+                    }
+                }
             ), panoW > 32, panoH > 32 else {
                 let reason: String
                 switch statusCode {
@@ -89,7 +110,7 @@ enum SphereStitcher {
                 return nil
             }
 
-            await MainActor.run { progress(0.76, "3/3 Mapping \(panoW)×\(panoH) panorama to EDR sphere…") }
+            await MainActor.run { progress(0.88, "Mapping \(panoW)×\(panoH) sphere to EDR…") }
 
             let outW = outputWidth
             let outH = outputHeight
@@ -172,7 +193,7 @@ enum SphereStitcher {
             let centerYaw = simd_length(centroid) > 0.05 ? atan2(centroid.x, centroid.y) : shots[0].basis.yaw
             let centerPitch = simd_length(centroid) > 0.05 ? asin(max(-1.0, min(1.0, simd_normalize(centroid).z))) : 0.0
 
-            await MainActor.run { progress(0.92, "Encoding Apple EDR Gain Map…") }
+            await MainActor.run { progress(0.94, "Encoding Apple EDR Gain Map…") }
             let finalHDR = HDRBuffer(width: outW, height: outH, rgb: linearRGB, isEDR: isEDR)
             guard let bundle = HDRProcessor.exportHDRBundle(from: finalHDR) else {
                 lastErrorMessage = "Failed to encode Apple EDR Gain Map."
@@ -198,7 +219,7 @@ enum SphereStitcher {
             }
 
             let elapsed = Date().timeIntervalSince(startTime)
-            let diag = "OpenCV AutoStitch · \(pw)×\(ph) · \(String(format: "%.1fs", elapsed))"
+            let diag = "Gyro-Stabilized AutoStitch · \(pw)×\(ph) · \(String(format: "%.1fs", elapsed))"
             await MainActor.run { progress(1.0, "Complete (\(String(format: "%.1fs", elapsed)))") }
 
             return StitchedResult(
