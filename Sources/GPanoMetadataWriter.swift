@@ -170,7 +170,7 @@ enum GPanoMetadataWriter {
         }
     }
 
-    static func loadSavedSpheres() -> [SavedSphereItem] {
+    static func listSavedSpheres() -> [SavedSphereItem] {
         let fm = FileManager.default
         guard let files = try? fm.contentsOfDirectory(
             at: spheresDirectory,
