@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "9.1.0",
+          "buildVersion": "11",
+          "date": "2026-12-16T13:39:40Z",
+          "localizedDescription": "v9.1.0: Fixed screen auto-lock/dimming during capture, replaced flickering stability text with a smooth color-coded Live Stability Graph (Green/Amber/Red), and added Viewfinder HUD toggles in Settings.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v9.1.0/SphereHDR_v9.1.0.ipa",
+          "size": 3479042,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "9.0.0",
           "buildVersion": "10",
           "date": "2026-12-16",
