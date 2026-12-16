@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "9.3.0",
+          "buildVersion": "13",
+          "date": "2026-12-16T15:44:29Z",
+          "localizedDescription": "v9.3.0: Guide Overlay Size slider (2x default), fixed App Surface themes (System/Obsidian/OLED), eliminated black staircase seam lines & light-bulb halos, and added Dynamic Island foreground expansion pill.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v9.3.0/SphereHDR_v9.3.0.ipa",
+          "size": 3806335,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "9.2.0",
           "buildVersion": "12",
           "date": "2026-12-16T14:51:24Z",
