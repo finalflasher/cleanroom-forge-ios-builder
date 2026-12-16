@@ -28,6 +28,17 @@
 	<array>
 		<string>processing</string>
 	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.finalflasher.spherehdr</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>spherehdr</string>
+			</array>
+		</dict>
+	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>

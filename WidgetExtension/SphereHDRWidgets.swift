@@ -17,6 +17,99 @@ private func colorFromHex(_ hex: String) -> Color {
 struct SphereHDRWidgetBundle: WidgetBundle {
     var body: some Widget {
         SphereHDRLiveActivity()
+        SphereHDRLockScreenWidget()
+    }
+}
+
+// MARK: - iOS Lock Screen Quick-Launch Widgets (Circular, Rectangular, Inline)
+struct SphereHDRWidgetEntry: TimelineEntry {
+    let date: Date
+}
+
+struct SphereHDRWidgetProvider: TimelineProvider {
+    func placeholder(in context: Context) -> SphereHDRWidgetEntry {
+        SphereHDRWidgetEntry(date: Date())
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (SphereHDRWidgetEntry) -> Void) {
+        completion(SphereHDRWidgetEntry(date: Date()))
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<SphereHDRWidgetEntry>) -> Void) {
+        let entry = SphereHDRWidgetEntry(date: Date())
+        completion(Timeline(entries: [entry], policy: .never))
+    }
+}
+
+struct SphereHDRLockScreenWidgetView: View {
+    @Environment(\.widgetFamily) private var family
+    var entry: SphereHDRWidgetEntry
+
+    var body: some View {
+        Group {
+            switch family {
+            case .accessoryCircular:
+                ZStack {
+                    AccessoryWidgetBackground()
+                    VStack(spacing: 1) {
+                        Image(systemName: "camera.aperture")
+                            .font(.system(size: 20, weight: .semibold))
+                        Text("360°")
+                            .font(.system(size: 9, weight: .heavy, design: .monospaced))
+                    }
+                }
+            case .accessoryRectangular:
+                HStack(spacing: 10) {
+                    ZStack {
+                        Circle()
+                            .fill(.white.opacity(0.16))
+                            .frame(width: 34, height: 34)
+                        Image(systemName: "camera.aperture")
+                            .font(.system(size: 18, weight: .semibold))
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("SphereHDR")
+                            .font(.headline.weight(.bold))
+                            .lineLimit(1)
+                        Text("360° EDR Camera")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 4)
+            case .accessoryInline:
+                Label("SphereHDR 360°", systemImage: "camera.aperture")
+            default:
+                ZStack {
+                    Color.black
+                    VStack(spacing: 6) {
+                        Image(systemName: "camera.aperture")
+                            .font(.system(size: 28, weight: .semibold))
+                            .foregroundStyle(Color(red: 1.0, green: 0.84, blue: 0.04))
+                        Text("SphereHDR")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.white)
+                    }
+                }
+            }
+        }
+        .containerBackground(.clear, for: .widget)
+        .widgetURL(URL(string: "spherehdr://capture"))
+    }
+}
+
+struct SphereHDRLockScreenWidget: Widget {
+    let kind: String = "SphereHDRLockScreenWidget"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: SphereHDRWidgetProvider()) { entry in
+            SphereHDRLockScreenWidgetView(entry: entry)
+        }
+        .configurationDisplayName("SphereHDR Camera")
+        .description("Quick-launch 360° EDR PhotoSphere camera right from your Lock Screen.")
+        .supportedFamilies([.accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
 }
 
