@@ -260,6 +260,37 @@ struct SettingsView: View {
                     .tint(settings.accentColor)
                     .padding(14)
                 }
+
+                Divider().overlay(settings.dividerColor)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Guide Overlay Size")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(settings.primaryText)
+                        Spacer()
+                        Text(String(format: "%.1f×", settings.overlayScale))
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(settings.accentForeground)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(settings.accentColor, in: Capsule())
+                    }
+
+                    Slider(value: $settings.overlayScale, in: 0.6...2.5, step: 0.1)
+                        .tint(settings.accentColor)
+
+                    HStack {
+                        Text("Small (0.6×)")
+                        Spacer()
+                        Text("2× Default")
+                        Spacer()
+                        Text("Max (2.5×)")
+                    }
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(settings.secondaryText)
+                }
+                .padding(14)
             }
             .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }

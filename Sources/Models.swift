@@ -156,6 +156,9 @@ final class AppSettings: ObservableObject {
     @AppStorage("spherehdr_show_telemetry_pill") var showTelemetryPill: Bool = true {
         willSet { objectWillChange.send() }
     }
+    @AppStorage("spherehdr_overlay_scale") var overlayScale: Double = 2.0 {
+        willSet { objectWillChange.send() }
+    }
 
     var engine: StitchingEngine { .opencvAutoStitch }
 

@@ -95,13 +95,18 @@ struct CaptureView: View {
                                 isCaptured: target.isCaptured,
                                 isAligned: isAligned,
                                 accentBlue: targetBlue,
-                                accentGold: accentGold
+                                accentGold: accentGold,
+                                scale: CGFloat(settings.overlayScale)
                             )
                             .position(proj.point)
                         }
                     }
 
-                    MinimalHorizonBar(rollRad: motion.basis.roll, accentGold: accentGold)
+                    MinimalHorizonBar(
+                        rollRad: motion.basis.roll,
+                        accentGold: accentGold,
+                        scale: CGFloat(settings.overlayScale)
+                    )
                         .position(x: geo.size.width * 0.5, y: geo.size.height * 0.5)
 
                     MinimalReticleView(
@@ -110,7 +115,8 @@ struct CaptureView: View {
                         isAligned: lockedTargetID != nil && holdProgress > 0.04,
                         isShaky: isTooShakyWarning,
                         accentGold: accentGold,
-                        warnAmber: warnAmber
+                        warnAmber: warnAmber,
+                        scale: CGFloat(settings.overlayScale)
                     )
                     .position(x: geo.size.width * 0.5, y: geo.size.height * 0.5)
                 }
@@ -1034,21 +1040,23 @@ private struct MinimalTargetDot: View {
     let isAligned: Bool
     let accentBlue: Color
     let accentGold: Color
+    let scale: CGFloat
 
     var body: some View {
+        let s = max(0.6, min(2.5, scale))
         ZStack {
             if isCaptured {
                 Circle()
-                    .fill(Color.white.opacity(0.45))
-                    .frame(width: 7, height: 7)
+                    .fill(Color.white.opacity(0.48))
+                    .frame(width: 7 * s, height: 7 * s)
             } else {
                 Circle()
                     .fill(isAligned ? accentGold.opacity(0.24) : accentBlue.opacity(0.20))
-                    .frame(width: isAligned ? 34 : 26, height: isAligned ? 34 : 26)
+                    .frame(width: (isAligned ? 34 : 26) * s, height: (isAligned ? 34 : 26) * s)
                 Circle()
                     .fill(isAligned ? accentGold : accentBlue)
-                    .frame(width: isAligned ? 14 : 12, height: isAligned ? 14 : 12)
-                    .overlay(Circle().stroke(.white.opacity(0.9), lineWidth: 1.5))
+                    .frame(width: (isAligned ? 14 : 12) * s, height: (isAligned ? 14 : 12) * s)
+                    .overlay(Circle().stroke(.white.opacity(0.92), lineWidth: max(1.4, 1.2 * s)))
             }
         }
     }
@@ -1061,23 +1069,25 @@ private struct MinimalReticleView: View {
     let isShaky: Bool
     let accentGold: Color
     let warnAmber: Color
+    let scale: CGFloat
 
     var body: some View {
-        let ringColor: Color = isShaky ? warnAmber : (isCapturing || isAligned ? accentGold : Color.white.opacity(0.75))
+        let s = max(0.6, min(2.5, scale))
+        let ringColor: Color = isShaky ? warnAmber : (isCapturing || isAligned ? accentGold : Color.white.opacity(0.78))
         ZStack {
             Circle()
-                .stroke(ringColor, lineWidth: 1.5)
-                .frame(width: 54, height: 54)
+                .stroke(ringColor, lineWidth: max(1.5, 1.3 * s))
+                .frame(width: 54 * s, height: 54 * s)
 
             Circle()
                 .trim(from: 0, to: progress)
-                .stroke(isShaky ? warnAmber : accentGold, style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
-                .frame(width: 62, height: 62)
+                .stroke(isShaky ? warnAmber : accentGold, style: StrokeStyle(lineWidth: max(2.8, 2.2 * s), lineCap: .round))
+                .frame(width: 62 * s, height: 62 * s)
                 .rotationEffect(.degrees(-90))
 
             Circle()
                 .fill(ringColor)
-                .frame(width: 3.5, height: 3.5)
+                .frame(width: 3.5 * s, height: 3.5 * s)
         }
     }
 }
@@ -1085,16 +1095,18 @@ private struct MinimalReticleView: View {
 private struct MinimalHorizonBar: View {
     let rollRad: Float
     let accentGold: Color
+    let scale: CGFloat
 
     var body: some View {
+        let s = max(0.6, min(2.5, scale))
         let isLevel = abs(rollRad) < 0.035
-        HStack(spacing: 68) {
+        HStack(spacing: 68 * s) {
             Capsule()
-                .fill(isLevel ? accentGold : Color.white.opacity(0.45))
-                .frame(width: 22, height: 1.5)
+                .fill(isLevel ? accentGold : Color.white.opacity(0.48))
+                .frame(width: 22 * s, height: max(1.5, 1.2 * s))
             Capsule()
-                .fill(isLevel ? accentGold : Color.white.opacity(0.45))
-                .frame(width: 22, height: 1.5)
+                .fill(isLevel ? accentGold : Color.white.opacity(0.48))
+                .frame(width: 22 * s, height: max(1.5, 1.2 * s))
         }
         .rotationEffect(.radians(Double(rollRad)))
     }
