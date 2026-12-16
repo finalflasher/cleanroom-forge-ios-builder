@@ -27,6 +27,22 @@ enum HDRMode: String, CaseIterable, Identifiable {
     }
 }
 
+enum FPSMode: String, CaseIterable, Identifiable {
+    case auto = "AUTO"
+    case fps60 = "60"
+    case fps30 = "30"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .auto: return "AUTO FPS"
+        case .fps60: return "60 FPS"
+        case .fps30: return "30 FPS"
+        }
+    }
+}
+
 enum LensOption: String, CaseIterable, Identifiable {
     case ultraWide = "0.5×"
     case wide = "1×"
@@ -54,7 +70,6 @@ enum OutputResolution: String, CaseIterable, Identifiable {
 struct HDRBuffer {
     let width: Int
     let height: Int
-    /// Interleaved RGB Float32 (count = width * height * 3) in extended linear Display P3.
     var rgb: [Float]
     let isEDR: Bool
 }
@@ -69,7 +84,8 @@ struct CaptureBounds {
     var height: Int { max(1, maxY - minY + 1) }
 }
 
-struct StitchedResult {
+struct StitchedResult: Identifiable {
+    let id = UUID()
     let sdrImage: UIImage
     let edrImage: UIImage
     let hdrBuffer: HDRBuffer
@@ -79,6 +95,12 @@ struct StitchedResult {
     let bounds: CaptureBounds
     let isPartialSphere: Bool
     let isEDR: Bool
+}
+
+struct GalleryViewerPayload: Identifiable {
+    let id = UUID()
+    let image: UIImage
+    let url: URL
 }
 
 struct CameraBasis: Codable, Equatable {
@@ -98,8 +120,6 @@ struct CameraBasis: Codable, Equatable {
         self.forward = simd_normalize(forward)
     }
 
-    /// Apple CoreMotion CMRotationMatrix M maps Reference (World) -> Device frame:
-    /// Rows are the device's (+X, +Y, +Z) axes in World coordinates.
     init(rotationMatrix m: CMRotationMatrix) {
         let r = SIMD3<Float>(Float(m.m11), Float(m.m12), Float(m.m13))
         let u = SIMD3<Float>(Float(m.m21), Float(m.m22), Float(m.m23))
@@ -107,20 +127,12 @@ struct CameraBasis: Codable, Equatable {
         self.init(right: r, up: u, forward: f)
     }
 
-    var yaw: Float {
-        atan2(forward.x, forward.y)
-    }
+    var yaw: Float { atan2(forward.x, forward.y) }
+    var pitch: Float { asin(max(-1.0, min(1.0, forward.z))) }
+    var roll: Float { atan2(right.z, up.z) }
 
-    var pitch: Float {
-        asin(max(-1.0, min(1.0, forward.z)))
-    }
-
-    var roll: Float {
-        atan2(right.z, up.z)
-    }
-
-    /// Returns a basis rotated by small world yaw/pitch offsets (used by alignment optimizer).
-    func adjusted(deltaYaw: Float, deltaPitch: Float) -> CameraBasis {
+    /// 3-DoF rotation adjustment (world yaw, local pitch, local roll) for sub-degree stitch alignment.
+    func adjusted(deltaYaw: Float, deltaPitch: Float, deltaRoll: Float = 0) -> CameraBasis {
         let cy = cos(deltaYaw), sy = sin(deltaYaw)
         func rotZ(_ v: SIMD3<Float>) -> SIMD3<Float> {
             SIMD3<Float>(v.x * cy + v.y * sy, -v.x * sy + v.y * cy, v.z)
@@ -129,13 +141,21 @@ struct CameraBasis: Codable, Equatable {
         var u = rotZ(up)
         var f = rotZ(forward)
 
-        // Pitch around local right axis
+        // Local pitch around right
         let cp = cos(deltaPitch), sp = sin(deltaPitch)
-        let f2 = simd_normalize(f * cp + u * sp)
-        let u2 = simd_normalize(simd_cross(r, f2))
-        r = simd_normalize(simd_cross(f2, u2))
-        f = f2
-        u = u2
+        f = simd_normalize(f * cp + u * sp)
+        u = simd_normalize(simd_cross(r, f))
+        r = simd_normalize(simd_cross(f, u))
+
+        // Local roll around forward
+        if abs(deltaRoll) > 0.0001 {
+            let cr = cos(deltaRoll), sr = sin(deltaRoll)
+            let r2 = simd_normalize(r * cr + u * sr)
+            let u2 = simd_normalize(simd_cross(r2, f))
+            r = r2
+            u = u2
+        }
+
         return CameraBasis(right: r, up: u, forward: f)
     }
 }
@@ -154,11 +174,7 @@ struct SphereTarget: Identifiable, Equatable {
             let yaw = startYaw + yawOffsetDeg * .pi / 180.0
             let pitch = pitchDeg * .pi / 180.0
             let cp = cos(pitch)
-            return simd_normalize(SIMD3<Float>(
-                sin(yaw) * cp,
-                cos(yaw) * cp,
-                sin(pitch)
-            ))
+            return simd_normalize(SIMD3<Float>(sin(yaw) * cp, cos(yaw) * cp, sin(pitch)))
         }
 
         switch mode {

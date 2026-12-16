@@ -17,9 +17,10 @@ struct CaptureView: View {
     @State private var hasInitializedTargets = false
     @State private var lastThumbnail: UIImage?
 
-    // Auto-capture alignment hold state
+    // Pure Auto-Capture alignment & motion-blur guard state
     @State private var lockedTargetID: Int?
     @State private var holdProgress: CGFloat = 0
+    @State private var isTooShakyWarning = false
     @State private var lastTickDate = Date()
     @State private var flashOpacity: Double = 0
 
@@ -28,7 +29,6 @@ struct CaptureView: View {
     @State private var stitchProgress: Double = 0
     @State private var stitchStageText: String = "Preparing HDR frames…"
     @State private var stitchedResult: StitchedResult?
-    @State private var showViewer = false
     @State private var showGallery = false
     @State private var toastText: String?
 
@@ -39,6 +39,7 @@ struct CaptureView: View {
 
     private let accentGold = Color(red: 1.0, green: 0.84, blue: 0.04)
     private let targetBlue = Color(red: 0.35, green: 0.78, blue: 0.98)
+    private let warnAmber = Color(red: 1.0, green: 0.62, blue: 0.04)
 
     var capturedCount: Int { shots.count }
     var totalTargets: Int { max(1, targets.count) }
@@ -68,11 +69,11 @@ struct CaptureView: View {
 
             // Subtle top & bottom vignette
             VStack(spacing: 0) {
-                LinearGradient(colors: [.black.opacity(0.52), .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 128)
+                LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 136)
                 Spacer()
-                LinearGradient(colors: [.clear, .black.opacity(0.68)], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 215)
+                LinearGradient(colors: [.clear, .black.opacity(0.72)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 220)
             }
             .ignoresSafeArea()
             .allowsHitTesting(false)
@@ -105,7 +106,9 @@ struct CaptureView: View {
                         progress: holdProgress,
                         isCapturing: camera.isCapturing,
                         isAligned: lockedTargetID != nil && holdProgress > 0.04,
-                        accentGold: accentGold
+                        isShaky: isTooShakyWarning,
+                        accentGold: accentGold,
+                        warnAmber: warnAmber
                     )
                     .position(x: geo.size.width * 0.5, y: geo.size.height * 0.5)
                 }
@@ -123,7 +126,11 @@ struct CaptureView: View {
             VStack(spacing: 0) {
                 topGlassBar
                     .padding(.top, 10)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 14)
+
+                // Live Shutter Speed / FPS / Motion-Blur Smart Telemetry Pill
+                smartTelemetryPill
+                    .padding(.top, 10)
 
                 if let toast = toastText {
                     Text(toast)
@@ -131,17 +138,18 @@ struct CaptureView: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 6)
-                        .background(.black.opacity(0.6), in: Capsule())
-                        .padding(.top, 10)
+                        .background(.black.opacity(0.65), in: Capsule())
+                        .padding(.top, 8)
                         .transition(.opacity)
                 }
 
                 Spacer()
 
+                // Smart Guidance / Motion-Blur Warning
                 Text(statusLine)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.88))
-                    .shadow(color: .black.opacity(0.65), radius: 4, y: 1)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(isTooShakyWarning ? warnAmber : .white.opacity(0.9))
+                    .shadow(color: .black.opacity(0.75), radius: 4, y: 1)
                     .padding(.bottom, 12)
 
                 lensSwitcherPill
@@ -150,9 +158,10 @@ struct CaptureView: View {
                 modeStrip
                     .padding(.bottom, 18)
 
+                // Pure Auto-Capture Bottom Deck (NO manual shutter button!)
                 bottomDeck
                     .padding(.horizontal, 28)
-                    .padding(.bottom, 20)
+                    .padding(.bottom, 22)
             }
 
             if isStitching {
@@ -177,40 +186,75 @@ struct CaptureView: View {
             lastTickDate = now
             handleAlignmentTick(dt: dt)
         }
-        .fullScreenCover(isPresented: $showViewer) {
-            if let res = stitchedResult {
-                SphereViewer360Sheet(
-                    edrImage: res.edrImage,
-                    fileURL: res.savedItem?.url,
-                    initialPitchRad: res.centerPitchRad,
-                    hdrBuffer: res.hdrBuffer,
-                    bounds: res.bounds,
-                    isPartialSphere: res.isPartialSphere,
-                    isEDR: res.isEDR
-                )
-            }
+        // Item-bound fullScreenCover guarantees result is ALWAYS non-nil
+        .fullScreenCover(item: $stitchedResult) { res in
+            SphereViewer360Sheet(
+                edrImage: res.edrImage,
+                fileURL: res.savedItem?.url,
+                initialPitchRad: res.centerPitchRad,
+                hdrBuffer: res.hdrBuffer,
+                bounds: res.bounds,
+                isPartialSphere: res.isPartialSphere,
+                isEDR: res.isEDR
+            )
         }
         .sheet(isPresented: $showGallery, onDismiss: { loadLatestThumbnail() }) {
             GalleryView()
         }
     }
 
+    private var smartTelemetryPill: some View {
+        HStack(spacing: 8) {
+            if isTooShakyWarning {
+                Image(systemName: "hand.raised.fill")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.black)
+                Text("MOTION BLUR · HOLD STILL (\(camera.shutterLabel))")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.black)
+            } else {
+                Circle()
+                    .fill(camera.isLowShutterSpeed ? warnAmber : Color.green.opacity(0.85))
+                    .frame(width: 6, height: 6)
+                Text("\(camera.shutterLabel) · \(camera.activeFPS)fps")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.88))
+                if camera.isLowShutterSpeed {
+                    Text("· LOW LIGHT")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundStyle(warnAmber)
+                }
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 5)
+        .background(
+            isTooShakyWarning ? warnAmber : Color.black.opacity(0.45),
+            in: Capsule()
+        )
+        .animation(.easeInOut(duration: 0.18), value: isTooShakyWarning)
+    }
+
     private var statusLine: String {
         if camera.isCapturing {
-            return hdrMode == .bracket3 ? "HOLD STEADY · CAPTURING EDR BRACKET" : "CAPTURING EDR FRAME"
+            return hdrMode == .bracket3 ? "HOLD STILL · CAPTURING EDR BRACKET" : "HOLD STILL · CAPTURING"
+        }
+        if isTooShakyWarning {
+            return "Slow shutter (\(camera.shutterLabel)) · Hold phone steady to auto-capture"
         }
         let remaining = targets.filter { !$0.isCaptured }.count
         if shots.isEmpty {
-            return "Align center ring with a dot"
+            return "Align center ring over any blue dot — auto-captures"
         }
         if remaining == 0 {
-            return "Sphere complete · Tap ✓ to stitch"
+            return "All targets captured · Tap ✓ to stitch"
         }
         return "\(capturedCount) of \(totalTargets) captured · Tap ✓ anytime to finish"
     }
 
     private var topGlassBar: some View {
         HStack(spacing: 0) {
+            // HDR Mode toggle
             Button {
                 let all = HDRMode.allCases
                 if let idx = all.firstIndex(of: hdrMode) {
@@ -218,40 +262,53 @@ struct CaptureView: View {
                     showToast("\(hdrMode.rawValue) · \(hdrMode.subtitle)")
                 }
             } label: {
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     Circle()
                         .fill(hdrMode == .standard ? Color.white.opacity(0.35) : accentGold)
-                        .frame(width: 6, height: 6)
+                        .frame(width: 5.5, height: 5.5)
                     Text(hdrMode.rawValue)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(hdrMode == .standard ? .white.opacity(0.65) : .white)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(hdrMode == .standard ? .white.opacity(0.6) : .white)
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 10)
                 .padding(.vertical, 7)
             }
 
-            Divider()
-                .frame(height: 14)
-                .overlay(Color.white.opacity(0.2))
+            Divider().frame(height: 13).overlay(Color.white.opacity(0.18))
 
+            // Resolution toggle (4K / 6K)
             Button {
                 resolution = (resolution == .res4K) ? .res6K : .res4K
                 showToast("Output · \(resolution.width)×\(resolution.height)")
             } label: {
                 Text(resolution.rawValue)
-                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.9))
-                    .padding(.horizontal, 11)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 7)
+            }
+
+            Divider().frame(height: 13).overlay(Color.white.opacity(0.18))
+
+            // FPS Mode toggle (AUTO / 60 / 30)
+            Button {
+                let all = FPSMode.allCases
+                if let idx = all.firstIndex(of: camera.fpsMode) {
+                    let next = all[(idx + 1) % all.count]
+                    camera.setFPSMode(next)
+                    showToast("Preview · \(next.label)")
+                }
+            } label: {
+                Text(camera.fpsMode == .auto ? "AUTO" : "\(camera.fpsMode.rawValue)p")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(camera.fpsMode == .fps60 ? accentGold : .white.opacity(0.9))
+                    .padding(.horizontal, 9)
                     .padding(.vertical, 7)
             }
 
             Spacer()
 
-            Text("\(capturedCount)/\(totalTargets)")
-                .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.9))
-                .padding(.horizontal, 10)
-
+            // AE/AWB Lock toggle
             Button {
                 autoLockExposure.toggle()
                 if !autoLockExposure {
@@ -262,18 +319,19 @@ struct CaptureView: View {
                 showToast(autoLockExposure ? "AE/AWB Lock On" : "AE/AWB Lock Off")
             } label: {
                 Image(systemName: autoLockExposure ? "lock.fill" : "lock.open")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(autoLockExposure ? accentGold : .white.opacity(0.55))
-                    .frame(width: 30, height: 30)
+                    .frame(width: 28, height: 28)
             }
 
+            // Recenter / Reset
             Button {
                 resetSession()
             } label: {
                 Image(systemName: shots.isEmpty ? "scope" : "arrow.counterclockwise")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.85))
-                    .frame(width: 30, height: 30)
+                    .frame(width: 28, height: 28)
             }
             .padding(.trailing, 4)
         }
@@ -332,6 +390,7 @@ struct CaptureView: View {
 
     private var bottomDeck: some View {
         HStack {
+            // Left: EDR Gallery thumbnail
             Button {
                 showGallery = true
             } label: {
@@ -360,66 +419,65 @@ struct CaptureView: View {
 
             Spacer()
 
-            // Center Shutter with subtle gold coverage ring
-            Button {
-                captureCurrentFrame(targetID: nil)
-            } label: {
+            // Center: Pure Auto-Capture Progress Ring -> becomes Tap-to-Stitch (✓) once >= 2 shots captured!
+            if shots.count >= 2 {
+                Button {
+                    finishAndStitch()
+                } label: {
+                    ZStack {
+                        Circle()
+                            .strokeBorder(.white.opacity(0.25), lineWidth: 2.5)
+                            .frame(width: 72, height: 72)
+                        Circle()
+                            .trim(from: 0, to: max(0.05, captureFraction))
+                            .stroke(accentGold, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                            .frame(width: 72, height: 72)
+                            .rotationEffect(.degrees(-90))
+                        Circle()
+                            .fill(accentGold)
+                            .frame(width: 56, height: 56)
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 24, weight: .bold))
+                            .foregroundStyle(.black)
+                    }
+                }
+                .disabled(camera.isCapturing || isStitching)
+            } else {
+                // Non-tappable Auto-Capture Status Orb (prevents accidental manual shutter presses!)
                 ZStack {
                     Circle()
-                        .strokeBorder(.white.opacity(0.35), lineWidth: 3)
+                        .strokeBorder(.white.opacity(0.22), lineWidth: 2.5)
                         .frame(width: 72, height: 72)
                     Circle()
                         .trim(from: 0, to: max(0.001, captureFraction))
                         .stroke(accentGold, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                         .frame(width: 72, height: 72)
                         .rotationEffect(.degrees(-90))
-                    Circle()
-                        .fill(camera.isCapturing ? accentGold : .white)
-                        .frame(width: 58, height: 58)
-                        .scaleEffect(camera.isCapturing ? 0.90 : 1.0)
-                        .animation(.easeOut(duration: 0.12), value: camera.isCapturing)
+                    VStack(spacing: 1) {
+                        Text("\(capturedCount)/\(totalTargets)")
+                            .font(.system(size: 13, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.white)
+                        Text("AUTO")
+                            .font(.system(size: 9, weight: .semibold))
+                            .tracking(0.8)
+                            .foregroundStyle(accentGold.opacity(0.9))
+                    }
                 }
             }
-            .disabled(camera.isCapturing || isStitching)
 
             Spacer()
 
-            if shots.count >= 2 {
-                HStack(spacing: 10) {
-                    Button {
-                        undoLastShot()
-                    } label: {
-                        Image(systemName: "arrow.uturn.backward")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.85))
-                            .frame(width: 38, height: 38)
-                            .background(.white.opacity(0.14), in: Circle())
-                    }
-                    .disabled(camera.isCapturing)
-
-                    Button {
-                        finishAndStitch()
-                    } label: {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 18, weight: .bold))
-                            .foregroundStyle(.black)
-                            .frame(width: 46, height: 46)
-                            .background(accentGold, in: Circle())
-                    }
-                    .disabled(camera.isCapturing || isStitching)
-                }
-            } else {
-                Button {
-                    undoLastShot()
-                } label: {
-                    Image(systemName: "arrow.uturn.backward")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(shots.isEmpty ? .white.opacity(0.22) : .white.opacity(0.9))
-                        .frame(width: 46, height: 46)
-                        .background(.white.opacity(shots.isEmpty ? 0.06 : 0.14), in: Circle())
-                }
-                .disabled(shots.isEmpty || camera.isCapturing)
+            // Right: Undo Last Shot
+            Button {
+                undoLastShot()
+            } label: {
+                Image(systemName: "arrow.uturn.backward")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(shots.isEmpty ? .white.opacity(0.22) : .white.opacity(0.9))
+                    .frame(width: 46, height: 46)
+                    .background(.white.opacity(shots.isEmpty ? 0.06 : 0.14), in: Circle())
             }
+            .disabled(shots.isEmpty || camera.isCapturing)
         }
     }
 
@@ -454,6 +512,7 @@ struct CaptureView: View {
 
         guard !camera.isCapturing, !isStitching, !targets.isEmpty else {
             holdProgress = 0
+            isTooShakyWarning = false
             return
         }
 
@@ -469,25 +528,40 @@ struct CaptureView: View {
             }
         }
 
-        let isAligned = bestAngle < 3.6 && motion.angularSpeed < 0.45
-        if isAligned, let tid = bestID {
-            if lockedTargetID != tid {
+        // Smart Shutter-Speed & Motion-Blur Guard:
+        // In slow shutter speed (< 1/32s), require much steadier hand + longer settle time!
+        let slowShutter = camera.isLowShutterSpeed
+        let maxAllowedSpeed: Float = slowShutter ? 0.14 : 0.36
+        let requiredHoldSec: CGFloat = slowShutter ? 0.62 : 0.34
+
+        let inTargetZone = bestAngle < 3.6
+        if inTargetZone, let tid = bestID {
+            if motion.angularSpeed > maxAllowedSpeed {
+                // Aligned on dot, but phone is moving too fast for current shutter speed -> warn & pause!
+                isTooShakyWarning = true
+                holdProgress = max(0, holdProgress - dt * 2.5)
                 lockedTargetID = tid
-                holdProgress = 0
-                hapticLight.impactOccurred()
-            }
-            holdProgress = min(1.0, holdProgress + dt / 0.36)
-            if holdProgress >= 1.0 {
-                holdProgress = 0
-                captureCurrentFrame(targetID: tid)
+            } else {
+                isTooShakyWarning = false
+                if lockedTargetID != tid {
+                    lockedTargetID = tid
+                    holdProgress = 0
+                    hapticLight.impactOccurred()
+                }
+                holdProgress = min(1.0, holdProgress + dt / requiredHoldSec)
+                if holdProgress >= 1.0 {
+                    holdProgress = 0
+                    captureCurrentFrame(targetID: tid)
+                }
             }
         } else {
+            isTooShakyWarning = false
             lockedTargetID = bestAngle < 10.0 ? bestID : nil
             holdProgress = max(0, holdProgress - dt * 3.5)
         }
     }
 
-    private func captureCurrentFrame(targetID: Int?) {
+    private func captureCurrentFrame(targetID: Int) {
         guard !camera.isCapturing else { return }
 
         let snapshotBasis = motion.basis
@@ -496,7 +570,7 @@ struct CaptureView: View {
         let mode = hdrMode
 
         hapticMedium.impactOccurred()
-        withAnimation(.easeOut(duration: 0.07)) { flashOpacity = 0.28 }
+        withAnimation(.easeOut(duration: 0.07)) { flashOpacity = 0.25 }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
             withAnimation(.easeOut(duration: 0.16)) { flashOpacity = 0 }
         }
@@ -516,7 +590,7 @@ struct CaptureView: View {
             shots.append(shot)
             hapticNotify.notificationOccurred(.success)
 
-            if let tid = targetID, let idx = targets.firstIndex(where: { $0.id == tid }) {
+            if let idx = targets.firstIndex(where: { $0.id == targetID }) {
                 targets[idx].isCaptured = true
             }
 
@@ -566,7 +640,7 @@ struct CaptureView: View {
         guard !shots.isEmpty else { return }
         isStitching = true
         stitchProgress = 0
-        stitchStageText = "1/4 Aligning frames…"
+        stitchStageText = "1/4 Extracting edge features…"
 
         let captured = shots
         let w = resolution.width
@@ -587,7 +661,6 @@ struct CaptureView: View {
                 if let res = result {
                     lastThumbnail = res.edrImage
                     stitchedResult = res
-                    showViewer = true
                 } else {
                     showToast("Stitching failed")
                 }
@@ -634,25 +707,25 @@ private struct MinimalReticleView: View {
     let progress: CGFloat
     let isCapturing: Bool
     let isAligned: Bool
+    let isShaky: Bool
     let accentGold: Color
+    let warnAmber: Color
 
     var body: some View {
+        let ringColor: Color = isShaky ? warnAmber : (isCapturing || isAligned ? accentGold : Color.white.opacity(0.75))
         ZStack {
             Circle()
-                .stroke(
-                    isCapturing ? accentGold : (isAligned ? accentGold : Color.white.opacity(0.75)),
-                    lineWidth: 1.5
-                )
+                .stroke(ringColor, lineWidth: 1.5)
                 .frame(width: 54, height: 54)
 
             Circle()
                 .trim(from: 0, to: progress)
-                .stroke(accentGold, style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
+                .stroke(isShaky ? warnAmber : accentGold, style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
                 .frame(width: 62, height: 62)
                 .rotationEffect(.degrees(-90))
 
             Circle()
-                .fill(isAligned ? accentGold : Color.white.opacity(0.8))
+                .fill(ringColor)
                 .frame(width: 3.5, height: 3.5)
         }
     }

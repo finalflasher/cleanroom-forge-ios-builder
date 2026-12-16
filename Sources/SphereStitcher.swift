@@ -5,6 +5,7 @@ import simd
 enum SphereStitcher {
     private struct PreparedShot {
         let buffer: HDRBuffer
+        let edgeMap: [Float] // Precomputed Sobel edge-magnitude map for sub-degree structural alignment
         var basis: CameraBasis
         let invTanHalfH: Float
         let invTanHalfV: Float
@@ -16,15 +17,16 @@ enum SphereStitcher {
     private struct PyramidLevel {
         let width: Int
         let height: Int
-        var rgb: [Float]   // width * height * 3
+        var rgb: [Float]    // width * height * 3
         var weight: [Float] // width * height
     }
 
-    /// 4-Stage Pro Seamless Linear-HDR Stitcher:
-    /// 1) Coarse-to-Fine Photometric Alignment Refinement (eliminates gyro drift & parallax)
-    /// 2) Per-Channel Linear RGB Exposure & Vignette Gain Compensation
-    /// 3) Optimal Center-Trust Voronoi Seam Partitioning
-    /// 4) Streaming 5-Level Burt-Adelson Multi-Band Laplacian Pyramid Blending in Linear Float32 EDR
+    /// 4-Stage Pro Seamless Linear-HDR Stitcher (v3.0):
+    /// 1) 3-DoF (Yaw, Pitch, Roll) Edge-Gradient + Log-Luminance Alignment (locks walls, doors & horizons)
+    /// 2) Per-Channel Linear RGB Exposure & Optical Vignette Gain Compensation
+    /// 3) Sharp Center-Trust Voronoi Seam Partitioning
+    /// 4) Normalized-Convolution 3-Level Narrow-Band Laplacian Pyramid Blending in Linear Float32 EDR
+    ///    (eliminates wide blurry smear & dark border bleed while keeping seams invisible!)
     static func stitch(
         shots: [CapturedShot],
         outputWidth: Int,
@@ -36,16 +38,18 @@ enum SphereStitcher {
         return await Task.detached(priority: .userInitiated) {
             let isEDR = shots.contains(where: { $0.hdrBuffer.isEDR })
 
+            await MainActor.run { progress(0.03, "1/4 Extracting edge features…") }
             var prepared: [PreparedShot] = shots.map { s in
                 PreparedShot(
                     buffer: s.hdrBuffer,
+                    edgeMap: computeEdgeMap(s.hdrBuffer),
                     basis: s.basis,
                     invTanHalfH: 1.0 / tan(max(0.2, s.hFovRad) * 0.5),
                     invTanHalfV: 1.0 / tan(max(0.2, s.vFovRad) * 0.5)
                 )
             }
 
-            // Compute true 3D spherical centroid so the captured area is ALWAYS centered at u = 0.5!
+            // Spherical centroid -> captured area always opens dead-center at u = 0.5!
             var centroid = SIMD3<Float>(0, 0, 0)
             for s in prepared { centroid += s.basis.forward }
             let centerYaw: Float
@@ -60,27 +64,27 @@ enum SphereStitcher {
             }
 
             // =========================================================================
-            // STAGE 1: Coarse-to-Fine Photometric Alignment Refinement (±4.0° yaw/pitch)
+            // STAGE 1: 3-DoF (Yaw, Pitch, Roll) Edge-Guided Photometric Registration
             // =========================================================================
-            await MainActor.run { progress(0.04, "1/4 Aligning frames…") }
+            await MainActor.run { progress(0.06, "1/4 Aligning edges (3-DoF)…") }
             if prepared.count >= 2 {
-                refineAlignment(&prepared, centerYaw: centerYaw) { p in
-                    Task { @MainActor in progress(0.04 + p * 0.16, "1/4 Aligning frames…") }
+                refineAlignment3DoF(&prepared, centerYaw: centerYaw) { p in
+                    Task { @MainActor in progress(0.06 + p * 0.18, "1/4 Aligning edges (3-DoF)…") }
                 }
             }
 
             // =========================================================================
             // STAGE 2: Linear RGB Exposure & White-Balance Gain Compensation
             // =========================================================================
-            await MainActor.run { progress(0.22, "2/4 Matching HDR exposure…") }
+            await MainActor.run { progress(0.26, "2/4 Matching HDR exposure…") }
             if prepared.count >= 2 {
                 computeGainCompensation(&prepared, centerYaw: centerYaw)
             }
 
             // =========================================================================
-            // STAGE 3: Optimal Voronoi Seam Map & Captured Bounding Box
+            // STAGE 3: Optimal Center-Trust Voronoi Seam Map & Bounding Box
             // =========================================================================
-            await MainActor.run { progress(0.30, "3/4 Computing seamless masks…") }
+            await MainActor.run { progress(0.32, "3/4 Computing optimal seams…") }
 
             let outW = outputWidth
             let outH = outputHeight
@@ -97,7 +101,6 @@ enum SphereStitcher {
             }
 
             var ownerMap = [Int16](repeating: -1, count: totalPixels)
-            var bestScore = [Float](repeating: -1, count: totalPixels)
             var minX = outW - 1, maxX = 0, minY = outH - 1, maxY = 0
             var coveredCount = 0
 
@@ -133,9 +136,8 @@ enum SphereStitcher {
                         let ny = -(dx * u.x + dy * u.y + dz * u.z) * invCz * s.invTanHalfV
                         if ny <= -0.99 || ny >= 0.99 { continue }
 
-                        // Center-trust Voronoi score: strongly prefers pixels near lens center (sharpest, least distortion)
                         let distSq = nx * nx + ny * ny
-                        let score = max(0.0001, (1.0 - nx * nx) * (1.0 - ny * ny) / (1.0 + distSq * 0.6))
+                        let score = max(0.0001, (1.0 - nx * nx) * (1.0 - ny * ny) / (1.0 + distSq * 0.8))
                         if score > bestVal {
                             bestVal = score
                             bestIdx = Int16(i)
@@ -144,7 +146,6 @@ enum SphereStitcher {
 
                     if bestIdx >= 0 {
                         ownerMap[rowIdx + x] = bestIdx
-                        bestScore[rowIdx + x] = bestVal
                         coveredCount += 1
                         if x < minX { minX = x }
                         if x > maxX { maxX = x }
@@ -162,9 +163,10 @@ enum SphereStitcher {
             let isPartial = coverageRatio < 0.72
 
             // =========================================================================
-            // STAGE 4: Streaming 5-Level Burt-Adelson Multi-Band Laplacian Pyramid Blend
+            // STAGE 4: Normalized-Convolution 3-Level Narrow-Band Multi-Band Pyramid
+            // (Zero dark border bleed + zero wide blurry smear + seamless transitions!)
             // =========================================================================
-            let numLevels = 5
+            let numLevels = 3
             var accumLevels: [PyramidLevel] = []
             var lw = outW, lh = outH
             for _ in 0..<numLevels {
@@ -178,15 +180,14 @@ enum SphereStitcher {
                 lh = max(2, (lh + 1) / 2)
             }
 
-            // Reusable buffers for streaming one shot at a time (keeps peak RAM low!)
             var shotRGB = [Float](repeating: 0, count: totalPixels * 3)
             var shotMask = [Float](repeating: 0, count: totalPixels)
-            var shotValid = [UInt8](repeating: 0, count: totalPixels)
+            var shotValid = [Float](repeating: 0, count: totalPixels)
 
             for shotIdx in 0..<prepared.count {
                 let pct = 0.36 + 0.50 * (Double(shotIdx) / Double(max(1, prepared.count)))
                 await MainActor.run {
-                    progress(pct, "4/4 Multi-band HDR blend (\(shotIdx + 1)/\(prepared.count))…")
+                    progress(pct, "4/4 Seamless HDR blend (\(shotIdx + 1)/\(prepared.count))…")
                 }
 
                 let s = prepared[shotIdx]
@@ -194,7 +195,6 @@ enum SphereStitcher {
                 let bh = s.buffer.height
                 let targetOwner = Int16(shotIdx)
 
-                // Zero buffers
                 shotRGB.withUnsafeMutableBufferPointer { $0.initialize(repeating: 0) }
                 shotMask.withUnsafeMutableBufferPointer { $0.initialize(repeating: 0) }
                 shotValid.withUnsafeMutableBufferPointer { $0.initialize(repeating: 0) }
@@ -225,7 +225,6 @@ enum SphereStitcher {
                             let ny = -(dx * u.x + dy * u.y + dz * u.z) * invCz * s.invTanHalfV
                             if ny <= -0.99 || ny >= 0.99 { continue }
 
-                            // Bilinear sample in linear Float32 HDR space
                             let fx = (nx + 1.0) * 0.5 * Float(bw - 1)
                             let fy = (ny + 1.0) * 0.5 * Float(bh - 1)
                             let x0 = Int(fx)
@@ -245,7 +244,6 @@ enum SphereStitcher {
                             let w01 = (1 - tx) * ty
                             let w11 = tx * ty
 
-                            // Subtle optical vignette compensation near edges
                             let vig: Float = 1.0 + 0.10 * (nx * nx + ny * ny)
                             let pr = (src[i00] * w00 + src[i10] * w10 + src[i01] * w01 + src[i11] * w11) * s.gainR * vig
                             let pg = (src[i00 + 1] * w00 + src[i10 + 1] * w10 + src[i01 + 1] * w01 + src[i11 + 1] * w11) * s.gainG * vig
@@ -255,7 +253,7 @@ enum SphereStitcher {
                             shotRGB[pIdx * 3] = pr
                             shotRGB[pIdx * 3 + 1] = pg
                             shotRGB[pIdx * 3 + 2] = pb
-                            shotValid[pIdx] = 1
+                            shotValid[pIdx] = 1.0
                             if ownerMap[pIdx] == targetOwner {
                                 shotMask[pIdx] = 1.0
                                 hasAnyPixel = true
@@ -266,26 +264,25 @@ enum SphereStitcher {
 
                 guard hasAnyPixel else { continue }
 
-                // Dilate valid pixels slightly into invalid border so Gaussian blur never pulls black zeros across seams!
-                dilateValidBorder(rgb: &shotRGB, valid: shotValid, width: outW, height: outH, iterations: 6)
-
-                // Build 5-level Gaussian pyramid of shotRGB and shotMask, then extract Laplacian bands & accumulate!
+                // Normalized-Convolution Pyramid: every downsample divides by blurred validity mask
+                // so invalid black regions NEVER bleed into seams!
                 var curRGB = shotRGB
+                var curValid = shotValid
                 var curMask = shotMask
                 var cw = outW
                 var ch = outH
 
                 for level in 0..<numLevels {
                     if level < numLevels - 1 {
-                        let (nextRGB, nextW, nextH) = downsampleRGB(curRGB, width: cw, height: ch)
-                        let nextMask = downsampleMask(curMask, width: cw, height: ch)
+                        let (nextRGB, nextValid, nextW, nextH) = downsampleNormalizedRGB(curRGB, valid: curValid, width: cw, height: ch)
+                        let nextMask = downsampleScalar(curMask, width: cw, height: ch)
                         let upRGB = upsampleRGB(nextRGB, srcW: nextW, srcH: nextH, dstW: cw, dstH: ch)
 
-                        // Laplacian band = curRGB - upRGB
                         let count = cw * ch
                         for i in 0..<count {
-                            let m = curMask[i]
-                            if m > 0.0001 {
+                            // Only contribute where this shot has valid image data!
+                            let m = curMask[i] * curValid[i]
+                            if m > 0.0005 {
                                 let o = i * 3
                                 accumLevels[level].rgb[o]     += (curRGB[o]     - upRGB[o])     * m
                                 accumLevels[level].rgb[o + 1] += (curRGB[o + 1] - upRGB[o + 1]) * m
@@ -295,15 +292,15 @@ enum SphereStitcher {
                         }
 
                         curRGB = nextRGB
+                        curValid = nextValid
                         curMask = nextMask
                         cw = nextW
                         ch = nextH
                     } else {
-                        // Base (lowest frequency) Gaussian band
                         let count = cw * ch
                         for i in 0..<count {
-                            let m = curMask[i]
-                            if m > 0.0001 {
+                            let m = curMask[i] * curValid[i]
+                            if m > 0.0005 {
                                 let o = i * 3
                                 accumLevels[level].rgb[o]     += curRGB[o]     * m
                                 accumLevels[level].rgb[o + 1] += curRGB[o + 1] * m
@@ -315,13 +312,12 @@ enum SphereStitcher {
                 }
             }
 
-            // Normalize each accumulated pyramid level and collapse coarsest -> finest!
             await MainActor.run { progress(0.88, "Reconstructing HDR sphere…") }
             for level in 0..<numLevels {
                 let count = accumLevels[level].width * accumLevels[level].height
                 for i in 0..<count {
                     let w = accumLevels[level].weight[i]
-                    if w > 0.0001 {
+                    if w > 0.0005 {
                         let invW = 1.0 / w
                         let o = i * 3
                         accumLevels[level].rgb[o]     *= invW
@@ -348,7 +344,6 @@ enum SphereStitcher {
                 rh = targetH
             }
 
-            // Clean dark backdrop for uncaptured pixels + clamp negative ringing
             for i in 0..<totalPixels {
                 let o = i * 3
                 if ownerMap[i] < 0 {
@@ -393,19 +388,44 @@ enum SphereStitcher {
         }.value
     }
 
-    // MARK: - Stage 1: Coarse-to-Fine Photometric Alignment Refinement
-    private static func refineAlignment(
+    // MARK: - Precompute Sobel Edge Magnitude Map (for exposure-invariant structural alignment)
+    private static func computeEdgeMap(_ buf: HDRBuffer) -> [Float] {
+        let w = buf.width, h = buf.height
+        let count = w * h
+        var lum = [Float](repeating: 0, count: count)
+        buf.rgb.withUnsafeBufferPointer { src in
+            for i in 0..<count {
+                let o = i * 3
+                lum[i] = logf(1.0 + 0.2126 * src[o] + 0.7152 * src[o + 1] + 0.0722 * src[o + 2])
+            }
+        }
+        var edges = [Float](repeating: 0, count: count)
+        for y in 1..<(h - 1) {
+            let rm = (y - 1) * w, r0 = y * w, rp = (y + 1) * w
+            for x in 1..<(w - 1) {
+                let gx = -lum[rm + x - 1] + lum[rm + x + 1]
+                         - 2 * lum[r0 + x - 1] + 2 * lum[r0 + x + 1]
+                         - lum[rp + x - 1] + lum[rp + x + 1]
+                let gy = -lum[rm + x - 1] - 2 * lum[rm + x] - lum[rm + x + 1]
+                         + lum[rp + x - 1] + 2 * lum[rp + x] + lum[rp + x + 1]
+                edges[r0 + x] = sqrt(gx * gx + gy * gy)
+            }
+        }
+        return edges
+    }
+
+    // MARK: - Stage 1: 3-DoF (Yaw, Pitch, Roll) Edge-Gradient + Luminance Registration
+    private static func refineAlignment3DoF(
         _ shots: inout [PreparedShot],
         centerYaw: Float,
         onStep: (Double) -> Void
     ) {
-        let cw = 360
-        let ch = 180
+        let cw = 480, ch = 240
         let count = cw * ch
         var canvasLum = [Float](repeating: 0, count: count)
+        var canvasEdge = [Float](repeating: 0, count: count)
         var canvasValid = [Bool](repeating: false, count: count)
 
-        // Precompute coarse unit rays
         var rayX = [Float](repeating: 0, count: count)
         var rayY = [Float](repeating: 0, count: count)
         var rayZ = [Float](repeating: 0, count: count)
@@ -437,13 +457,17 @@ enum SphereStitcher {
 
                     let sx = min(bw - 1, max(0, Int((nx + 1) * 0.5 * Float(bw - 1))))
                     let sy = min(bh - 1, max(0, Int((ny + 1) * 0.5 * Float(bh - 1))))
-                    let o = (sy * bw + sx) * 3
+                    let pIdx = sy * bw + sx
+                    let o = pIdx * 3
                     let lum = logf(1.0 + 0.2126 * src[o] + 0.7152 * src[o + 1] + 0.0722 * src[o + 2])
+                    let edg = s.edgeMap[pIdx]
                     if !canvasValid[idx] {
                         canvasLum[idx] = lum
+                        canvasEdge[idx] = edg
                         canvasValid[idx] = true
                     } else {
                         canvasLum[idx] = 0.5 * (canvasLum[idx] + lum)
+                        canvasEdge[idx] = 0.5 * (canvasEdge[idx] + edg)
                     }
                 }
             }
@@ -456,21 +480,18 @@ enum SphereStitcher {
             let s = shots[i]
             let bw = s.buffer.width, bh = s.buffer.height
 
-            // Collect candidate indices in coarse grid where canvas is already populated & near this shot
             var overlapIndices: [Int] = []
-            overlapIndices.reserveCapacity(1200)
+            overlapIndices.reserveCapacity(1800)
             let f0 = s.basis.forward
             for idx in stride(from: 0, to: count, by: 2) {
                 if !canvasValid[idx] { continue }
                 let cz = rayX[idx] * f0.x + rayY[idx] * f0.y + rayZ[idx] * f0.z
-                if cz > 0.35 {
-                    overlapIndices.append(idx)
-                }
+                if cz > 0.30 { overlapIndices.append(idx) }
             }
 
-            if overlapIndices.count >= 40 {
-                func evalError(dYaw: Float, dPitch: Float) -> Float {
-                    let testBasis = s.basis.adjusted(deltaYaw: dYaw, deltaPitch: dPitch)
+            if overlapIndices.count >= 50 {
+                func evalError(dYaw: Float, dPitch: Float, dRoll: Float) -> Float {
+                    let testBasis = s.basis.adjusted(deltaYaw: dYaw, deltaPitch: dPitch, deltaRoll: dRoll)
                     let f = testBasis.forward, r = testBasis.right, u = testBasis.up
                     var err: Float = 0
                     var hits = 0
@@ -486,46 +507,50 @@ enum SphereStitcher {
 
                             let sx = min(bw - 1, max(0, Int((nx + 1) * 0.5 * Float(bw - 1))))
                             let sy = min(bh - 1, max(0, Int((ny + 1) * 0.5 * Float(bh - 1))))
-                            let o = (sy * bw + sx) * 3
+                            let pIdx = sy * bw + sx
+                            let o = pIdx * 3
                             let lum = logf(1.0 + 0.2126 * src[o] + 0.7152 * src[o + 1] + 0.0722 * src[o + 2])
-                            err += abs(lum - canvasLum[idx])
+                            let edg = s.edgeMap[pIdx]
+                            // Weighted structural edge + luminance error (locks doorframes & wall lines!)
+                            err += abs(lum - canvasLum[idx]) + 2.2 * abs(edg - canvasEdge[idx])
                             hits += 1
                         }
                     }
-                    guard hits >= 25 else { return 999.0 }
+                    guard hits >= 30 else { return 999.0 }
                     return err / Float(hits)
                 }
 
-                var bestYaw: Float = 0
-                var bestPitch: Float = 0
-                var bestErr = evalError(dYaw: 0, dPitch: 0)
-
-                // Coarse search (±3.2° in 0.8° steps)
                 let deg2rad = Float.pi / 180.0
-                for dy in stride(from: Float(-3.2), through: 3.2, by: 0.8) {
-                    for dp in stride(from: Float(-3.2), through: 3.2, by: 0.8) {
-                        let e = evalError(dYaw: dy * deg2rad, dPitch: dp * deg2rad)
+                var bestY: Float = 0, bestP: Float = 0, bestR: Float = 0
+                var bestErr = evalError(dYaw: 0, dPitch: 0, dRoll: 0)
+
+                // Coarse Yaw/Pitch search (±4.0° in 0.8° steps)
+                for dy in stride(from: Float(-4.0), through: 4.0, by: 0.8) {
+                    for dp in stride(from: Float(-4.0), through: 4.0, by: 0.8) {
+                        let e = evalError(dYaw: dy * deg2rad, dPitch: dp * deg2rad, dRoll: 0)
                         if e < bestErr {
-                            bestErr = e
-                            bestYaw = dy * deg2rad
-                            bestPitch = dp * deg2rad
+                            bestErr = e; bestY = dy * deg2rad; bestP = dp * deg2rad
                         }
                     }
                 }
-                // Fine search (±0.6° around coarse best in 0.2° steps)
-                let baseY = bestYaw, baseP = bestPitch
+                // Roll search (±2.0° in 0.5° steps)
+                for dr in stride(from: Float(-2.0), through: 2.0, by: 0.5) {
+                    let e = evalError(dYaw: bestY, dPitch: bestP, dRoll: dr * deg2rad)
+                    if e < bestErr {
+                        bestErr = e; bestR = dr * deg2rad
+                    }
+                }
+                // Fine 3-DoF refinement (±0.6° in 0.2° steps)
+                let baseY = bestY, baseP = bestP, baseR = bestR
                 for dy in stride(from: Float(-0.6), through: 0.6, by: 0.2) {
                     for dp in stride(from: Float(-0.6), through: 0.6, by: 0.2) {
-                        let e = evalError(dYaw: baseY + dy * deg2rad, dPitch: baseP + dp * deg2rad)
+                        let e = evalError(dYaw: baseY + dy * deg2rad, dPitch: baseP + dp * deg2rad, dRoll: baseR)
                         if e < bestErr {
-                            bestErr = e
-                            bestYaw = baseY + dy * deg2rad
-                            bestPitch = baseP + dp * deg2rad
+                            bestErr = e; bestY = baseY + dy * deg2rad; bestP = baseP + dp * deg2rad
                         }
                     }
                 }
-
-                shots[i].basis = s.basis.adjusted(deltaYaw: bestYaw, deltaPitch: bestPitch)
+                shots[i].basis = s.basis.adjusted(deltaYaw: bestY, deltaPitch: bestP, deltaRoll: bestR)
             }
             splatShot(shots[i])
         }
@@ -581,7 +606,6 @@ enum SphereStitcher {
                         let o = (sy * bw + sx) * 3
                         let cr = src[o], cg = src[o + 1], cb = src[o + 2]
                         let lum = 0.2126 * cr + 0.7152 * cg + 0.0722 * cb
-                        // Exclude blown highlights / pitch black from exposure ratio estimate
                         if lum > 0.03 && lum < 0.85 {
                             sumRefR += refR[idx]; sumRefG += refG[idx]; sumRefB += refB[idx]
                             sumCurR += cr; sumCurG += cg; sumCurB += cb
@@ -593,10 +617,9 @@ enum SphereStitcher {
                     let gR = max(0.75, min(1.35, sumRefR / max(0.001, sumCurR)))
                     let gG = max(0.75, min(1.35, sumRefG / max(0.001, sumCurG)))
                     let gB = max(0.75, min(1.35, sumRefB / max(0.001, sumCurB)))
-                    // Smooth 75% correction to preserve natural directional sky gradients
-                    shots[i].gainR = 0.25 + 0.75 * gR
-                    shots[i].gainG = 0.25 + 0.75 * gG
-                    shots[i].gainB = 0.25 + 0.75 * gB
+                    shots[i].gainR = 0.20 + 0.80 * gR
+                    shots[i].gainG = 0.20 + 0.80 * gG
+                    shots[i].gainB = 0.20 + 0.80 * gB
                 }
             }
 
@@ -627,99 +650,85 @@ enum SphereStitcher {
         }
     }
 
-    // MARK: - Multi-Band Pyramid Helpers (with 360° Horizontal Wrap-Around!)
+    // MARK: - Normalized-Convolution Pyramid Helpers (Zero Black Bleed!)
 
-    private static func dilateValidBorder(rgb: inout [Float], valid: [UInt8], width: Int, height: Int, iterations: Int) {
-        var curValid = valid
-        for _ in 0..<iterations {
-            var nextValid = curValid
-            for y in 0..<height {
-                let row = y * width
-                for x in 0..<width {
-                    let idx = row + x
-                    if curValid[idx] != 0 { continue }
-                    var sr: Float = 0, sg: Float = 0, sb: Float = 0
-                    var cnt: Float = 0
-                    let xm = (x == 0) ? (width - 1) : (x - 1)
-                    let xp = (x == width - 1) ? 0 : (x + 1)
-                    let neighbors = [
-                        row + xm,
-                        row + xp,
-                        max(0, y - 1) * width + x,
-                        min(height - 1, y + 1) * width + x
-                    ]
-                    for n in neighbors {
-                        if curValid[n] != 0 {
-                            let no = n * 3
-                            sr += rgb[no]; sg += rgb[no + 1]; sb += rgb[no + 2]
-                            cnt += 1
-                        }
-                    }
-                    if cnt > 0 {
-                        let o = idx * 3
-                        let inv = 1.0 / cnt
-                        rgb[o] = sr * inv; rgb[o + 1] = sg * inv; rgb[o + 2] = sb * inv
-                        nextValid[idx] = 1
-                    }
-                }
-            }
-            curValid = nextValid
-        }
-    }
-
-    /// Separable 5-tap Gaussian [1, 4, 6, 4, 1]/16 with 360° horizontal wrap + 2x downsample.
-    private static func downsampleRGB(_ src: [Float], width: Int, height: Int) -> ([Float], Int, Int) {
+    private static func downsampleNormalizedRGB(_ src: [Float], valid: [Float], width: Int, height: Int) -> ([Float], [Float], Int, Int) {
         let dstW = max(2, (width + 1) / 2)
         let dstH = max(2, (height + 1) / 2)
-        var tmp = [Float](repeating: 0, count: dstW * height * 3)
+        var tmpRGB = [Float](repeating: 0, count: dstW * height * 3)
+        var tmpW = [Float](repeating: 0, count: dstW * height)
+        let k: [Float] = [1, 4, 6, 4, 1]
 
-        // Horizontal pass (wrap around x for seamless 360°!)
+        // Horizontal pass with 360° wrap + validity weighting
         for y in 0..<height {
             let sRow = y * width
             let dRow = y * dstW
             for dx in 0..<dstW {
                 let cx = dx * 2
-                let x0 = (cx - 2 + width) % width
-                let x1 = (cx - 1 + width) % width
-                let x2 = cx % width
-                let x3 = (cx + 1) % width
-                let x4 = (cx + 2) % width
-
-                let i0 = (sRow + x0) * 3, i1 = (sRow + x1) * 3, i2 = (sRow + x2) * 3
-                let i3 = (sRow + x3) * 3, i4 = (sRow + x4) * 3
-                let o = (dRow + dx) * 3
-
-                tmp[o]     = (src[i0]     + 4 * src[i1]     + 6 * src[i2]     + 4 * src[i3]     + src[i4])     * 0.0625
-                tmp[o + 1] = (src[i0 + 1] + 4 * src[i1 + 1] + 6 * src[i2 + 1] + 4 * src[i3 + 1] + src[i4 + 1]) * 0.0625
-                tmp[o + 2] = (src[i0 + 2] + 4 * src[i1 + 2] + 6 * src[i2 + 2] + 4 * src[i3 + 2] + src[i4 + 2]) * 0.0625
+                let xs = [
+                    (cx - 2 + width) % width,
+                    (cx - 1 + width) % width,
+                    cx % width,
+                    (cx + 1) % width,
+                    (cx + 2) % width
+                ]
+                var sr: Float = 0, sg: Float = 0, sb: Float = 0, sw: Float = 0
+                for j in 0..<5 {
+                    let p = sRow + xs[j]
+                    let w = k[j] * valid[p]
+                    if w > 0 {
+                        let o = p * 3
+                        sr += src[o] * w; sg += src[o + 1] * w; sb += src[o + 2] * w
+                        sw += w
+                    }
+                }
+                let dp = dRow + dx
+                if sw > 0.0001 {
+                    let inv = 1.0 / sw
+                    let o = dp * 3
+                    tmpRGB[o] = sr * inv; tmpRGB[o + 1] = sg * inv; tmpRGB[o + 2] = sb * inv
+                    tmpW[dp] = min(1.0, sw * 0.0625)
+                }
             }
         }
 
-        // Vertical pass (clamped at poles)
-        var dst = [Float](repeating: 0, count: dstW * dstH * 3)
+        // Vertical pass with validity weighting
+        var dstRGB = [Float](repeating: 0, count: dstW * dstH * 3)
+        var dstValid = [Float](repeating: 0, count: dstW * dstH)
         for dy in 0..<dstH {
             let cy = dy * 2
-            let y0 = max(0, min(height - 1, cy - 2)) * dstW
-            let y1 = max(0, min(height - 1, cy - 1)) * dstW
-            let y2 = max(0, min(height - 1, cy))     * dstW
-            let y3 = max(0, min(height - 1, cy + 1)) * dstW
-            let y4 = max(0, min(height - 1, cy + 2)) * dstW
+            let ys = [
+                max(0, min(height - 1, cy - 2)) * dstW,
+                max(0, min(height - 1, cy - 1)) * dstW,
+                max(0, min(height - 1, cy))     * dstW,
+                max(0, min(height - 1, cy + 1)) * dstW,
+                max(0, min(height - 1, cy + 2)) * dstW
+            ]
             let dRow = dy * dstW
-
             for dx in 0..<dstW {
-                let i0 = (y0 + dx) * 3, i1 = (y1 + dx) * 3, i2 = (y2 + dx) * 3
-                let i3 = (y3 + dx) * 3, i4 = (y4 + dx) * 3
-                let o = (dRow + dx) * 3
-
-                dst[o]     = (tmp[i0]     + 4 * tmp[i1]     + 6 * tmp[i2]     + 4 * tmp[i3]     + tmp[i4])     * 0.0625
-                dst[o + 1] = (tmp[i0 + 1] + 4 * tmp[i1 + 1] + 6 * tmp[i2 + 1] + 4 * tmp[i3 + 1] + tmp[i4 + 1]) * 0.0625
-                dst[o + 2] = (tmp[i0 + 2] + 4 * tmp[i1 + 2] + 6 * tmp[i2 + 2] + 4 * tmp[i3 + 2] + tmp[i4 + 2]) * 0.0625
+                var sr: Float = 0, sg: Float = 0, sb: Float = 0, sw: Float = 0
+                for j in 0..<5 {
+                    let p = ys[j] + dx
+                    let w = k[j] * tmpW[p]
+                    if w > 0 {
+                        let o = p * 3
+                        sr += tmpRGB[o] * w; sg += tmpRGB[o + 1] * w; sb += tmpRGB[o + 2] * w
+                        sw += w
+                    }
+                }
+                let dp = dRow + dx
+                if sw > 0.0001 {
+                    let inv = 1.0 / sw
+                    let o = dp * 3
+                    dstRGB[o] = sr * inv; dstRGB[o + 1] = sg * inv; dstRGB[o + 2] = sb * inv
+                    dstValid[dp] = 1.0
+                }
             }
         }
-        return (dst, dstW, dstH)
+        return (dstRGB, dstValid, dstW, dstH)
     }
 
-    private static func downsampleMask(_ src: [Float], width: Int, height: Int) -> [Float] {
+    private static func downsampleScalar(_ src: [Float], width: Int, height: Int) -> [Float] {
         let dstW = max(2, (width + 1) / 2)
         let dstH = max(2, (height + 1) / 2)
         var tmp = [Float](repeating: 0, count: dstW * height)

@@ -9,14 +9,33 @@ final class CameraManager: NSObject, ObservableObject {
     private let photoOutput = AVCapturePhotoOutput()
     private var currentDevice: AVCaptureDevice?
     private var currentInput: AVCaptureDeviceInput?
+    private var telemetryTimer: Timer?
 
     @Published var isAuthorized = false
     @Published var isCapturing = false
     @Published var currentLens: LensOption = .ultraWide
+    @Published var fpsMode: FPSMode = .auto
+    @Published var activeFPS: Int = 60
     @Published var isExposureLocked = false
     @Published var hFovRad: Float = 72.0 * .pi / 180.0
     @Published var vFovRad: Float = 92.0 * .pi / 180.0
+    @Published var exposureDurationSeconds: Double = 1.0 / 60.0
+    @Published var currentISO: Float = 100
     @Published var statusError: String?
+
+    var isLowShutterSpeed: Bool {
+        exposureDurationSeconds > (1.0 / 32.0)
+    }
+
+    var shutterLabel: String {
+        let dur = max(0.0001, exposureDurationSeconds)
+        if dur >= 0.5 {
+            return String(format: "%.1fs", dur)
+        } else {
+            let denom = Int(round(1.0 / dur))
+            return "1/\(max(1, denom))s"
+        }
+    }
 
     private var activeCompletion: ((HDRBuffer?) -> Void)?
     private var collectedPhotoData: [Data] = []
@@ -28,11 +47,13 @@ final class CameraManager: NSObject, ObservableObject {
         case .authorized:
             DispatchQueue.main.async { self.isAuthorized = true }
             configureSession(lens: currentLens)
+            startTelemetry()
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
                 DispatchQueue.main.async { self?.isAuthorized = granted }
                 if granted {
                     self?.configureSession(lens: self?.currentLens ?? .ultraWide)
+                    self?.startTelemetry()
                 }
             }
         default:
@@ -51,32 +72,93 @@ final class CameraManager: NSObject, ObservableObject {
         configureSession(lens: lens)
     }
 
+    func setFPSMode(_ mode: FPSMode) {
+        DispatchQueue.main.async { self.fpsMode = mode }
+        sessionQueue.async { [weak self] in
+            self?.applyFrameRateLocked(mode: mode)
+        }
+    }
+
     func setExposureAndWBLock(_ locked: Bool) {
         sessionQueue.async { [weak self] in
             guard let self = self, let device = self.currentDevice else { return }
             do {
                 try device.lockForConfiguration()
                 if locked {
-                    if device.isExposureModeSupported(.locked) {
-                        device.exposureMode = .locked
-                    }
-                    if device.isWhiteBalanceModeSupported(.locked) {
-                        device.whiteBalanceMode = .locked
-                    }
+                    if device.isExposureModeSupported(.locked) { device.exposureMode = .locked }
+                    if device.isWhiteBalanceModeSupported(.locked) { device.whiteBalanceMode = .locked }
                 } else {
-                    if device.isExposureModeSupported(.continuousAutoExposure) {
-                        device.exposureMode = .continuousAutoExposure
-                    }
-                    if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
-                        device.whiteBalanceMode = .continuousAutoWhiteBalance
-                    }
+                    if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
+                    if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) { device.whiteBalanceMode = .continuousAutoWhiteBalance }
                 }
                 device.unlockForConfiguration()
                 DispatchQueue.main.async { self.isExposureLocked = locked }
-            } catch {
-                // Ignore transient lock error
+            } catch { }
+        }
+    }
+
+    private func startTelemetry() {
+        DispatchQueue.main.async {
+            self.telemetryTimer?.invalidate()
+            self.telemetryTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+                self?.pollExposureTelemetry()
             }
         }
+    }
+
+    private func pollExposureTelemetry() {
+        sessionQueue.async { [weak self] in
+            guard let self = self, let cam = self.currentDevice else { return }
+            let dur = CMTimeGetSeconds(cam.exposureDuration)
+            let iso = cam.iso
+            let validDur = (dur.isFinite && dur > 0) ? dur : (1.0 / 60.0)
+
+            // In AUTO FPS mode, step between 60fps (bright) and 30fps (low light) dynamically
+            let desiredFPS: Int
+            if self.fpsMode == .auto {
+                desiredFPS = (validDur > (1.0 / 40.0) || iso > 550) ? 30 : 60
+                if desiredFPS != self.activeFPS {
+                    self.applyTargetFPS(cam: cam, targetFPS: desiredFPS)
+                }
+            }
+
+            DispatchQueue.main.async {
+                self.exposureDurationSeconds = validDur
+                self.currentISO = iso
+            }
+        }
+    }
+
+    private func applyFrameRateLocked(mode: FPSMode) {
+        guard let cam = currentDevice else { return }
+        let target: Int
+        switch mode {
+        case .fps60: target = 60
+        case .fps30: target = 30
+        case .auto:
+            let dur = CMTimeGetSeconds(cam.exposureDuration)
+            target = (dur.isFinite && dur > (1.0 / 40.0)) ? 30 : 60
+        }
+        applyTargetFPS(cam: cam, targetFPS: target)
+    }
+
+    private func applyTargetFPS(cam: AVCaptureDevice, targetFPS: Int) {
+        let supports60 = cam.activeFormat.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= 59.5 }
+        let clampedFPS = (targetFPS >= 60 && supports60) ? 60 : 30
+        do {
+            try cam.lockForConfiguration()
+            if fpsMode == .auto {
+                // Allow iOS Auto Low-Light FPS drop down to 24-30fps while peaking at 60fps
+                cam.activeVideoMinFrameDuration = CMTime(value: 1, timescale: CMTimeScale(clampedFPS))
+                cam.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: 24)
+            } else {
+                let dur = CMTime(value: 1, timescale: CMTimeScale(clampedFPS))
+                cam.activeVideoMinFrameDuration = dur
+                cam.activeVideoMaxFrameDuration = dur
+            }
+            cam.unlockForConfiguration()
+            DispatchQueue.main.async { self.activeFPS = clampedFPS }
+        } catch { }
     }
 
     private func configureSession(lens: LensOption) {
@@ -103,12 +185,6 @@ final class CameraManager: NSObject, ObservableObject {
             }
 
             do {
-                try cam.lockForConfiguration()
-                if cam.isGeometricDistortionCorrectionSupported {
-                    cam.isGeometricDistortionCorrectionEnabled = true
-                }
-                cam.unlockForConfiguration()
-
                 let input = try AVCaptureDeviceInput(device: cam)
                 if self.session.canAddInput(input) {
                     self.session.addInput(input)
@@ -119,6 +195,31 @@ final class CameraManager: NSObject, ObservableObject {
                     self.session.addOutput(self.photoOutput)
                     self.photoOutput.maxPhotoQualityPrioritization = .quality
                 }
+
+                // Prefer a high-res 4:3 format that supports 60fps preview!
+                try cam.lockForConfiguration()
+                if let best60 = cam.formats
+                    .filter({ fmt in
+                        let dims = CMVideoFormatDescriptionGetDimensions(fmt.formatDescription)
+                        let aspect = Float(dims.width) / max(1, Float(dims.height))
+                        let is4x3 = abs(aspect - (4.0 / 3.0)) < 0.08
+                        let has60 = fmt.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= 59.5 }
+                        return is4x3 && has60
+                    })
+                    .sorted(by: { a, b in
+                        let da = CMVideoFormatDescriptionGetDimensions(a.formatDescription)
+                        let db = CMVideoFormatDescriptionGetDimensions(b.formatDescription)
+                        return (da.width * da.height) > (db.width * db.height)
+                    })
+                    .first {
+                    cam.activeFormat = best60
+                }
+                if cam.isGeometricDistortionCorrectionSupported {
+                    cam.isGeometricDistortionCorrectionEnabled = true
+                }
+                cam.unlockForConfiguration()
+
+                self.applyFrameRateLocked(mode: self.fpsMode)
 
                 let rawDeg: Float = cam.activeFormat.geometricDistortionCorrectedVideoFieldOfView > 10
                     ? cam.activeFormat.geometricDistortionCorrectedVideoFieldOfView
@@ -144,6 +245,10 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     func stop() {
+        DispatchQueue.main.async {
+            self.telemetryTimer?.invalidate()
+            self.telemetryTimer = nil
+        }
         sessionQueue.async { [weak self] in
             if self?.session.isRunning == true {
                 self?.session.stopRunning()
@@ -176,7 +281,6 @@ final class CameraManager: NSObject, ObservableObject {
                 let bracketed = biases.map {
                     AVCaptureAutoExposureBracketedStillImageSettings.autoExposureSettings(exposureTargetBias: $0)
                 }
-                // Use HEVC when available for cleaner 10-bit/wide-gamut bracket frames
                 let codec: AVVideoCodecType = self.photoOutput.availablePhotoCodecTypes.contains(.hevc) ? .hevc : .jpeg
                 let settings = AVCapturePhotoBracketSettings(
                     rawPixelFormatType: 0,
@@ -186,7 +290,6 @@ final class CameraManager: NSObject, ObservableObject {
                 settings.isLensStabilizationEnabled = self.photoOutput.isLensStabilizationDuringBracketedCaptureSupported
                 self.photoOutput.capturePhoto(with: settings, delegate: self)
             } else {
-                // HEVC preserves Apple's native Smart HDR Gain Map on iPhone 16 Pro!
                 let codec: AVVideoCodecType = self.photoOutput.availablePhotoCodecTypes.contains(.hevc) ? .hevc : .jpeg
                 let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: codec])
                 settings.photoQualityPrioritization = (hdrMode == .standard) ? .balanced : .quality

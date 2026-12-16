@@ -3,9 +3,8 @@ import SwiftUI
 struct GalleryView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var items: [SavedSphereItem] = []
-    @State private var selectedImage: UIImage?
-    @State private var selectedURL: URL?
-    @State private var showViewer = false
+    @State private var viewerPayload: GalleryViewerPayload?
+    @State private var isLoadingItem = false
 
     private let accentGold = Color(red: 1.0, green: 0.84, blue: 0.04)
 
@@ -38,11 +37,7 @@ struct GalleryView: View {
                         LazyVGrid(columns: columns, spacing: 14) {
                             ForEach(items) { item in
                                 SphereThumbnailCard(item: item, accentGold: accentGold) {
-                                    if let img = GPanoMetadataWriter.loadEDRUIImage(from: item.url) {
-                                        selectedImage = img
-                                        selectedURL = item.url
-                                        showViewer = true
-                                    }
+                                    openItem(item)
                                 } onDelete: {
                                     try? FileManager.default.removeItem(at: item.url)
                                     reload()
@@ -51,6 +46,15 @@ struct GalleryView: View {
                         }
                         .padding(16)
                     }
+                }
+
+                if isLoadingItem {
+                    Color.black.opacity(0.55).ignoresSafeArea()
+                    ProgressView()
+                        .tint(accentGold)
+                        .scaleEffect(1.2)
+                        .padding(22)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
             }
             .navigationTitle("360° Library")
@@ -63,9 +67,26 @@ struct GalleryView: View {
                 }
             }
             .onAppear { reload() }
-            .fullScreenCover(isPresented: $showViewer) {
-                if let img = selectedImage {
-                    SphereViewer360Sheet(edrImage: img, fileURL: selectedURL, isEDR: true)
+            // Using item-bound fullScreenCover guarantees payload is ALWAYS non-nil (never a blank black screen!)
+            .fullScreenCover(item: $viewerPayload) { payload in
+                SphereViewer360Sheet(
+                    edrImage: payload.image,
+                    fileURL: payload.url,
+                    isEDR: true
+                )
+            }
+        }
+    }
+
+    private func openItem(_ item: SavedSphereItem) {
+        guard !isLoadingItem else { return }
+        isLoadingItem = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let loaded = GPanoMetadataWriter.loadEDRUIImage(from: item.url) ?? UIImage(contentsOfFile: item.url.path)
+            DispatchQueue.main.async {
+                self.isLoadingItem = false
+                if let img = loaded {
+                    self.viewerPayload = GalleryViewerPayload(image: img, url: item.url)
                 }
             }
         }
