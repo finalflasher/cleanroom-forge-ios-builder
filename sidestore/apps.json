@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "11.3.0",
+          "buildVersion": "18",
+          "date": "2026-12-16T20:11:00Z",
+          "localizedDescription": "v11.3.0: Fixed Dynamic Island right progress ring clipping, added strict sequential disk-backed stitch queue (zero multi-sequence crashes), Lock Screen CPU CoreImage fallback + Pause/Auto-Resume, and Dot Lock Mode (Auto Green stability gate vs Manual) with 0.5s\u20132.5s timing slider.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v11.3.0/SphereHDR_v11.3.0.ipa",
+          "size": 4009233,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "11.2.0",
           "buildVersion": "17",
           "date": "2026-12-16T19:40:38Z",
@@ -101,11 +110,11 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "11.2.0",
-      "versionDate": "2026-12-16T19:40:38Z",
-      "versionDescription": "v11.2.0: iOS Lock Screen Widgets (Circular, Rectangular & Inline quick-launch via spherehdr://capture), fixed Apple ISO HDR Gain Map preservation with EXIF GPS + Settings True HDR/EDR toggle, Lock Screen background processing + live progress updates, camera.aperture Dynamic Island icon, and Titanium theme switch contrast fix.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v11.2.0/SphereHDR_v11.2.0.ipa",
-      "size": 3961524
+      "version": "11.3.0",
+      "versionDate": "2026-12-16T20:11:00Z",
+      "versionDescription": "v11.3.0: Fixed Dynamic Island right progress ring clipping, added strict sequential disk-backed stitch queue (zero multi-sequence crashes), Lock Screen CPU CoreImage fallback + Pause/Auto-Resume, and Dot Lock Mode (Auto Green stability gate vs Manual) with 0.5s\u20132.5s timing slider.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v11.3.0/SphereHDR_v11.3.0.ipa",
+      "size": 4009233
     }
   ],
   "news": [
