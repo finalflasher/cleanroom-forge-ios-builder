@@ -1,0 +1,54 @@
+{
+  "name": "SphereHDR Official Repo",
+  "subtitle": "360\u00b0 True EDR PhotoSphere Camera for iPhone",
+  "description": "Official SideStore & AltStore update source for SphereHDR by finalflasher.",
+  "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png",
+  "website": "https://github.com/finalflasher/cleanroom-forge-ios-builder",
+  "tintColor": "#FFD60A",
+  "featuredApps": [
+    "com.finalflasher.spherehdr"
+  ],
+  "apps": [
+    {
+      "name": "SphereHDR",
+      "bundleIdentifier": "com.finalflasher.spherehdr",
+      "developerName": "finalflasher",
+      "subtitle": "360\u00b0 True EDR PhotoSphere Camera",
+      "localizedDescription": "Google Camera PhotoSphere-style 360\u00b0 HDR camera built for iPhone 16 Pro. Features 1:1 world-locked 100Hz gyroscope guidance, pure auto-capture, Adaptive Night-Mode Multi-Frame Burst Fusion, OpenCV 5.1 C++ AutoStitch, non-blocking background stitching, Raw EDR Sequence Lab, and true Apple ISO HDR Gain-Map + GPano 360\u00b0 export.",
+      "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png",
+      "tintColor": "#FFD60A",
+      "category": "photo-video",
+      "versions": [
+        {
+          "version": "8.0.0",
+          "buildVersion": "9",
+          "date": "2026-12-16",
+          "localizedDescription": "OpenCV 5.1 AutoStitch only (3.22 MB), non-blocking minimizable Background Stitching pill, red Clear-All (X) button, and Adaptive Night-Mode Multi-Frame Fusion with Quality Slider.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v8.0.0/SphereHDR_v8.0.0.ipa",
+          "size": 3374282,
+          "minOSVersion": "17.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSCameraUsageDescription": "SphereHDR uses your iPhone camera to capture high dynamic range 360\u00b0 PhotoSpheres.",
+          "NSMotionUsageDescription": "SphereHDR uses the gyroscope and accelerometer to guide 360\u00b0 PhotoSphere alignment and nodal-point stability accurately.",
+          "NSPhotoLibraryAddUsageDescription": "SphereHDR saves stitched 360\u00b0 HDR PhotoSpheres directly to your Photos library.",
+          "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
+        }
+      }
+    }
+  ],
+  "news": [
+    {
+      "title": "SphereHDR v8.0.0 Released",
+      "identifier": "spherehdr-v8-0-0",
+      "caption": "Streamlined 3.22 MB OpenCV AutoStitch build with minimizable background stitching, red Clear-All button, and Adaptive Night-Mode Multi-Frame Fusion.",
+      "date": "2026-12-16",
+      "tintColor": "#FFD60A",
+      "appID": "com.finalflasher.spherehdr",
+      "notify": true
+    }
+  ]
+}
