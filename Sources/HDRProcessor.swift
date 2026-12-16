@@ -249,14 +249,16 @@ enum HDRProcessor {
         // True Apple ISO HDR Gain-Map JPEG (iOS 17+ CIImageRepresentationOption.hdrImage)
         var jpegData: Data?
         if buffer.isEDR {
-            jpegData = ciContext.jpegRepresentation(
-                of: sdrCI,
-                colorSpace: displayP3,
-                options: [
-                    kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.92,
-                    CIImageRepresentationOption.hdrImage: hdrCI
-                ]
-            )
+            if #available(iOS 18.0, *) {
+                jpegData = ciContext.jpegRepresentation(
+                    of: sdrCI,
+                    colorSpace: displayP3,
+                    options: [
+                        kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.92,
+                        CIImageRepresentationOption.hdrImage: hdrCI
+                    ]
+                )
+            }
         }
         if jpegData == nil {
             jpegData = ciContext.jpegRepresentation(
