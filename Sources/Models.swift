@@ -73,6 +73,14 @@ enum SurfaceTheme: String, CaseIterable, Identifiable, Codable {
     var id: String { rawValue }
 }
 
+enum StabilityGraphStyle: String, CaseIterable, Identifiable, Codable {
+    case mirrored = "Mirrored"
+    case bottomUp = "Bottom ↑"
+    case topDown  = "Top ↓"
+
+    var id: String { rawValue }
+}
+
 enum ThemeColorHelper {
     static func color(fromHex hex: String) -> Color {
         let cleaned = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
@@ -159,6 +167,12 @@ final class AppSettings: ObservableObject {
     @AppStorage("spherehdr_overlay_scale") var overlayScale: Double = 2.0 {
         willSet { objectWillChange.send() }
     }
+    @AppStorage("spherehdr_control_bar_scale") var controlBarScale: Double = 2.0 {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage("spherehdr_graph_style") var stabilityGraphStyleRaw: String = StabilityGraphStyle.mirrored.rawValue {
+        willSet { objectWillChange.send() }
+    }
 
     var engine: StitchingEngine { .opencvAutoStitch }
 
@@ -170,6 +184,11 @@ final class AppSettings: ObservableObject {
     var surfaceTheme: SurfaceTheme {
         get { SurfaceTheme(rawValue: surfaceThemeRaw) ?? .obsidian }
         set { surfaceThemeRaw = newValue.rawValue }
+    }
+
+    var stabilityGraphStyle: StabilityGraphStyle {
+        get { StabilityGraphStyle(rawValue: stabilityGraphStyleRaw) ?? .mirrored }
+        set { stabilityGraphStyleRaw = newValue.rawValue }
     }
 
     var accentColor: Color {

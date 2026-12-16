@@ -20,46 +20,77 @@ struct SphereHDRWidgetBundle: WidgetBundle {
     }
 }
 
+/// Ultra-compact Apple Timer-style circular progress ring for Dynamic Island trailing/minimal wings.
+private struct TimerStyleRing: View {
+    let progress: Double
+    let isCompleted: Bool
+    let hasError: Bool
+    let accent: Color
+    let size: CGFloat
+
+    var body: some View {
+        let clamped = max(0.03, min(1.0, progress))
+        ZStack {
+            Circle()
+                .stroke((hasError ? Color.red : accent).opacity(0.26), lineWidth: 2.4)
+
+            Circle()
+                .trim(from: 0, to: isCompleted ? 1.0 : clamped)
+                .stroke(
+                    hasError ? Color.red : accent,
+                    style: StrokeStyle(lineWidth: 2.4, lineCap: .round)
+                )
+                .rotationEffect(.degrees(-90))
+
+            if isCompleted {
+                Image(systemName: hasError ? "exclamationmark" : "checkmark")
+                    .font(.system(size: size * 0.44, weight: .black))
+                    .foregroundStyle(hasError ? .red : accent)
+            }
+        }
+        .frame(width: size, height: size)
+    }
+}
+
 struct SphereHDRLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: StitchActivityAttributes.self) { context in
             let accent = colorFromHex(context.attributes.accentHex)
             let pct = Int(max(0, min(100, round(context.state.progress * 100))))
 
-            // Lock Screen & Notification Banner View
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Image(systemName: context.state.hasError ? "exclamationmark.triangle.fill" : (context.state.isCompleted ? "checkmark.circle.fill" : "globe.americas.fill"))
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(context.state.hasError ? .red : accent)
+            // Lock Screen Compact Banner
+            HStack(spacing: 12) {
+                Image(systemName: "globe.americas.fill")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(context.state.hasError ? .red : accent)
 
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(context.state.isCompleted ? (context.state.hasError ? "SphereHDR Failed" : "PhotoSphere Ready") : "SphereHDR Stitching")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(.white)
-                        Text("\(context.attributes.frameCount) frames · \(context.attributes.resolutionLabel)")
-                            .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.65))
-                    }
-
-                    Spacer()
-
-                    Text(context.state.isCompleted ? (context.state.hasError ? "ERR" : "100%") : "\(pct)%")
-                        .font(.system(size: 15, weight: .bold, design: .monospaced))
-                        .foregroundStyle(context.state.hasError ? .red : accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(context.state.isCompleted ? (context.state.hasError ? "SphereHDR Failed" : "PhotoSphere Ready") : "SphereHDR Stitching")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.white)
+                    Text(context.state.stageText)
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.75))
+                        .lineLimit(1)
                 }
 
-                ProgressView(value: max(0.0, min(1.0, context.state.progress)))
-                    .progressViewStyle(.linear)
-                    .tint(context.state.hasError ? .red : accent)
+                Spacer()
 
-                Text(context.state.stageText)
-                    .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.75))
-                    .lineLimit(1)
+                TimerStyleRing(
+                    progress: context.state.progress,
+                    isCompleted: context.state.isCompleted,
+                    hasError: context.state.hasError,
+                    accent: accent,
+                    size: 26
+                )
+
+                Text(context.state.isCompleted ? (context.state.hasError ? "ERR" : "100%") : "\(pct)%")
+                    .font(.system(size: 13, weight: .bold, design: .monospaced))
+                    .foregroundStyle(context.state.hasError ? .red : accent)
             }
-            .padding(14)
-            .activityBackgroundTint(Color(red: 0.06, green: 0.07, blue: 0.10))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .activityBackgroundTint(Color(red: 0.05, green: 0.06, blue: 0.09))
             .activitySystemActionForegroundColor(accent)
         } dynamicIsland: { context in
             let accent = colorFromHex(context.attributes.accentHex)
@@ -68,8 +99,8 @@ struct SphereHDRLiveActivity: Widget {
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     HStack(spacing: 6) {
-                        Image(systemName: context.state.hasError ? "exclamationmark.triangle.fill" : (context.state.isCompleted ? "checkmark.circle.fill" : "globe.americas.fill"))
-                            .font(.system(size: 15, weight: .semibold))
+                        Image(systemName: "globe.americas.fill")
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(context.state.hasError ? .red : accent)
                         Text("SphereHDR")
                             .font(.caption.weight(.bold))
@@ -79,52 +110,57 @@ struct SphereHDRLiveActivity: Widget {
                 }
 
                 DynamicIslandExpandedRegion(.trailing) {
-                    Text(context.state.isCompleted ? (context.state.hasError ? "ERR" : "DONE") : "\(pct)%")
-                        .font(.system(size: 14, weight: .bold, design: .monospaced))
-                        .foregroundStyle(context.state.hasError ? .red : accent)
-                        .padding(.trailing, 4)
+                    HStack(spacing: 6) {
+                        Text(context.state.isCompleted ? (context.state.hasError ? "ERR" : "DONE") : "\(pct)%")
+                            .font(.system(size: 13, weight: .bold, design: .monospaced))
+                            .foregroundStyle(context.state.hasError ? .red : accent)
+                        TimerStyleRing(
+                            progress: context.state.progress,
+                            isCompleted: context.state.isCompleted,
+                            hasError: context.state.hasError,
+                            accent: accent,
+                            size: 18
+                        )
+                    }
+                    .padding(.trailing, 4)
                 }
 
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ProgressView(value: max(0.0, min(1.0, context.state.progress)))
-                            .progressViewStyle(.linear)
-                            .tint(context.state.hasError ? .red : accent)
-
-                        HStack {
-                            Text(context.state.stageText)
-                                .font(.caption2)
-                                .foregroundStyle(.white.opacity(0.8))
-                                .lineLimit(1)
-                            Spacer()
-                            Text("\(context.attributes.frameCount)f · \(context.attributes.resolutionLabel)")
-                                .font(.system(size: 10, weight: .medium, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.55))
-                        }
+                    HStack {
+                        Text(context.state.stageText)
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.82))
+                            .lineLimit(1)
+                        Spacer()
+                        Text("\(context.attributes.frameCount)f · \(context.attributes.resolutionLabel)")
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.55))
                     }
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, 6)
                     .padding(.top, 2)
                 }
             } compactLeading: {
-                Image(systemName: context.state.hasError ? "exclamationmark.triangle.fill" : (context.state.isCompleted ? "checkmark.circle.fill" : "globe.americas.fill"))
+                // Ultra-compact Apple Timer-style left app icon
+                Image(systemName: "globe.americas.fill")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(context.state.hasError ? .red : accent)
             } compactTrailing: {
-                Text(context.state.isCompleted ? (context.state.hasError ? "!" : "✓") : "\(pct)%")
-                    .font(.system(size: 12, weight: .bold, design: .monospaced))
-                    .foregroundStyle(context.state.hasError ? .red : accent)
+                // Ultra-compact Apple Timer-style circular progress ring
+                TimerStyleRing(
+                    progress: context.state.progress,
+                    isCompleted: context.state.isCompleted,
+                    hasError: context.state.hasError,
+                    accent: accent,
+                    size: 16
+                )
             } minimal: {
-                if context.state.isCompleted {
-                    Image(systemName: context.state.hasError ? "xmark" : "checkmark")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(context.state.hasError ? .red : accent)
-                } else {
-                    Gauge(value: max(0.02, min(1.0, context.state.progress))) {
-                        EmptyView()
-                    }
-                    .gaugeStyle(.accessoryCircularCapacity)
-                    .tint(accent)
-                }
+                TimerStyleRing(
+                    progress: context.state.progress,
+                    isCompleted: context.state.isCompleted,
+                    hasError: context.state.hasError,
+                    accent: accent,
+                    size: 15
+                )
             }
             .keylineTint(accent)
         }

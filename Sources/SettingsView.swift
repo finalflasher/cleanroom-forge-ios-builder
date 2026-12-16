@@ -252,13 +252,33 @@ struct SettingsView: View {
                             Text("Live Stability Graph")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(settings.primaryText)
-                            Text("Color-coded mini shake graph (Green = Still, Amber = Moving, Red = Shaky) instead of flickering text")
+                            Text("Color-coded mini shake graph (Green = Still, Amber = Moving, Red = Shaky)")
                                 .font(.caption)
                                 .foregroundStyle(settings.secondaryText)
                         }
                     }
                     .tint(settings.accentColor)
                     .padding(14)
+
+                    if settings.showStabilityGraph {
+                        Divider().overlay(settings.dividerColor)
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Stability Graph Style")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(settings.primaryText)
+                            Picker("Graph Style", selection: Binding(
+                                get: { settings.stabilityGraphStyle },
+                                set: { settings.stabilityGraphStyle = $0 }
+                            )) {
+                                ForEach(StabilityGraphStyle.allCases) { st in
+                                    Text(st.rawValue).tag(st)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                        }
+                        .padding(14)
+                    }
                 }
 
                 Divider().overlay(settings.dividerColor)
@@ -286,6 +306,37 @@ struct SettingsView: View {
                         Text("2× Default")
                         Spacer()
                         Text("Max (2.5×)")
+                    }
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(settings.secondaryText)
+                }
+                .padding(14)
+
+                Divider().overlay(settings.dividerColor)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Top Controls Panel Size")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(settings.primaryText)
+                        Spacer()
+                        Text(String(format: "%.1f×", settings.controlBarScale))
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(settings.accentForeground)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(settings.accentColor, in: Capsule())
+                    }
+
+                    Slider(value: $settings.controlBarScale, in: 0.8...2.0, step: 0.1)
+                        .tint(settings.accentColor)
+
+                    HStack {
+                        Text("Compact (0.8×)")
+                        Spacer()
+                        Text("Medium (1.3×)")
+                        Spacer()
+                        Text("2× Large")
                     }
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
                     .foregroundStyle(settings.secondaryText)
@@ -491,7 +542,7 @@ struct SettingsView: View {
 
     private var footerView: some View {
         VStack(spacing: 3) {
-            Text("SphereHDR v9.3.0 · Seamless Stitch + Dynamic Island")
+            Text("SphereHDR v10.0.0 · Pro Flagship Edition")
                 .font(.caption2.monospaced())
                 .foregroundStyle(settings.secondaryText.opacity(0.7))
         }

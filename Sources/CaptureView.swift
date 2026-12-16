@@ -238,93 +238,60 @@ struct CaptureView: View {
         }
     }
 
-    // MARK: - In-App Dynamic Island Merged Progress Pill (Foreground Companion to System Live Activity)
+    // MARK: - Ultra-Compact Apple Timer-Style In-App Dynamic Island Pill
     @ViewBuilder
     private func inAppDynamicIslandPill(job: StitchJob) -> some View {
-        let pct = Int(max(0, min(100, round(job.progress * 100))))
-        if let err = job.errorMessage {
-            HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(.red)
-                Text(err)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Button {
-                    jobManager.dismissCurrentJob()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.8))
-                        .padding(5)
-                        .background(Color.white.opacity(0.16), in: Circle())
-                }
+        let clamped = max(0.03, min(1.0, job.progress))
+        let hasErr = (job.errorMessage != nil)
+        let isDone = job.isCompleted
+
+        Button {
+            if isDone && job.result != nil {
+                jobManager.openCompletedJob()
+            } else if hasErr {
+                jobManager.dismissCurrentJob()
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 42)
-            .padding(.bottom, 12)
-            .background(Color.black, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(Color.red.opacity(0.55), lineWidth: 1))
-            .shadow(color: .black.opacity(0.6), radius: 14, y: 6)
-        } else if job.isCompleted && job.result != nil {
-            HStack(spacing: 10) {
-                Button {
-                    jobManager.openCompletedJob()
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(accentGold)
-                        Text("PhotoSphere Ready · Tap to View")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(.white)
+        } label: {
+            HStack(spacing: 0) {
+                // Left wing: tiny SphereHDR app icon (just like iPhone Timer)
+                Image(systemName: hasErr ? "exclamationmark.triangle.fill" : "globe.americas.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(hasErr ? .red : accentGold)
+                    .frame(width: 28, height: 28)
+
+                // Center bridge seamlessly aligned behind the physical Dynamic Island camera pill
+                Spacer(minLength: 126)
+
+                // Right wing: tiny circular completion ring (just like iPhone Timer)
+                ZStack {
+                    Circle()
+                        .stroke((hasErr ? Color.red : accentGold).opacity(0.28), lineWidth: 2.3)
+                    Circle()
+                        .trim(from: 0, to: isDone ? 1.0 : clamped)
+                        .stroke(
+                            hasErr ? Color.red : accentGold,
+                            style: StrokeStyle(lineWidth: 2.3, lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(-90))
+
+                    if isDone {
+                        Image(systemName: hasErr ? "xmark" : "checkmark")
+                            .font(.system(size: 8.5, weight: .black))
+                            .foregroundStyle(hasErr ? .red : accentGold)
                     }
                 }
-                Spacer(minLength: 4)
-                Button {
-                    jobManager.dismissCurrentJob()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.75))
-                        .padding(5)
-                        .background(Color.white.opacity(0.14), in: Circle())
-                }
+                .frame(width: 17, height: 17)
+                .frame(width: 28, height: 28)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 42)
-            .padding(.bottom, 12)
-            .background(Color.black, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(accentGold.opacity(0.65), lineWidth: 1.1))
-            .shadow(color: .black.opacity(0.6), radius: 14, y: 6)
-        } else {
-            VStack(spacing: 6) {
-                HStack(spacing: 8) {
-                    Image(systemName: "globe.americas.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(accentGold)
-                    Text(job.stageText)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text("\(pct)%")
-                        .font(.system(size: 12, weight: .bold, design: .monospaced))
-                        .foregroundStyle(accentGold)
-                }
-                ProgressView(value: max(0.02, min(1.0, job.progress)))
-                    .progressViewStyle(.linear)
-                    .tint(accentGold)
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 42)
-            .padding(.bottom, 12)
-            .background(Color.black, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(accentGold.opacity(0.45), lineWidth: 0.9))
-            .shadow(color: .black.opacity(0.6), radius: 14, y: 6)
+            .padding(.horizontal, 6)
+            .frame(width: 204, height: 37)
+            .background(Color.black, in: Capsule())
+            .overlay(
+                Capsule().stroke((hasErr ? Color.red : accentGold).opacity(isDone ? 0.65 : 0.30), lineWidth: 0.8)
+            )
+            .shadow(color: .black.opacity(0.5), radius: 8, y: 2)
         }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Floating Non-Blocking Background Stitch Pill
@@ -490,8 +457,8 @@ struct CaptureView: View {
                     Divider()
                         .frame(height: 11)
                         .overlay(Color.white.opacity(0.22))
-                    MiniStabilityGraph(samples: shakeHistory, tintColor: stabilityColor)
-                        .frame(width: 56, height: 15)
+                    MiniStabilityGraph(samples: shakeHistory, style: settings.stabilityGraphStyle)
+                        .frame(width: 60, height: 16)
                 }
             }
         }
@@ -528,94 +495,217 @@ struct CaptureView: View {
     }
 
     private var topGlassBar: some View {
-        HStack(spacing: 0) {
-            Button {
-                let all = HDRMode.allCases
-                if let idx = all.firstIndex(of: hdrMode) {
-                    hdrMode = all[(idx + 1) % all.count]
-                    showToast("\(hdrMode.rawValue) · \(hdrMode.subtitle)")
+        let s = CGFloat(max(0.8, min(2.0, settings.controlBarScale)))
+        let isTwoRow = s > 1.35
+        let textSize = isTwoRow ? (12.0 + (s - 1.35) * 6.0) : (11.0 * s)
+        let iconSize = isTwoRow ? (13.0 + (s - 1.35) * 6.0) : (11.5 * s)
+        let padV = isTwoRow ? (8.0 + (s - 1.35) * 5.0) : (7.0 * s)
+
+        return Group {
+            if isTwoRow {
+                VStack(spacing: 0) {
+                    // Row 1: HDR | 4K/6K | FPS (Big, thumb-friendly buttons)
+                    HStack(spacing: 0) {
+                        Button {
+                            let all = HDRMode.allCases
+                            if let idx = all.firstIndex(of: hdrMode) {
+                                hdrMode = all[(idx + 1) % all.count]
+                                showToast("\(hdrMode.rawValue) · \(hdrMode.subtitle)")
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(hdrMode == .standard ? Color.white.opacity(0.35) : accentGold)
+                                    .frame(width: 7, height: 7)
+                                Text(hdrMode.rawValue)
+                                    .font(.system(size: textSize, weight: .bold))
+                                    .foregroundStyle(hdrMode == .standard ? .white.opacity(0.65) : .white)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, padV)
+                        }
+
+                        Divider().frame(height: textSize + 6).overlay(Color.white.opacity(0.20))
+
+                        Button {
+                            resolution = (resolution == .res4K) ? .res6K : .res4K
+                            showToast("Output · \(resolution.width)×\(resolution.height)")
+                        } label: {
+                            Text(resolution.rawValue)
+                                .font(.system(size: textSize, weight: .bold, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.95))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, padV)
+                        }
+
+                        Divider().frame(height: textSize + 6).overlay(Color.white.opacity(0.20))
+
+                        Button {
+                            let all = FPSMode.allCases
+                            if let idx = all.firstIndex(of: camera.fpsMode) {
+                                let next = all[(idx + 1) % all.count]
+                                camera.setFPSMode(next)
+                                showToast("Preview · \(next.label)")
+                            }
+                        } label: {
+                            Text(camera.fpsMode == .auto ? "AUTO" : "\(camera.fpsMode.rawValue)p")
+                                .font(.system(size: textSize, weight: .bold, design: .monospaced))
+                                .foregroundStyle(camera.fpsMode == .fps60 ? accentGold : .white.opacity(0.95))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, padV)
+                        }
+                    }
+
+                    Divider().overlay(Color.white.opacity(0.14))
+
+                    // Row 2: AE/AWB Lock | Recenter | Settings
+                    HStack(spacing: 0) {
+                        Button {
+                            autoLockExposure.toggle()
+                            if !autoLockExposure {
+                                camera.setExposureAndWBLock(false)
+                            } else if !shots.isEmpty {
+                                camera.setExposureAndWBLock(true)
+                            }
+                            showToast(autoLockExposure ? "AE/AWB Lock On" : "AE/AWB Lock Off")
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: autoLockExposure ? "lock.fill" : "lock.open")
+                                    .font(.system(size: iconSize, weight: .semibold))
+                                Text(autoLockExposure ? "AE Lock" : "AE Auto")
+                                    .font(.system(size: max(11, textSize - 2), weight: .semibold))
+                            }
+                            .foregroundStyle(autoLockExposure ? accentGold : .white.opacity(0.7))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, max(7, padV - 2))
+                        }
+
+                        Divider().frame(height: iconSize + 4).overlay(Color.white.opacity(0.18))
+
+                        Button {
+                            resetSession()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "scope")
+                                    .font(.system(size: iconSize, weight: .semibold))
+                                Text("Center")
+                                    .font(.system(size: max(11, textSize - 2), weight: .semibold))
+                            }
+                            .foregroundStyle(.white.opacity(0.88))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, max(7, padV - 2))
+                        }
+
+                        Divider().frame(height: iconSize + 4).overlay(Color.white.opacity(0.18))
+
+                        Button {
+                            showSettings = true
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "gearshape.fill")
+                                    .font(.system(size: iconSize, weight: .semibold))
+                                Text("Settings")
+                                    .font(.system(size: max(11, textSize - 2), weight: .semibold))
+                            }
+                            .foregroundStyle(accentGold)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, max(7, padV - 2))
+                        }
+                    }
                 }
-            } label: {
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(hdrMode == .standard ? Color.white.opacity(0.35) : accentGold)
-                        .frame(width: 5.5, height: 5.5)
-                    Text(hdrMode.rawValue)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(hdrMode == .standard ? .white.opacity(0.6) : .white)
+                .background(.ultraThinMaterial.opacity(0.88), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.16), lineWidth: 0.9))
+            } else {
+                HStack(spacing: 0) {
+                    Button {
+                        let all = HDRMode.allCases
+                        if let idx = all.firstIndex(of: hdrMode) {
+                            hdrMode = all[(idx + 1) % all.count]
+                            showToast("\(hdrMode.rawValue) · \(hdrMode.subtitle)")
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(hdrMode == .standard ? Color.white.opacity(0.35) : accentGold)
+                                .frame(width: 5.5 * s, height: 5.5 * s)
+                            Text(hdrMode.rawValue)
+                                .font(.system(size: textSize, weight: .semibold))
+                                .foregroundStyle(hdrMode == .standard ? .white.opacity(0.6) : .white)
+                        }
+                        .padding(.horizontal, 10 * s)
+                        .padding(.vertical, padV)
+                    }
+
+                    Divider().frame(height: 13 * s).overlay(Color.white.opacity(0.18))
+
+                    Button {
+                        resolution = (resolution == .res4K) ? .res6K : .res4K
+                        showToast("Output · \(resolution.width)×\(resolution.height)")
+                    } label: {
+                        Text(resolution.rawValue)
+                            .font(.system(size: textSize, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.9))
+                            .padding(.horizontal, 9 * s)
+                            .padding(.vertical, padV)
+                    }
+
+                    Divider().frame(height: 13 * s).overlay(Color.white.opacity(0.18))
+
+                    Button {
+                        let all = FPSMode.allCases
+                        if let idx = all.firstIndex(of: camera.fpsMode) {
+                            let next = all[(idx + 1) % all.count]
+                            camera.setFPSMode(next)
+                            showToast("Preview · \(next.label)")
+                        }
+                    } label: {
+                        Text(camera.fpsMode == .auto ? "AUTO" : "\(camera.fpsMode.rawValue)p")
+                            .font(.system(size: textSize, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(camera.fpsMode == .fps60 ? accentGold : .white.opacity(0.9))
+                            .padding(.horizontal, 9 * s)
+                            .padding(.vertical, padV)
+                    }
+
+                    Spacer()
+
+                    Button {
+                        autoLockExposure.toggle()
+                        if !autoLockExposure {
+                            camera.setExposureAndWBLock(false)
+                        } else if !shots.isEmpty {
+                            camera.setExposureAndWBLock(true)
+                        }
+                        showToast(autoLockExposure ? "AE/AWB Lock On" : "AE/AWB Lock Off")
+                    } label: {
+                        Image(systemName: autoLockExposure ? "lock.fill" : "lock.open")
+                            .font(.system(size: iconSize, weight: .semibold))
+                            .foregroundStyle(autoLockExposure ? accentGold : .white.opacity(0.55))
+                            .frame(width: 28 * s, height: 28 * s)
+                    }
+
+                    Button {
+                        resetSession()
+                    } label: {
+                        Image(systemName: "scope")
+                            .font(.system(size: iconSize, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.85))
+                            .frame(width: 28 * s, height: 28 * s)
+                    }
+
+                    Button {
+                        showSettings = true
+                    } label: {
+                        Image(systemName: "gearshape.fill")
+                            .font(.system(size: iconSize, weight: .semibold))
+                            .foregroundStyle(accentGold)
+                            .frame(width: 28 * s, height: 28 * s)
+                    }
+                    .padding(.trailing, 4)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
+                .background(.ultraThinMaterial.opacity(0.85), in: Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.75))
             }
-
-            Divider().frame(height: 13).overlay(Color.white.opacity(0.18))
-
-            Button {
-                resolution = (resolution == .res4K) ? .res6K : .res4K
-                showToast("Output · \(resolution.width)×\(resolution.height)")
-            } label: {
-                Text(resolution.rawValue)
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.9))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 7)
-            }
-
-            Divider().frame(height: 13).overlay(Color.white.opacity(0.18))
-
-            Button {
-                let all = FPSMode.allCases
-                if let idx = all.firstIndex(of: camera.fpsMode) {
-                    let next = all[(idx + 1) % all.count]
-                    camera.setFPSMode(next)
-                    showToast("Preview · \(next.label)")
-                }
-            } label: {
-                Text(camera.fpsMode == .auto ? "AUTO" : "\(camera.fpsMode.rawValue)p")
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(camera.fpsMode == .fps60 ? accentGold : .white.opacity(0.9))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 7)
-            }
-
-            Spacer()
-
-            Button {
-                autoLockExposure.toggle()
-                if !autoLockExposure {
-                    camera.setExposureAndWBLock(false)
-                } else if !shots.isEmpty {
-                    camera.setExposureAndWBLock(true)
-                }
-                showToast(autoLockExposure ? "AE/AWB Lock On" : "AE/AWB Lock Off")
-            } label: {
-                Image(systemName: autoLockExposure ? "lock.fill" : "lock.open")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(autoLockExposure ? accentGold : .white.opacity(0.55))
-                    .frame(width: 28, height: 28)
-            }
-
-            Button {
-                resetSession()
-            } label: {
-                Image(systemName: "scope")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .frame(width: 28, height: 28)
-            }
-
-            Button {
-                showSettings = true
-            } label: {
-                Image(systemName: "gearshape.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(accentGold)
-                    .frame(width: 28, height: 28)
-            }
-            .padding(.trailing, 4)
         }
-        .background(.ultraThinMaterial.opacity(0.85), in: Capsule())
-        .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.75))
     }
 
     private var lensSwitcherPill: some View {
@@ -1114,10 +1204,26 @@ private struct MinimalHorizonBar: View {
 
 private struct MiniStabilityGraph: View {
     let samples: [CGFloat]
-    let tintColor: Color
+    let style: StabilityGraphStyle
+
+    private var stackAlignment: VerticalAlignment {
+        switch style {
+        case .mirrored: return .center
+        case .bottomUp: return .bottom
+        case .topDown:  return .top
+        }
+    }
+
+    private var frameAlignment: Alignment {
+        switch style {
+        case .mirrored: return .center
+        case .bottomUp: return .bottom
+        case .topDown:  return .top
+        }
+    }
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 1.6) {
+        HStack(alignment: stackAlignment, spacing: 1.6) {
             ForEach(Array(samples.enumerated()), id: \.offset) { _, val in
                 let barColor: Color = val < 0.30
                     ? Color(red: 0.20, green: 0.83, blue: 0.60)
@@ -1125,8 +1231,9 @@ private struct MiniStabilityGraph: View {
                 Capsule()
                     .fill(barColor.opacity(0.92))
                     .frame(maxWidth: .infinity)
-                    .frame(height: max(2.5, val * 14.5))
+                    .frame(height: max(2.6, val * 15.5))
             }
         }
+        .frame(height: 16, alignment: frameAlignment)
     }
 }

@@ -43,8 +43,6 @@ inline cv::Vec3d normalizeVec(const cv::Vec3d &v) {
 
 /// Computes exact 3D rotation angle (radians) between two gyro bases (coordinate-frame invariant).
 inline double gyroRelativeAngleRad(const GyroBasis &a, const GyroBasis &b) {
-    // R_a columns: [right_a, up_a, fwd_a], R_b columns: [right_b, up_b, fwd_b]
-    // trace(R_a^T * R_b) = dot(r_a, r_b) + dot(u_a, u_b) + dot(f_a, f_b)
     double tr = a.right.dot(b.right) + a.up.dot(b.up) + a.fwd.dot(b.fwd);
     double c = clampDouble((tr - 1.0) * 0.5, -1.0, 1.0);
     return std::acos(c);
@@ -78,7 +76,56 @@ inline double homographyRotationAngleRad(const cv::Mat &H, double focal, double 
     return std::acos(c);
 }
 
-/// Runs the Gyro-Stabilized OpenCV 5.1 detail pipeline. Returns true on success.
+struct BundleAttemptResult {
+    bool ok = false;
+    std::vector<int> indices;
+    std::vector<cv::detail::CameraParams> cameras;
+    int statusCode = (int)cv::Stitcher::ERR_NEED_MORE_IMGS;
+};
+
+/// Runs connected-component filtering + HomographyBasedEstimator + BundleAdjusterRay at a given confidence threshold.
+BundleAttemptResult tryBundleAdjustPass(
+    std::vector<cv::detail::ImageFeatures> featuresCopy,
+    std::vector<cv::detail::MatchesInfo> matchesCopy,
+    double confThresh
+) {
+    BundleAttemptResult res;
+    res.indices = cv::detail::leaveBiggestComponent(featuresCopy, matchesCopy, (float)confThresh);
+    if ((int)res.indices.size() < 2) {
+        res.statusCode = (int)cv::Stitcher::ERR_NEED_MORE_IMGS;
+        return res;
+    }
+
+    cv::Ptr<cv::detail::Estimator> estimator = cv::makePtr<cv::detail::HomographyBasedEstimator>();
+    if (!(*estimator)(featuresCopy, matchesCopy, res.cameras)) {
+        res.statusCode = (int)cv::Stitcher::ERR_HOMOGRAPHY_EST_FAIL;
+        return res;
+    }
+
+    for (auto &cam : res.cameras) {
+        cv::Mat R32;
+        cam.R.convertTo(R32, CV_32F);
+        cam.R = R32;
+        cam.aspect = 1.0; // Lock square iPhone pixels to prevent tilted stretch distortion
+    }
+
+    cv::Ptr<cv::detail::BundleAdjusterBase> adjuster = cv::makePtr<cv::detail::BundleAdjusterRay>();
+    adjuster->setConfThresh(confThresh);
+    cv::Mat_<uchar> refineMask = cv::Mat::zeros(3, 3, CV_8U);
+    refineMask(0, 0) = 1; // focal only (aspect=1, skew=0, principal point fixed -> zero tilted shear/stretch!)
+    adjuster->setRefinementMask(refineMask);
+
+    if (!(*adjuster)(featuresCopy, matchesCopy, res.cameras)) {
+        res.statusCode = (int)cv::Stitcher::ERR_CAMERA_PARAMS_ADJUST_FAIL;
+        return res;
+    }
+
+    res.ok = true;
+    res.statusCode = (int)cv::Stitcher::OK;
+    return res;
+}
+
+/// Runs the v10.0 Arbitrary-Tilt Gyro-Stabilized OpenCV 5.1 Spherical Stitcher.
 bool runGyroStabilizedDetailStitch(
     const std::vector<cv::Mat> &fullImgs,
     const std::vector<GyroBasis> &gyros,
@@ -96,14 +143,13 @@ bool runGyroStabilizedDetailStitch(
         }
     };
 
-    const double workMegapix = 0.65;
+    const double workMegapix = 0.72;
     const double seamMegapix = 0.30;
-    const double composeMegapix = -1.0; // full resolution
 
-    // 1. Scale working images & detect SIFT features (rotation-invariant for tilted shots)
+    // 1. High-density rotation-invariant SIFT (2200 keypoints, 0.03 contrast) for tilted & low-contrast walls/ceilings
     report(0.14, @"1/6 Extracting SIFT features…");
 
-    cv::Ptr<cv::Feature2D> finder = cv::SIFT::create(1600);
+    cv::Ptr<cv::Feature2D> finder = cv::SIFT::create(2200, 3, 0.03, 12.0, 1.6);
     std::vector<cv::detail::ImageFeatures> features(numImages);
     std::vector<cv::Size> fullSizes(numImages);
     std::vector<cv::Mat> seamImgs(numImages);
@@ -137,7 +183,7 @@ bool runGyroStabilizedDetailStitch(
         cv::resize(fullImgs[i], seamImgs[i], cv::Size(), seamScale, seamScale, cv::INTER_LINEAR_EXACT);
     }
 
-    // 2. Build Gyro-Guided N×N Neighbor Match Mask (blocks false matches between non-overlapping/opposite shots!)
+    // 2. Build Gyro-Guided N×N Neighbor Match Mask
     report(0.28, @"2/6 Gyro-guided neighbor matching…");
 
     bool hasValidGyros = ((int)gyros.size() == numImages);
@@ -147,15 +193,13 @@ bool runGyroStabilizedDetailStitch(
         }
     }
 
-    double avgHFov = 1.05; // ~60 deg default
+    double avgHFov = 1.05;
     if ((int)hFovs.size() == numImages) {
         double s = 0.0;
         for (double v : hFovs) s += v;
         avgHFov = clampDouble(s / numImages, 0.5, 2.2);
     }
-    // Allow pairs whose viewing directions are within 1.35 * max(FOV, 65 deg) so adjacent rows & diagonals always match,
-    // while opposite walls / ceiling-to-floor false pairs are completely blocked!
-    const double maxPairAngleRad = std::min(2.15, std::max(1.48, avgHFov * 1.45));
+    const double maxPairAngleRad = std::min(2.20, std::max(1.52, avgHFov * 1.48));
 
     cv::Mat matchMaskMat(numImages, numImages, CV_8U, cv::Scalar(1));
     for (int i = 0; i < numImages; i++) {
@@ -179,9 +223,7 @@ bool runGyroStabilizedDetailStitch(
     (*matcher)(features, pairwiseMatches, matchMaskUMat);
     matcher->collectGarbage();
 
-    // 2b. Gyro Relative-Rotation Consistency Filter:
-    // Reject any homography match whose implied 3D rotation disagrees with the iPhone gyro by > 34 deg!
-    // This eliminates repeating-texture (tiles, railings, ceiling) "hoch-poch" false matches!
+    // 2b. 3D Gyro Relative-Rotation Consistency Filter (rejects false matches > 34 deg off from hardware gyro!)
     if (hasValidGyros && !features.empty()) {
         double workW = (double)features[0].img_size.width;
         double workH = (double)features[0].img_size.height;
@@ -204,15 +246,26 @@ bool runGyroStabilizedDetailStitch(
         }
     }
 
-    // 3. Keep largest consistent component & estimate 3D camera rotations
+    // 3. Two-Pass Confidence Cascade (0.78 -> 0.55) to maximize tilted-shot inclusion without sacrificing rigidity!
     report(0.42, @"3/6 3D Bundle Adjustment & Leveling…");
 
-    const double confThresh = (numImages >= 10) ? 0.80 : 0.65;
-    std::vector<int> indices = cv::detail::leaveBiggestComponent(features, pairwiseMatches, (float)confThresh);
-    if ((int)indices.size() < 2) {
-        outStatusCode = (int)cv::Stitcher::ERR_NEED_MORE_IMGS;
+    double highConf = (numImages >= 10) ? 0.78 : 0.65;
+    BundleAttemptResult best = tryBundleAdjustPass(features, pairwiseMatches, highConf);
+
+    if (!best.ok || (int)best.indices.size() < (int)std::ceil(numImages * 0.80)) {
+        BundleAttemptResult second = tryBundleAdjustPass(features, pairwiseMatches, 0.52);
+        if (second.ok && (!best.ok || second.indices.size() > best.indices.size())) {
+            best = std::move(second);
+        }
+    }
+
+    if (!best.ok || best.indices.size() < 2) {
+        outStatusCode = best.statusCode;
         return false;
     }
+
+    const std::vector<int> &indices = best.indices;
+    std::vector<cv::detail::CameraParams> cameras = std::move(best.cameras);
 
     std::vector<cv::Mat> usedFullImgs;
     std::vector<cv::Mat> usedSeamImgs;
@@ -231,41 +284,12 @@ bool runGyroStabilizedDetailStitch(
     }
     const int nUsed = (int)usedFullImgs.size();
 
-    cv::Ptr<cv::detail::Estimator> estimator = cv::makePtr<cv::detail::HomographyBasedEstimator>();
-    std::vector<cv::detail::CameraParams> cameras;
-    if (!(*estimator)(features, pairwiseMatches, cameras)) {
-        outStatusCode = (int)cv::Stitcher::ERR_HOMOGRAPHY_EST_FAIL;
-        return false;
-    }
-
-    for (auto &cam : cameras) {
-        cv::Mat R32;
-        cam.R.convertTo(R32, CV_32F);
-        cam.R = R32;
-    }
-
-    // Global 3D Bundle Adjustment (Ray) with strong confidence threshold
-    cv::Ptr<cv::detail::BundleAdjusterBase> adjuster = cv::makePtr<cv::detail::BundleAdjusterRay>();
-    adjuster->setConfThresh(confThresh);
-    cv::Mat_<uchar> refineMask = cv::Mat::zeros(3, 3, CV_8U);
-    refineMask(0, 0) = 1; // focal
-    refineMask(0, 1) = 0; // skew off
-    refineMask(0, 2) = 0; // ppx fixed
-    refineMask(1, 1) = 1; // aspect
-    refineMask(1, 2) = 0; // ppy fixed
-    adjuster->setRefinementMask(refineMask);
-
-    if (!(*adjuster)(features, pairwiseMatches, cameras)) {
-        outStatusCode = (int)cv::Stitcher::ERR_CAMERA_PARAMS_ADJUST_FAIL;
-        return false;
-    }
-
-    // Clamp focal lengths against wild outliers & compute median warped scale
+    // Tight Focal-Length Regularization (same physical iPhone lens -> prevents tilted stretch/warping!)
     double expectedWorkFocal = 0.5 * (double)features[0].img_size.width / std::tan(avgHFov * 0.5);
     std::vector<double> focals;
     focals.reserve(nUsed);
     for (auto &cam : cameras) {
-        if (!std::isfinite(cam.focal) || cam.focal < expectedWorkFocal * 0.45 || cam.focal > expectedWorkFocal * 2.1) {
+        if (!std::isfinite(cam.focal) || cam.focal < expectedWorkFocal * 0.72 || cam.focal > expectedWorkFocal * 1.38) {
             cam.focal = expectedWorkFocal;
         }
         focals.push_back(cam.focal);
@@ -275,7 +299,7 @@ bool runGyroStabilizedDetailStitch(
         ? (float)focals[nUsed / 2]
         : (float)((focals[nUsed / 2 - 1] + focals[nUsed / 2]) * 0.5);
 
-    // 3b. Gravity-Aligned Horizon Leveling (replaces fragile waveCorrect on multi-row tilted spheres!)
+    // 3b. Gravity-Aligned Horizon Leveling (zero wave-twist on arbitrary-tilt spheres!)
     if (hasValidGyros && (int)usedGyros.size() == nUsed) {
         cv::Vec3d sumWorldUp(0, 0, 0);
         cv::Vec3d sumWorldFwd(0, 0, 0);
@@ -283,7 +307,6 @@ bool runGyroStabilizedDetailStitch(
         for (int i = 0; i < nUsed; i++) {
             cv::Mat R64;
             cameras[i].R.convertTo(R64, CV_64F);
-            // World-up (0,0,1) expressed in OpenCV camera frame (+X right, +Y down, +Z forward):
             cv::Vec3d gCam(usedGyros[i].right[2], -usedGyros[i].up[2], usedGyros[i].fwd[2]);
             cv::Vec3d gWorld(
                 R64.at<double>(0, 0) * gCam[0] + R64.at<double>(0, 1) * gCam[1] + R64.at<double>(0, 2) * gCam[2],
@@ -292,14 +315,13 @@ bool runGyroStabilizedDetailStitch(
             );
             sumWorldUp += normalizeVec(gWorld);
 
-            // Camera forward (0,0,1) in OpenCV world frame = 3rd column of R:
             cv::Vec3d fWorld(R64.at<double>(0, 2), R64.at<double>(1, 2), R64.at<double>(2, 2));
             sumWorldFwd += normalizeVec(fWorld);
         }
 
         cv::Vec3d uWorld = normalizeVec(sumWorldUp);
         if (cv::norm(uWorld) > 0.5) {
-            cv::Vec3d yAxis = -uWorld; // OpenCV +Y points DOWN
+            cv::Vec3d yAxis = -uWorld;
             cv::Vec3d fHoriz = sumWorldFwd - sumWorldFwd.dot(uWorld) * uWorld;
             if (cv::norm(fHoriz) < 1e-4) {
                 cv::Mat R0;
@@ -316,6 +338,7 @@ bool runGyroStabilizedDetailStitch(
             Rlevel.at<double>(0, 0) = xAxis[0]; Rlevel.at<double>(0, 1) = xAxis[1]; Rlevel.at<double>(0, 2) = xAxis[2];
             Rlevel.at<double>(1, 0) = yAxis[0]; Rlevel.at<double>(1, 1) = yAxis[1]; Rlevel.at<double>(1, 2) = yAxis[2];
             Rlevel.at<double>(2, 0) = zAxis[0]; Rlevel.at<double>(2, 1) = zAxis[1]; Rlevel.at<double>(2, 2) = zAxis[2];
+
             cv::Mat Rlevel32;
             Rlevel.convertTo(Rlevel32, CV_32F);
             for (int i = 0; i < nUsed; i++) {
@@ -355,7 +378,7 @@ bool runGyroStabilizedDetailStitch(
         imagesWarped[i].convertTo(imagesWarpedF[i], CV_32F);
     }
 
-    // 5. Exposure Compensation + GraphCut Seam Optimization
+    // 5. Smooth Global Exposure Compensation (zero bulb halos) + High-Res GraphCut Seam Finder
     report(0.70, @"5/6 Exposure & GraphCut seams…");
 
     cv::Ptr<cv::detail::ExposureCompensator> compensator =
@@ -369,16 +392,10 @@ bool runGyroStabilizedDetailStitch(
     imagesWarped.clear();
     imagesWarpedF.clear();
 
-    // 6. Full-Resolution Spherical Compositing + Multi-Band Blending
+    // 6. Full-Resolution Spherical Compositing + Multi-Band Blending + Seam-Hole Inpainting
     report(0.84, @"6/6 Multi-band seamless blending…");
 
-    if (composeMegapix > 0) {
-        composeScale = std::min(1.0, std::sqrt(composeMegapix * 1e6 / usedFullSizes[0].area()));
-    } else {
-        composeScale = 1.0;
-    }
-
-    // Guard against huge output canvas on iOS memory budget (cap total canvas width <= 8192 px)
+    composeScale = 1.0;
     double composeWorkAspect = composeScale / workScale;
     double estCanvasCirc = 2.0 * M_PI * (double)warpedImageScale * composeWorkAspect;
     if (estCanvasCirc > 8192.0) {
@@ -426,6 +443,7 @@ bool runGyroStabilizedDetailStitch(
     cv::Mat dilateKernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(7, 7));
     cv::Mat unionCoverage = cv::Mat::zeros(dstRoi.size(), CV_8U);
     cv::Mat dilatedMask, seamMask, maskWarped, imgWarped, imgWarpedS;
+
     for (int i = 0; i < nUsed; i++) {
         cv::Mat img;
         if (std::abs(composeScale - 1.0) > 1e-3) {
@@ -441,7 +459,6 @@ bool runGyroStabilizedDetailStitch(
         cv::Mat mask(img.size(), CV_8U, cv::Scalar::all(255));
         warper->warp(mask, K, cameras[i].R, cv::INTER_NEAREST, cv::BORDER_CONSTANT, maskWarped);
 
-        // Track full union of all warped input coverage so we can detect & heal any internal seam gaps!
         cv::Point relTL = composeCorners[i] - dstRoi.tl();
         cv::Rect targetRect(relTL.x, relTL.y, maskWarped.cols, maskWarped.rows);
         cv::Rect validRect = targetRect & cv::Rect(0, 0, unionCoverage.cols, unionCoverage.rows);
@@ -465,7 +482,7 @@ bool runGyroStabilizedDetailStitch(
     blender->blend(result16S, resultMask);
     result16S.convertTo(outPanoBGR, CV_8U);
 
-    // Heal any residual internal seam gaps (pixels covered by unionCoverage where blend mask dropped to 0)
+    // Heal any residual internal seam holes (zero black/navy staircase gaps!)
     if (!outPanoBGR.empty() && !resultMask.empty() && resultMask.size() == unionCoverage.size()) {
         cv::Mat seamHoles;
         cv::bitwise_and(unionCoverage, (resultMask == 0), seamHoles);
@@ -547,25 +564,23 @@ bool runGyroStabilizedDetailStitch(
         cv::Mat panoBGR;
         int statusCode = -1;
 
-        // Primary: Gyro-Stabilized SIFT + Neighbor-Masked + Gravity-Leveled Spherical Pipeline
         bool ok = runGyroStabilizedDetailStitch(imgs, gyros, fovs, panoBGR, statusCode, progressBlock);
 
-        // Fallback: Standard cv::Stitcher::PANORAMA (wave correction OFF for multi-row stability)
         if (!ok || panoBGR.empty()) {
             if (progressBlock) {
                 progressBlock(0.50, @"Fallback: OpenCV AutoStitch…");
             }
             cv::Ptr<cv::Stitcher> stitcher = cv::Stitcher::create(cv::Stitcher::PANORAMA);
-            stitcher->setPanoConfidenceThresh(0.60);
+            stitcher->setPanoConfidenceThresh(0.55);
             stitcher->setWaveCorrection(imgs.size() <= 6);
-            stitcher->setRegistrationResol(0.6);
-            stitcher->setSeamEstimationResol(0.15);
+            stitcher->setRegistrationResol(0.65);
+            stitcher->setSeamEstimationResol(0.25);
             stitcher->setCompositingResol(cv::Stitcher::ORIG_RESOL);
 
             cv::Stitcher::Status status = stitcher->stitch(imgs, panoBGR);
             statusCode = (int)status;
             if (status != cv::Stitcher::OK || panoBGR.empty()) {
-                stitcher->setPanoConfidenceThresh(0.45);
+                stitcher->setPanoConfidenceThresh(0.42);
                 status = stitcher->stitch(imgs, panoBGR);
                 statusCode = (int)status;
                 if (status != cv::Stitcher::OK || panoBGR.empty()) {
@@ -588,222 +603,6 @@ bool runGyroStabilizedDetailStitch(
 
         size_t byteCount = (size_t)panoRGBA.cols * (size_t)panoRGBA.rows * 4;
         return [NSData dataWithBytes:panoRGBA.data length:byteCount];
-    } catch (...) {
-        return nil;
-    }
-}
-
-+ (nullable NSData *)estimateRotationFromSrcPoints:(NSData *)srcPtsData
-                                         dstPoints:(NSData *)dstPtsData
-                                        pointCount:(int)pointCount
-                                             width:(int)width
-                                            height:(int)height
-                                                fx:(float)fx
-                                                fy:(float)fy
-                                    outInlierCount:(int *)outInlierCount {
-    if (outInlierCount) { *outInlierCount = 0; }
-    if (pointCount < 8 || width <= 0 || height <= 0 || fx <= 1.0f || fy <= 1.0f) { return nil; }
-    size_t expectedBytes = (size_t)pointCount * 2 * sizeof(float);
-    if (srcPtsData.length < expectedBytes || dstPtsData.length < expectedBytes) { return nil; }
-
-    try {
-        const float *sPtr = (const float *)srcPtsData.bytes;
-        const float *dPtr = (const float *)dstPtsData.bytes;
-
-        std::vector<cv::Point2f> ptsSrc(pointCount), ptsDst(pointCount);
-        for (int i = 0; i < pointCount; i++) {
-            ptsSrc[i] = cv::Point2f(sPtr[i * 2], sPtr[i * 2 + 1]);
-            ptsDst[i] = cv::Point2f(dPtr[i * 2], dPtr[i * 2 + 1]);
-        }
-
-        cv::Mat inlierMask;
-        cv::Mat H = cv::findHomography(ptsSrc, ptsDst, cv::USAC_MAGSAC, 3.0, inlierMask, 2000, 0.995);
-        if (H.empty() || H.rows != 3 || H.cols != 3) {
-            H = cv::findHomography(ptsSrc, ptsDst, cv::RANSAC, 3.5, inlierMask);
-        }
-        if (H.empty() || H.rows != 3 || H.cols != 3) { return nil; }
-
-        int inliers = cv::countNonZero(inlierMask);
-        if (outInlierCount) { *outInlierCount = inliers; }
-        if (inliers < 10) { return nil; }
-
-        double cx = 0.5 * (double)width;
-        double cy = 0.5 * (double)height;
-        cv::Mat K = cv::Mat::eye(3, 3, CV_64F);
-        K.at<double>(0, 0) = (double)fx;
-        K.at<double>(0, 2) = cx;
-        K.at<double>(1, 1) = (double)fy;
-        K.at<double>(1, 2) = cy;
-        cv::Mat Kinv = K.inv();
-        cv::Mat H64;
-        H.convertTo(H64, CV_64F);
-
-        cv::Mat Rraw = Kinv * H64 * K;
-        double det = cv::determinant(Rraw);
-        if (!std::isfinite(det) || std::abs(det) < 1e-6) { return nil; }
-        double scale = std::cbrt(std::abs(det));
-        if (det < 0) { scale = -scale; }
-        Rraw /= scale;
-
-        cv::SVD svd(Rraw, cv::SVD::FULL_UV);
-        cv::Mat R = svd.u * svd.vt;
-        if (cv::determinant(R) < 0) {
-            cv::Mat U = svd.u.clone();
-            U.col(2) *= -1.0;
-            R = U * svd.vt;
-        }
-
-        double s0 = svd.w.at<double>(0);
-        double s2 = std::max(1e-6, svd.w.at<double>(2));
-        if (s0 / s2 > 2.2) { return nil; }
-
-        float outFloats[9];
-        for (int r = 0; r < 3; r++) {
-            for (int c = 0; c < 3; c++) {
-                outFloats[r * 3 + c] = (float)R.at<double>(r, c);
-            }
-        }
-        return [NSData dataWithBytes:outFloats length:sizeof(outFloats)];
-    } catch (...) {
-        return nil;
-    }
-}
-
-+ (nullable NSData *)optimizeSeamsWithRGB:(NSData *)rgbData
-                                  weights:(NSData *)weightData
-                                   nShots:(int)nShots
-                                    width:(int)seamW
-                                   height:(int)seamH
-                               iterations:(int)iterations {
-    if (nShots <= 0 || seamW < 16 || seamH < 16) { return nil; }
-    size_t count = (size_t)seamW * (size_t)seamH;
-    size_t expectedRGB = (size_t)nShots * count * 3 * sizeof(float);
-    size_t expectedW = (size_t)nShots * count * sizeof(float);
-    if (rgbData.length < expectedRGB || weightData.length < expectedW) {
-        return nil;
-    }
-
-    try {
-        const float *rgb = (const float *)rgbData.bytes;
-        const float *wBuf = (const float *)weightData.bytes;
-
-        std::vector<float> gradMag((size_t)nShots * count, 0.0f);
-        for (int s = 0; s < nShots; s++) {
-            cv::Mat lum(seamH, seamW, CV_32FC1);
-            const float *sRGB = rgb + (size_t)s * count * 3;
-            const float *sW = wBuf + (size_t)s * count;
-            float *lPtr = lum.ptr<float>(0);
-            for (size_t p = 0; p < count; p++) {
-                if (sW[p] > 0.0f) {
-                    float y = 0.2126f * sRGB[p * 3] + 0.7152f * sRGB[p * 3 + 1] + 0.0722f * sRGB[p * 3 + 2];
-                    lPtr[p] = std::log1pf(std::max(0.0f, y) * 3.0f);
-                } else {
-                    lPtr[p] = 0.0f;
-                }
-            }
-            cv::Mat gx, gy;
-            cv::Sobel(lum, gx, CV_32F, 1, 0, 3);
-            cv::Sobel(lum, gy, CV_32F, 0, 1, 3);
-            float *gOut = gradMag.data() + (size_t)s * count;
-            const float *gxPtr = gx.ptr<float>(0);
-            const float *gyPtr = gy.ptr<float>(0);
-            for (size_t p = 0; p < count; p++) {
-                gOut[p] = std::hypot(gxPtr[p], gyPtr[p]);
-            }
-        }
-
-        std::vector<int16_t> owners(count, -1);
-        std::vector<std::vector<int16_t>> cands(count);
-        for (size_t p = 0; p < count; p++) {
-            int16_t best = -1;
-            float bestW = 0.0f;
-            for (int s = 0; s < nShots; s++) {
-                float w = wBuf[(size_t)s * count + p];
-                if (w > 0.0f) {
-                    cands[p].push_back((int16_t)s);
-                    if (w > bestW) {
-                        bestW = w;
-                        best = (int16_t)s;
-                    }
-                }
-            }
-            owners[p] = best;
-        }
-
-        const int dx4[4] = { -1, 1, 0, 0 };
-        const int dy4[4] = { 0, 0, -1, 1 };
-        int iters = std::max(8, std::min(60, iterations));
-
-        for (int iter = 0; iter < iters; iter++) {
-            for (int parity = 0; parity < 2; parity++) {
-                for (int y = 0; y < seamH; y++) {
-                    size_t row = (size_t)y * (size_t)seamW;
-                    int xStart = (y + parity) & 1;
-                    for (int x = xStart; x < seamW; x += 2) {
-                        size_t p = row + (size_t)x;
-                        const auto &cList = cands[p];
-                        if (cList.size() < 2) continue;
-
-                        int16_t bestOwner = owners[p];
-                        float bestEnergy = 1e30f;
-
-                        for (int16_t cand : cList) {
-                            size_t cIdx = (size_t)cand;
-                            size_t cp = cIdx * count + p;
-                            float unary = (1.0f - std::min(1.0f, wBuf[cp])) * 0.09f;
-
-                            float seamCost = 0.0f;
-                            for (int d = 0; d < 4; d++) {
-                                int nx = (x + dx4[d] + seamW) % seamW;
-                                int ny = y + dy4[d];
-                                if (ny < 0 || ny >= seamH) continue;
-                                size_t np = (size_t)ny * (size_t)seamW + (size_t)nx;
-                                int16_t nOwner = owners[np];
-                                if (nOwner < 0 || nOwner == cand) continue;
-
-                                size_t nIdx = (size_t)nOwner;
-                                size_t aP = cIdx * count + p;
-                                size_t bP = nIdx * count + p;
-                                size_t aN = cIdx * count + np;
-                                size_t bN = nIdx * count + np;
-
-                                float diff = 0.0f;
-                                if (wBuf[bP] > 0.0f) {
-                                    float dr = std::abs(rgb[aP * 3]     - rgb[bP * 3]);
-                                    float dg = std::abs(rgb[aP * 3 + 1] - rgb[bP * 3 + 1]);
-                                    float db = std::abs(rgb[aP * 3 + 2] - rgb[bP * 3 + 2]);
-                                    float edgePenalty = (gradMag[aP] + gradMag[bP]) * 0.65f;
-                                    diff += (dr + dg + db) * 1.4f + edgePenalty;
-                                } else {
-                                    diff += 1.2f;
-                                }
-
-                                if (wBuf[aN] > 0.0f) {
-                                    float dr = std::abs(rgb[aN * 3]     - rgb[bN * 3]);
-                                    float dg = std::abs(rgb[aN * 3 + 1] - rgb[bN * 3 + 1]);
-                                    float db = std::abs(rgb[aN * 3 + 2] - rgb[bN * 3 + 2]);
-                                    float edgePenalty = (gradMag[aN] + gradMag[bN]) * 0.65f;
-                                    diff += (dr + dg + db) * 1.4f + edgePenalty;
-                                } else {
-                                    diff += 1.2f;
-                                }
-
-                                seamCost += diff + 0.03f;
-                            }
-
-                            float total = unary + seamCost;
-                            if (total < bestEnergy) {
-                                bestEnergy = total;
-                                bestOwner = cand;
-                            }
-                        }
-                        owners[p] = bestOwner;
-                    }
-                }
-            }
-        }
-
-        return [NSData dataWithBytes:owners.data() length:count * sizeof(int16_t)];
     } catch (...) {
         return nil;
     }
