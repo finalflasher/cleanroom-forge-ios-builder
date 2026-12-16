@@ -11,11 +11,29 @@ final class MotionManager: ObservableObject {
     @Published var angularSpeed: Float = 0
     @Published var isAvailable: Bool = false
 
+    // 6-DoF Hardware Nodal-Point Drift Estimator (userAcceleration double-integration + ZUPT)
+    @Published var nodalDriftCm: Float = 0
+    @Published var isNodalDrifting: Bool = false
+
     private var hasReceivedUpdate = false
+    private var velocityWorld = SIMD3<Float>(0, 0, 0)
+    private var positionWorld = SIMD3<Float>(0, 0, 0)
+    private var lastMotionTime: TimeInterval = 0
 
     init() {
         queue.name = "com.finalflasher.spherehdr.motion"
         queue.maxConcurrentOperationCount = 1
+    }
+
+    func resetNodalAnchor() {
+        queue.addOperation { [weak self] in
+            self?.velocityWorld = SIMD3<Float>(0, 0, 0)
+            self?.positionWorld = SIMD3<Float>(0, 0, 0)
+        }
+        DispatchQueue.main.async {
+            self.nodalDriftCm = 0
+            self.isNodalDrifting = false
+        }
     }
 
     func start() {
@@ -23,7 +41,6 @@ final class MotionManager: ObservableObject {
             DispatchQueue.main.async { self.isAvailable = false }
             return
         }
-        // 100Hz gyro + accelerometer fusion for ultra-responsive ProMotion tracking
         motion.deviceMotionUpdateInterval = 1.0 / 100.0
         let frame: CMAttitudeReferenceFrame =
             CMMotionManager.availableAttitudeReferenceFrames().contains(.xArbitraryCorrectedZVertical)
@@ -36,33 +53,59 @@ final class MotionManager: ObservableObject {
             let rr = data.rotationRate
             let speed = Float(sqrt(rr.x * rr.x + rr.y * rr.y + rr.z * rr.z))
 
+            // 6-DoF Nodal-Point Drift Estimation via gravity-subtracted userAcceleration
+            let dt: Float
+            if self.lastMotionTime > 0 {
+                dt = Float(min(0.05, max(0.001, data.timestamp - self.lastMotionTime)))
+            } else {
+                dt = 0.01
+            }
+            self.lastMotionTime = data.timestamp
+
+            let ua = data.userAcceleration
+            let aMagG = Float(sqrt(ua.x * ua.x + ua.y * ua.y + ua.z * ua.z))
+            if aMagG < 0.035 {
+                // Zero-Velocity Update (ZUPT): phone is stationary -> damp velocity fast
+                self.velocityWorld *= 0.80
+                self.positionWorld *= 0.985
+            } else {
+                // Project device-frame linear acceleration (in m/s^2) into world coordinates
+                let ax = Float(ua.x) * 9.81
+                let ay = Float(ua.y) * 9.81
+                let az = Float(ua.z) * 9.81
+                let aWorld = rawBasis.right * ax + rawBasis.up * ay - rawBasis.forward * az
+                self.velocityWorld = (self.velocityWorld + aWorld * dt) * 0.94
+                self.positionWorld = (self.positionWorld + self.velocityWorld * dt) * 0.992
+            }
+
+            let driftCm = min(60.0, simd_length(self.positionWorld) * 100.0)
+            let drifting = driftCm > 10.5
+
             DispatchQueue.main.async {
                 if !self.hasReceivedUpdate {
                     self.basis = rawBasis
                     self.hasReceivedUpdate = true
                     self.isAvailable = true
                 } else {
-                    // Light low-pass vector smoothing (0.45) eliminates hand micro-jitter with zero perceptible lag
                     let a: Float = 0.45
                     let r = simd_normalize(self.basis.right * (1 - a) + rawBasis.right * a)
                     let f = simd_normalize(self.basis.forward * (1 - a) + rawBasis.forward * a)
-                    // Re-orthogonalize up = cross(right, forward) -> wait: in right-handed device (+X right, +Y up, -Z forward):
-                    // cross(right, up) = +Z = -forward  =>  cross(forward, right) = up
                     let u = simd_normalize(simd_cross(r, f))
                     let rOrtho = simd_normalize(simd_cross(f, u))
                     self.basis = CameraBasis(right: rOrtho, up: u, forward: f)
                 }
                 self.angularSpeed = speed
+                self.nodalDriftCm = driftCm
+                self.isNodalDrifting = drifting
             }
         }
     }
 
     func stop() {
         motion.stopDeviceMotionUpdates()
+        lastMotionTime = 0
     }
 
-    /// Projects a 3D world unit direction directly into screen point coordinates (px, py)
-    /// using an exact isotropic focal length matched to AVCaptureVideoPreviewLayer(.resizeAspectFill).
     func projectToScreen(
         direction: SIMD3<Float>,
         screenSize: CGSize,
@@ -79,10 +122,6 @@ final class MotionManager: ObservableObject {
 
         let cx = simd_dot(d, basis.right)
         let cy = simd_dot(d, basis.up)
-
-        // In portrait .photo preset (4:3 sensor) with .resizeAspectFill on tall iPhone screens (~19.5:9),
-        // the camera sensor's long edge (vFovRad) fills the screen height 1:1 while cropping left/right.
-        // Using a single isotropic focal length f_px for both X and Y guarantees 1:1 world-locked tracking!
         let fPx = (screenSize.height * 0.5) / CGFloat(tan(max(0.25, vFovRad) * 0.5))
 
         let px = screenSize.width * 0.5 + CGFloat(cx / cz) * fPx

@@ -64,6 +64,12 @@ final class AppSettings: ObservableObject {
     @AppStorage("spherehdr_save_raw_sessions") var saveRawSessions: Bool = true {
         willSet { objectWillChange.send() }
     }
+    @AppStorage("spherehdr_background_processing") var backgroundProcessing: Bool = true {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage("spherehdr_silent_shutter") var silentShutter: Bool = true {
+        willSet { objectWillChange.send() }
+    }
 
     var engine: StitchingEngine {
         get { StitchingEngine(rawValue: engineRaw) ?? .hybridUltra }

@@ -217,6 +217,13 @@ struct CaptureView: View {
                 Text("MOTION BLUR · HOLD STILL (\(camera.shutterLabel))")
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .foregroundStyle(.black)
+            } else if motion.isNodalDrifting && !shots.isEmpty {
+                Image(systemName: "scope")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(warnAmber)
+                Text("PIVOT DRIFT · KEEP PHONE CENTERED")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(warnAmber)
             } else {
                 Circle()
                     .fill(camera.isLowShutterSpeed ? warnAmber : Color.green.opacity(0.85))
@@ -609,8 +616,11 @@ struct CaptureView: View {
                 targets[idx].isCaptured = true
             }
 
-            if shots.count == 1 && autoLockExposure {
-                camera.setExposureAndWBLock(true)
+            if shots.count == 1 {
+                motion.resetNodalAnchor()
+                if autoLockExposure {
+                    camera.setExposureAndWBLock(true)
+                }
             }
         }
     }
@@ -629,6 +639,7 @@ struct CaptureView: View {
     private func resetSession() {
         let wasEmpty = shots.isEmpty
         shots.removeAll()
+        motion.resetNodalAnchor()
         camera.setExposureAndWBLock(false)
         regenerateTargets()
         showToast(wasEmpty ? "Recentered" : "Session reset")

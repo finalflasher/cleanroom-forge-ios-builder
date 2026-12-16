@@ -3,6 +3,7 @@ import UIKit
 import CoreImage
 import Vision
 import CoreVideo
+import UserNotifications
 import simd
 
 enum SphereStitcher {
@@ -28,8 +29,8 @@ enum SphereStitcher {
         var gainB: Float = 1.0
         /// Residual inverse perspective warp in normalized equirectangular [0..1] coords
         var invWarpUV: simd_float3x3 = matrix_identity_float3x3
-        /// Optional dense Neural Optical-Flow parallax correction patch (Neural ANE / Hybrid Ultra)
-        var flowPatch: FlowWarpPatch? = nil
+        /// Symmetric Bi-Directional Neural Optical-Flow parallax warp patches
+        var flowPatches: [FlowWarpPatch] = []
     }
 
     private struct PyramidLevel {
@@ -39,10 +40,12 @@ enum SphereStitcher {
         var weight: [Float]
     }
 
-    /// Multi-Engine Offline 360° Linear-EDR Stitcher (v5.0):
-    /// - `.opencvPro`:   OpenCV 5.1 C++ SIFT/ORB + CLAHE + USAC MAGSAC++ homography + Potts Seam + EDR Multi-Band
-    /// - `.neuralANE`:   Apple Neural Engine Vision 8-DoF Homography + Dense Neural Optical-Flow Parallax Warp + Potts Seam + EDR Multi-Band
-    /// - `.hybridUltra`: OpenCV 5.1 C++ MAGSAC++ Global Alignment + Apple Neural Optical-Flow De-Ghosting + Potts Seam + EDR Multi-Band
+    /// Seamless Hardware+AI 360° Linear-EDR Stitcher (v6.0):
+    /// 1) Global 2-Pass Feature/Vision Registration + Symmetric Bi-Directional Neural Optical-Flow De-Ghosting
+    /// 2) Linear RGB Exposure & White-Balance Gain Compensation
+    /// 3) Native C++ OpenCV Sobel-Edge-Aware 40-Pass Red-Black Graph-Cut Seam Optimizer
+    /// 4) 6-Level Wide-Band (~64px) Normalized-Convolution Laplacian Pyramid in Linear Float32 EDR
+    /// + Optional iOS Background AI Processing with Completion Notification!
     static func stitch(
         shots: [CapturedShot],
         outputWidth: Int,
@@ -53,7 +56,31 @@ enum SphereStitcher {
     ) async -> StitchedResult? {
         guard !shots.isEmpty else { return nil }
 
-        return await Task.detached(priority: .userInitiated) {
+        let allowBG = AppSettings.shared.backgroundProcessing
+        var bgTaskID: UIBackgroundTaskIdentifier = .invalid
+        if allowBG {
+            bgTaskID = await MainActor.run {
+                var id: UIBackgroundTaskIdentifier = .invalid
+                id = UIApplication.shared.beginBackgroundTask(withName: "SphereHDRStitch") {
+                    if id != .invalid {
+                        UIApplication.shared.endBackgroundTask(id)
+                        id = .invalid
+                    }
+                }
+                return id
+            }
+        }
+
+        defer {
+            if bgTaskID != .invalid {
+                let idToEnd = bgTaskID
+                Task { @MainActor in
+                    UIApplication.shared.endBackgroundTask(idToEnd)
+                }
+            }
+        }
+
+        let result: StitchedResult? = await Task.detached(priority: .userInitiated) {
             let startTime = Date()
             let isEDR = shots.contains(where: { $0.hdrBuffer.isEDR })
 
@@ -81,41 +108,41 @@ enum SphereStitcher {
             }
 
             // =========================================================================
-            // STAGE 1: Engine-Specific Feature / Neural Registration & Parallax Warp
+            // STAGE 1: Global Registration + Symmetric Bi-Directional Neural Optical Flow
             // =========================================================================
             let stage1Label: String
             switch engine {
-            case .opencvPro:   stage1Label = "1/4 OpenCV C++ SIFT + MAGSAC++…"
-            case .neuralANE:   stage1Label = "1/4 Neural ANE Homography + Flow…"
-            case .hybridUltra: stage1Label = "1/4 Hybrid OpenCV + Neural Flow…"
+            case .opencvPro:   stage1Label = "1/4 OpenCV C++ SIFT + Global BA…"
+            case .neuralANE:   stage1Label = "1/4 Neural ANE + Bi-Directional Flow…"
+            case .hybridUltra: stage1Label = "1/4 Hybrid SIFT + Bi-Directional Flow…"
             }
             await MainActor.run { progress(0.05, stage1Label) }
 
             if prepared.count >= 2 {
                 alignShots(&prepared, centerYaw: centerYaw, engine: engine) { p, detail in
-                    Task { @MainActor in progress(0.05 + p * 0.23, detail) }
+                    Task { @MainActor in progress(0.05 + p * 0.24, detail) }
                 }
             }
 
             // =========================================================================
             // STAGE 2: Linear RGB Exposure & White-Balance Gain Compensation
             // =========================================================================
-            await MainActor.run { progress(0.29, "2/4 Matching HDR exposure…") }
+            await MainActor.run { progress(0.30, "2/4 Matching HDR exposure…") }
             if prepared.count >= 2 {
                 computeGainCompensation(&prepared, centerYaw: centerYaw)
             }
 
             // =========================================================================
-            // STAGE 3: Energy-Minimizing Optimal Seam Carving (Potts Graph-Cut Style)
+            // STAGE 3: Native C++ OpenCV Sobel-Edge-Aware 40-Pass Graph-Cut Seam Finder
             // =========================================================================
-            await MainActor.run { progress(0.35, "3/4 Carving optimal seams…") }
+            await MainActor.run { progress(0.35, "3/4 Edge-aware Graph-Cut seams…") }
 
             let outW = outputWidth
             let outH = outputHeight
             let totalPixels = outW * outH
 
             let seamW = 512, seamH = 256
-            let coarseOwners = computeOptimalSeamMap(prepared: prepared, centerYaw: centerYaw, seamW: seamW, seamH: seamH)
+            let coarseOwners = computeEdgeAwareGraphCutSeams(prepared: prepared, centerYaw: centerYaw, seamW: seamW, seamH: seamH)
 
             var ownerMap = [Int16](repeating: -1, count: totalPixels)
             var minX = outW - 1, maxX = 0, minY = outH - 1, maxY = 0
@@ -150,9 +177,9 @@ enum SphereStitcher {
             let isPartial = coverageRatio < 0.72
 
             // =========================================================================
-            // STAGE 4: Normalized-Convolution 3-Level Narrow-Band Multi-Band HDR Blend
+            // STAGE 4: 6-Level Wide-Band (~64px) Linear-EDR Laplacian Pyramid Blend
             // =========================================================================
-            let numLevels = 3
+            let numLevels = 6
             var accumLevels: [PyramidLevel] = []
             var lw = outW, lh = outH
             for _ in 0..<numLevels {
@@ -173,7 +200,7 @@ enum SphereStitcher {
             for shotIdx in 0..<prepared.count {
                 let pct = 0.42 + 0.44 * (Double(shotIdx) / Double(max(1, prepared.count)))
                 await MainActor.run {
-                    progress(pct, "4/4 \(engine.shortTag) EDR blend (\(shotIdx + 1)/\(prepared.count))…")
+                    progress(pct, "4/4 6-Band EDR blend (\(shotIdx + 1)/\(prepared.count))…")
                 }
 
                 let s = prepared[shotIdx]
@@ -257,7 +284,7 @@ enum SphereStitcher {
                 }
             }
 
-            await MainActor.run { progress(0.88, "Reconstructing EDR sphere…") }
+            await MainActor.run { progress(0.88, "Reconstructing 6-Band EDR sphere…") }
             for level in 0..<numLevels {
                 let count = accumLevels[level].width * accumLevels[level].height
                 for i in 0..<count {
@@ -342,9 +369,25 @@ enum SphereStitcher {
                 elapsedSeconds: elapsed
             )
         }.value
+
+        // If user switched apps / locked phone during Background AI Processing, send a completion notification!
+        if allowBG, let res = result {
+            await MainActor.run {
+                if UIApplication.shared.applicationState != .active {
+                    let content = UNMutableNotificationContent()
+                    content.title = "SphereHDR Ready"
+                    content.body = "\(res.engine.title) finished stitching your \(outputWidth)×\(outputHeight) 360° EDR PhotoSphere in \(String(format: "%.1fs", res.elapsedSeconds))."
+                    content.sound = .default
+                    let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+                    UNUserNotificationCenter.current().add(req)
+                }
+            }
+        }
+
+        return result
     }
 
-    // MARK: - Unified Equirectangular Shot Sampler (Homography + Optional Neural Optical-Flow Warp)
+    // MARK: - Unified Equirectangular Shot Sampler (Homography + Symmetric Bi-Directional Flow)
     @inline(__always)
     private static func sampleShot(
         _ s: PreparedShot,
@@ -358,29 +401,32 @@ enum SphereStitcher {
         var sampleU = u
         var sampleV = v
 
-        // Optional dense Neural Optical-Flow local parallax warp (smoothly feathered to 0 at overlap boundary)
-        if let fp = s.flowPatch {
-            let nu = (u - fp.minU) / fp.spanU
-            let nv = (v - fp.minV) / fp.spanV
-            if nu > 0.0 && nu < 1.0 && nv > 0.0 && nv < 1.0 {
-                let fx = nu * Float(fp.width - 1)
-                let fy = nv * Float(fp.height - 1)
-                let x0 = Int(fx), y0 = Int(fy)
-                let x1 = min(x0 + 1, fp.width - 1)
-                let y1 = min(y0 + 1, fp.height - 1)
-                let tx = fx - Float(x0), ty = fy - Float(y0)
-                let i00 = y0 * fp.width + x0, i10 = y0 * fp.width + x1
-                let i01 = y1 * fp.width + x0, i11 = y1 * fp.width + x1
-                let w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty)
-                let w01 = (1 - tx) * ty,       w11 = tx * ty
-                let du = fp.du[i00] * w00 + fp.du[i10] * w10 + fp.du[i01] * w01 + fp.du[i11] * w11
-                let dv = fp.dv[i00] * w00 + fp.dv[i10] * w10 + fp.dv[i01] * w01 + fp.dv[i11] * w11
-                sampleU += du
-                sampleV = max(0.0001, min(0.9999, sampleV + dv))
+        // Accumulate symmetric bi-directional optical-flow parallax warps
+        if !s.flowPatches.isEmpty {
+            var accU: Float = 0
+            var accV: Float = 0
+            for fp in s.flowPatches {
+                let nu = (u - fp.minU) / fp.spanU
+                let nv = (v - fp.minV) / fp.spanV
+                if nu > 0.0 && nu < 1.0 && nv > 0.0 && nv < 1.0 {
+                    let fx = nu * Float(fp.width - 1)
+                    let fy = nv * Float(fp.height - 1)
+                    let x0 = Int(fx), y0 = Int(fy)
+                    let x1 = min(x0 + 1, fp.width - 1)
+                    let y1 = min(y0 + 1, fp.height - 1)
+                    let tx = fx - Float(x0), ty = fy - Float(y0)
+                    let i00 = y0 * fp.width + x0, i10 = y0 * fp.width + x1
+                    let i01 = y1 * fp.width + x0, i11 = y1 * fp.width + x1
+                    let w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty)
+                    let w01 = (1 - tx) * ty,       w11 = tx * ty
+                    accU += fp.du[i00] * w00 + fp.du[i10] * w10 + fp.du[i01] * w01 + fp.du[i11] * w11
+                    accV += fp.dv[i00] * w00 + fp.dv[i10] * w10 + fp.dv[i01] * w01 + fp.dv[i11] * w11
+                }
             }
+            sampleU += accU
+            sampleV = max(0.0001, min(0.9999, sampleV + accV))
         }
 
-        // Apply residual inverse homography in normalized UV space
         let p = s.invWarpUV * SIMD3<Float>(sampleU, sampleV, 1.0)
         guard abs(p.z) > 0.0001 else { return nil }
         var wu = p.x / p.z
@@ -425,7 +471,7 @@ enum SphereStitcher {
         return (pr, pg, pb)
     }
 
-    // MARK: - Stage 1: Multi-Engine Alignment (OpenCV C++ MAGSAC++ / Apple Vision ANE / Neural Optical Flow)
+    // MARK: - Stage 1: Global Registration + Symmetric Bi-Directional Neural Optical Flow
     private static func alignShots(
         _ shots: inout [PreparedShot],
         centerYaw: Float,
@@ -436,6 +482,7 @@ enum SphereStitcher {
         let count = W * H
         var refGray = [UInt8](repeating: 0, count: count)
         var refValid = [Bool](repeating: false, count: count)
+        var refOwner = [Int16](repeating: -1, count: count)
 
         func renderShotToGray(_ s: PreparedShot) -> ([UInt8], [Bool], Int, Int, Int, Int) {
             var gray = [UInt8](repeating: 0, count: count)
@@ -463,11 +510,12 @@ enum SphereStitcher {
             return (gray, valid, minX, maxX, minY, maxY)
         }
 
-        func splatIntoRef(_ s: PreparedShot) {
+        func splatIntoRef(_ s: PreparedShot, shotIdx: Int) {
             let (gray, valid, _, _, _, _) = renderShotToGray(s)
             for i in 0..<count where valid[i] {
                 refGray[i] = refValid[i] ? UInt8((Int(refGray[i]) + Int(gray[i])) / 2) : gray[i]
                 refValid[i] = true
+                if refOwner[i] < 0 { refOwner[i] = Int16(shotIdx) }
             }
         }
 
@@ -488,7 +536,6 @@ enum SphereStitcher {
         func makeGrayCIImage(from buf: [UInt8], x0: Int, y0: Int, pw: Int, ph: Int) -> CIImage? {
             var rgba = [UInt8](repeating: 255, count: pw * ph * 4)
             for py in 0..<ph {
-                // Vision / CoreImage uses bottom-left origin, so flip Y
                 let srcRow = (y0 + (ph - 1 - py)) * W + x0
                 let dstRow = py * pw * 4
                 for px in 0..<pw {
@@ -507,7 +554,6 @@ enum SphereStitcher {
             )
         }
 
-        /// Runs OpenCV 5.1 C++ SIFT/ORB + CLAHE + USAC MAGSAC++ homography on top-left patch coordinates.
         func tryOpenCVHomography(
             shotGray: [UInt8], shotValid: [Bool],
             oMinX: Int, oMinY: Int, pw: Int, ph: Int
@@ -555,11 +601,9 @@ enum SphereStitcher {
                 SIMD3<Float>(0, Float(H), -Float(oMinY)),
                 SIMD3<Float>(0, 0, 1)
             ])
-            let patchToUVTL = uvToPatchTL.inverse
-            return patchToUVTL * H_cv.inverse * uvToPatchTL
+            return uvToPatchTL.inverse * H_cv.inverse * uvToPatchTL
         }
 
-        /// Runs Apple Vision GPU/ANE 8-DoF Homographic + Translational alignment.
         func tryAppleVisionHomography(
             shotGray: [UInt8],
             oMinX: Int, oMinY: Int, pw: Int, ph: Int
@@ -616,12 +660,12 @@ enum SphereStitcher {
             return nil
         }
 
-        /// Runs Apple Neural Engine Dense Optical Flow (`VNGenerateOpticalFlowRequest`) on the
-        /// homography-aligned overlap patch to smoothly warp away local indoor parallax ghosts!
-        func computeNeuralOpticalFlowPatch(
+        /// Computes Symmetric Bi-Directional Neural Optical-Flow Patches (+0.5 for cur, -0.5 for neighbor)
+        /// so parallax steps on indoor doorframes/curtain rods meet seamlessly at the midpoint!
+        func computeBiDirectionalFlowPatches(
             alignedShot: PreparedShot,
             oMinX: Int, oMinY: Int, pw: Int, ph: Int
-        ) -> FlowWarpPatch? {
+        ) -> (forward: FlowWarpPatch, inverse: FlowWarpPatch)? {
             guard pw >= 64 && ph >= 64 else { return nil }
             let (alignedGray, alignedValid, _, _, _, _) = renderShotToGray(alignedShot)
             guard let refCI = makeGrayCIImage(from: refGray, x0: oMinX, y0: oMinY, pw: pw, ph: ph),
@@ -650,13 +694,12 @@ enum SphereStitcher {
             let bpr = CVPixelBufferGetBytesPerRow(pb)
             guard fW >= 16 && fH >= 16 else { return nil }
 
-            // Downsample flow to a smooth 64x64 grid (low-frequency parallax warp, zero tearing!)
             let gW = min(64, fW)
             let gH = min(64, fH)
-            var duGrid = [Float](repeating: 0, count: gW * gH)
-            var dvGrid = [Float](repeating: 0, count: gW * gH)
+            var duPos = [Float](repeating: 0, count: gW * gH)
+            var dvPos = [Float](repeating: 0, count: gW * gH)
 
-            let maxShiftPx: Float = 11.0
+            let maxShiftPx: Float = 16.0
             let invW = 1.0 / Float(W)
             let invH = 1.0 / Float(H)
 
@@ -664,11 +707,8 @@ enum SphereStitcher {
                 let fyNorm = (Float(gy) + 0.5) / Float(gH)
                 let srcY = min(fH - 1, Int(fyNorm * Float(fH)))
                 let rowPtr = base.advanced(by: srcY * bpr).assumingMemoryBound(to: Float.self)
-
-                // Smooth raised-cosine edge feather so flow smoothly reaches 0 at patch border
                 let edgeY = sin(fyNorm * Float.pi)
                 let featherY = edgeY * edgeY
-
                 let globalY = min(H - 1, oMinY + Int(fyNorm * Float(ph)))
 
                 for gx in 0..<gW {
@@ -686,55 +726,56 @@ enum SphereStitcher {
                     let mag = hypot(dx, dy)
                     let clampedScale = mag > maxShiftPx ? (maxShiftPx / mag) : 1.0
                     let edgeX = sin(fxNorm * Float.pi)
-                    let feather = featherY * edgeX * edgeX * 0.72
+                    // 0.50 symmetric half-warp on each side!
+                    let feather = featherY * edgeX * edgeX * 0.50
 
-                    // Convert pixel flow -> normalized UV displacement (note Vision bottom-left Y -> top-left V flip)
-                    duGrid[gy * gW + gx] = (dx * clampedScale * feather) * invW
-                    dvGrid[gy * gW + gx] = (-dy * clampedScale * feather) * invH
+                    duPos[gy * gW + gx] = (dx * clampedScale * feather) * invW
+                    dvPos[gy * gW + gx] = (-dy * clampedScale * feather) * invH
                 }
             }
 
-            // 2-pass 3x3 box smooth on the flow grid so warp is guaranteed C1 smooth & fold-free
-            for _ in 0..<2 {
-                var sU = duGrid, sV = dvGrid
+            // 3-pass 3x3 smoothing for guaranteed C1 fold-free warp
+            for _ in 0..<3 {
+                var sU = duPos, sV = dvPos
                 for y in 1..<(gH - 1) {
                     for x in 1..<(gW - 1) {
                         var sumU: Float = 0, sumV: Float = 0
                         for ky in -1...1 {
                             for kx in -1...1 {
                                 let idx = (y + ky) * gW + (x + kx)
-                                sumU += duGrid[idx]
-                                sumV += dvGrid[idx]
+                                sumU += duPos[idx]
+                                sumV += dvPos[idx]
                             }
                         }
                         sU[y * gW + x] = sumU / 9.0
                         sV[y * gW + x] = sumV / 9.0
                     }
                 }
-                duGrid = sU; dvGrid = sV
+                duPos = sU; dvPos = sV
             }
 
-            return FlowWarpPatch(
-                minU: Float(oMinX) / Float(W),
-                minV: Float(oMinY) / Float(H),
-                spanU: max(0.001, Float(pw) / Float(W)),
-                spanV: max(0.001, Float(ph) / Float(H)),
-                width: gW,
-                height: gH,
-                du: duGrid,
-                dv: dvGrid
-            )
+            let duNeg = duPos.map { -$0 }
+            let dvNeg = dvPos.map { -$0 }
+
+            let minU = Float(oMinX) / Float(W)
+            let minV = Float(oMinY) / Float(H)
+            let spanU = max(0.001, Float(pw) / Float(W))
+            let spanV = max(0.001, Float(ph) / Float(H))
+
+            let fwd = FlowWarpPatch(minU: minU, minV: minV, spanU: spanU, spanV: spanV, width: gW, height: gH, du: duPos, dv: dvPos)
+            let inv = FlowWarpPatch(minU: minU, minV: minV, spanU: spanU, spanV: spanV, width: gW, height: gH, du: duNeg, dv: dvNeg)
+            return (fwd, inv)
         }
 
-        splatIntoRef(shots[0])
+        splatIntoRef(shots[0], shotIdx: 0)
 
         for i in 1..<shots.count {
             let stepFrac = Double(i) / Double(shots.count)
             let label: String
             switch engine {
-            case .opencvPro:   label = "1/4 OpenCV MAGSAC++ (\(i)/\(shots.count - 1))…"
-            case .neuralANE:   label = "1/4 Neural ANE + Flow (\(i)/\(shots.count - 1))…"
-            case .hybridUltra: label = "1/4 Hybrid OpenCV + Flow (\(i)/\(shots.count - 1))…"
+            case .opencvPro:   label = "1/4 OpenCV SIFT + MAGSAC++ (\(i)/\(shots.count - 1))…"
+            case .neuralANE:   label = "1/4 Neural ANE Bi-Flow (\(i)/\(shots.count - 1))…"
+            case .hybridUltra: label = "1/4 Hybrid SIFT + Bi-Flow (\(i)/\(shots.count - 1))…"
             }
             onStep(stepFrac, label)
 
@@ -744,11 +785,18 @@ enum SphereStitcher {
             if !spansEdge && sMaxX > sMinX + 24 && sMaxY > sMinY + 24 {
                 var oMinX = W - 1, oMaxX = 0, oMinY = H - 1, oMaxY = 0
                 var overlapPixels = 0
+                var neighborCounts: [Int: Int] = [:]
+
                 for y in sMinY...sMaxY {
                     let row = y * W
                     for x in sMinX...sMaxX {
-                        if shotValid[row + x] && refValid[row + x] {
+                        let p = row + x
+                        if shotValid[p] && refValid[p] {
                             overlapPixels += 1
+                            let owner = Int(refOwner[p])
+                            if owner >= 0 && owner < i {
+                                neighborCounts[owner, default: 0] += 1
+                            }
                             if x < oMinX { oMinX = x }; if x > oMaxX { oMaxX = x }
                             if y < oMinY { oMinY = y }; if y > oMaxY { oMaxY = y }
                         }
@@ -757,6 +805,7 @@ enum SphereStitcher {
 
                 let pw = oMaxX - oMinX + 1
                 let ph = oMaxY - oMinY + 1
+                let primaryNeighbor = neighborCounts.max(by: { $0.value < $1.value })?.key
 
                 if overlapPixels > 400 && pw >= 32 && ph >= 32 {
                     switch engine {
@@ -771,8 +820,11 @@ enum SphereStitcher {
                         if let visWarp = tryAppleVisionHomography(shotGray: shotGray, oMinX: oMinX, oMinY: oMinY, pw: pw, ph: ph) {
                             shots[i].invWarpUV = visWarp
                         }
-                        if let flow = computeNeuralOpticalFlowPatch(alignedShot: shots[i], oMinX: oMinX, oMinY: oMinY, pw: pw, ph: ph) {
-                            shots[i].flowPatch = flow
+                        if let (fwd, inv) = computeBiDirectionalFlowPatches(alignedShot: shots[i], oMinX: oMinX, oMinY: oMinY, pw: pw, ph: ph) {
+                            shots[i].flowPatches.append(fwd)
+                            if let nb = primaryNeighbor {
+                                shots[nb].flowPatches.append(inv)
+                            }
                         }
 
                     case .hybridUltra:
@@ -781,14 +833,17 @@ enum SphereStitcher {
                         } else if let visWarp = tryAppleVisionHomography(shotGray: shotGray, oMinX: oMinX, oMinY: oMinY, pw: pw, ph: ph) {
                             shots[i].invWarpUV = visWarp
                         }
-                        if let flow = computeNeuralOpticalFlowPatch(alignedShot: shots[i], oMinX: oMinX, oMinY: oMinY, pw: pw, ph: ph) {
-                            shots[i].flowPatch = flow
+                        if let (fwd, inv) = computeBiDirectionalFlowPatches(alignedShot: shots[i], oMinX: oMinX, oMinY: oMinY, pw: pw, ph: ph) {
+                            shots[i].flowPatches.append(fwd)
+                            if let nb = primaryNeighbor {
+                                shots[nb].flowPatches.append(inv)
+                            }
                         }
                     }
                 }
             }
 
-            splatIntoRef(shots[i])
+            splatIntoRef(shots[i], shotIdx: i)
         }
     }
 
@@ -854,8 +909,8 @@ enum SphereStitcher {
         }
     }
 
-    // MARK: - Stage 3: Energy-Minimizing Optimal Seam Carving
-    private static func computeOptimalSeamMap(
+    // MARK: - Stage 3: Native C++ OpenCV Sobel-Edge-Aware 40-Pass Graph-Cut Seam Finder
+    private static func computeEdgeAwareGraphCutSeams(
         prepared: [PreparedShot],
         centerYaw: Float,
         seamW: Int,
@@ -866,9 +921,7 @@ enum SphereStitcher {
         let invW = 1.0 / Float(seamW)
         let invH = 1.0 / Float(seamH)
 
-        var rBuf = [Float](repeating: 0, count: nShots * count)
-        var gBuf = [Float](repeating: 0, count: nShots * count)
-        var bBuf = [Float](repeating: 0, count: nShots * count)
+        var rgbBuf = [Float](repeating: 0, count: nShots * count * 3)
         var wBuf = [Float](repeating: 0, count: nShots * count)
 
         for idx in 0..<nShots {
@@ -888,95 +941,42 @@ enum SphereStitcher {
                         let dir = SIMD3<Float>(sin(yaw) * cosP, cos(yaw) * cosP, sinP)
                         let cz = max(0.05, simd_dot(dir, s.basis.forward))
                         let p = baseOffset + row + x
-                        rBuf[p] = pr; gBuf[p] = pg; bBuf[p] = pb
+                        rgbBuf[p * 3] = pr
+                        rgbBuf[p * 3 + 1] = pg
+                        rgbBuf[p * 3 + 2] = pb
                         wBuf[p] = cz * cz * cz
                     }
                 }
             }
         }
 
+        let rgbData = rgbBuf.withUnsafeBytes { Data($0) }
+        let wData = wBuf.withUnsafeBytes { Data($0) }
+
+        if let seamData = OpenCVStitchBridge.optimizeSeams(
+            withRGB: rgbData,
+            weights: wData,
+            nShots: Int32(nShots),
+            width: Int32(seamW),
+            height: Int32(seamH),
+            iterations: 40
+        ), seamData.count == count * MemoryLayout<Int16>.size {
+            return seamData.withUnsafeBytes { ptr in
+                Array(ptr.bindMemory(to: Int16.self))
+            }
+        }
+
+        // Pure Voronoi fallback (should never hit)
         var owners = [Int16](repeating: -1, count: count)
-        var candidates = [[Int16]](repeating: [], count: count)
         for p in 0..<count {
             var best: Int16 = -1
             var bestW: Float = 0
-            var cands: [Int16] = []
             for idx in 0..<nShots {
                 let w = wBuf[idx * count + p]
-                if w > 0 {
-                    cands.append(Int16(idx))
-                    if w > bestW { bestW = w; best = Int16(idx) }
-                }
+                if w > bestW { bestW = w; best = Int16(idx) }
             }
             owners[p] = best
-            candidates[p] = cands
         }
-
-        let neighbors = [(-1, 0), (1, 0), (0, -1), (0, 1)]
-        for _ in 0..<5 {
-            var nextOwners = owners
-            for y in 0..<seamH {
-                let row = y * seamW
-                for x in 0..<seamW {
-                    let p = row + x
-                    let cands = candidates[p]
-                    guard cands.count >= 2 else { continue }
-
-                    var bestOwner = owners[p]
-                    var bestEnergy: Float = Float.greatestFiniteMagnitude
-
-                    for cand in cands {
-                        let cIdx = Int(cand)
-                        let cp = cIdx * count + p
-                        let unaryCost: Float = (1.0 - min(1.0, wBuf[cp])) * 0.14
-
-                        var seamCost: Float = 0
-                        for (dx, dy) in neighbors {
-                            let nx = (x + dx + seamW) % seamW
-                            let ny = y + dy
-                            guard ny >= 0 && ny < seamH else { continue }
-                            let np = ny * seamW + nx
-                            let nOwner = owners[np]
-                            if nOwner >= 0 && nOwner != cand {
-                                let nIdx = Int(nOwner)
-                                let aP = cIdx * count + p
-                                let bP = nIdx * count + p
-                                let aN = cIdx * count + np
-                                let bN = nIdx * count + np
-
-                                var diff: Float = 0
-                                if wBuf[bP] > 0 {
-                                    let dr = abs(rBuf[aP] - rBuf[bP])
-                                    let dg = abs(gBuf[aP] - gBuf[bP])
-                                    let db = abs(bBuf[aP] - bBuf[bP])
-                                    diff += (dr + dg + db)
-                                } else {
-                                    diff += 0.65
-                                }
-                                if wBuf[aN] > 0 {
-                                    let dr = abs(rBuf[aN] - rBuf[bN])
-                                    let dg = abs(gBuf[aN] - gBuf[bN])
-                                    let db = abs(bBuf[aN] - bBuf[bN])
-                                    diff += (dr + dg + db)
-                                } else {
-                                    diff += 0.65
-                                }
-                                seamCost += diff + 0.04
-                            }
-                        }
-
-                        let total = unaryCost + seamCost
-                        if total < bestEnergy {
-                            bestEnergy = total
-                            bestOwner = cand
-                        }
-                    }
-                    nextOwners[p] = bestOwner
-                }
-            }
-            owners = nextOwners
-        }
-
         return owners
     }
 

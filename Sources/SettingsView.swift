@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
@@ -30,7 +31,55 @@ struct SettingsView: View {
                             }
                         }
 
-                        // SECTION 2: Raw Sequence Lab
+                        // SECTION 2: Capture & Background AI Processing
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("CAPTURE & BACKGROUND AI")
+                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.55))
+                                .padding(.horizontal, 4)
+
+                            VStack(spacing: 0) {
+                                Toggle(isOn: $settings.backgroundProcessing) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text("Background AI Processing")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(.white)
+                                        Text("Continues stitching if you switch apps or lock your phone, and notifies you when done.")
+                                            .font(.caption)
+                                            .foregroundStyle(.white.opacity(0.58))
+                                    }
+                                }
+                                .tint(accentGold)
+                                .padding(14)
+                                .onChange(of: settings.backgroundProcessing) { _, enabled in
+                                    if enabled {
+                                        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+                                    }
+                                }
+
+                                Divider().overlay(Color.white.opacity(0.08))
+
+                                Toggle(isOn: $settings.silentShutter) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text("Silent Shutter")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(.white)
+                                        Text("Mutes the camera shutter click sound during auto-capture sequences.")
+                                            .font(.caption)
+                                            .foregroundStyle(.white.opacity(0.58))
+                                    }
+                                }
+                                .tint(accentGold)
+                                .padding(14)
+                            }
+                            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .stroke(Color.white.opacity(0.08), lineWidth: 0.75)
+                            )
+                        }
+
+                        // SECTION 3: Raw Sequence Lab
                         VStack(alignment: .leading, spacing: 10) {
                             Text("RAW SEQUENCE LAB")
                                 .font(.system(size: 11, weight: .bold, design: .monospaced))
@@ -85,12 +134,13 @@ struct SettingsView: View {
 
                         // Footer Info
                         VStack(spacing: 4) {
-                            Text("SphereHDR v5.0.0 (Build 6)")
+                            Text("SphereHDR v6.0.0 (Build 7)")
                                 .font(.caption.weight(.semibold).monospaced())
                                 .foregroundStyle(.white.opacity(0.45))
-                            Text("OpenCV 5.1 C++ · Apple Neural Engine · ISO HDR Gain Map")
+                            Text("6-DoF Nodal Lock · Edge-Aware Graph-Cut · Bi-Directional ANE Flow · 6-Band EDR")
                                 .font(.caption2)
                                 .foregroundStyle(.white.opacity(0.32))
+                                .multilineTextAlignment(.center)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.top, 8)

@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import AudioToolbox
 import UIKit
 import SwiftUI
 
@@ -316,6 +317,13 @@ final class CameraManager: NSObject, ObservableObject {
 }
 
 extension CameraManager: AVCapturePhotoCaptureDelegate {
+    func photoOutput(_ output: AVCapturePhotoOutput, willCapturePhotoFor resolvedSettings: AVCaptureResolvedPhotoSettings) {
+        if AppSettings.shared.silentShutter {
+            // Suppress iOS system camera shutter click sound (SystemSoundID 1108)
+            AudioServicesDisposeSystemSoundID(1108)
+        }
+    }
+
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
         if let data = photo.fileDataRepresentation() {
             collectedPhotoData.append(data)

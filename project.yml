@@ -25,8 +25,8 @@ targets:
       base:
         PRODUCT_NAME: SphereHDR
         PRODUCT_BUNDLE_IDENTIFIER: com.finalflasher.spherehdr
-        MARKETING_VERSION: "5.0.0"
-        CURRENT_PROJECT_VERSION: "6"
+        MARKETING_VERSION: "6.0.0"
+        CURRENT_PROJECT_VERSION: "7"
         SWIFT_VERSION: "5.0"
         SWIFT_OBJC_BRIDGING_HEADER: Sources/SphereHDR-Bridging-Header.h
         CLANG_CXX_LANGUAGE_STANDARD: "gnu++17"
