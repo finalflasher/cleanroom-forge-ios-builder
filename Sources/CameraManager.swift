@@ -405,7 +405,7 @@ extension CameraManager: AVCapturePhotoCaptureDelegate {
         let mode = activeHDRMode
         let isBurstFusion = activeIsBurstFusion
         let completion = activeCompletion
-        let maxDim = AppSettings.shared.captureDetailMode.decodeMaxDimension
+        let maxDim = CGFloat(AppSettings.shared.captureDetailMode.decodeMaxDimension)
         collectedPhotoData = []
         activeCompletion = nil
         activeIsBurstFusion = false
