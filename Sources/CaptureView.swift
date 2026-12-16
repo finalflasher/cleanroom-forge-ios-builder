@@ -29,6 +29,16 @@ struct CaptureView: View {
     @State private var smoothedShake: Float = 0
     @State private var shakeHistory: [CGFloat] = Array(repeating: 0.08, count: 18)
     @State private var graphTickCounter: Int = 0
+    @State private var brainTickCounter: Int = 0
+    @State private var liveBrainDecision = AutonomousDecision(
+        detailMode: .mp24,
+        maxShutterSeconds: 1.0 / 30.0,
+        burstFrames: 2,
+        greenStabilityLimit: 0.080,
+        isShaky: false,
+        badgeText: "AUTO · 🌆 24MP 2×",
+        isNightScene: false
+    )
     @State private var lastTickDate = Date()
     @State private var flashOpacity: Double = 0
 
@@ -163,7 +173,10 @@ struct CaptureView: View {
                         if settings.showTelemetryPill {
                             smartTelemetryPill
                         }
-                        evQuickBadge
+                        HStack(spacing: 6) {
+                            brainModeBadge
+                            evQuickBadge
+                        }
                     }
                     Spacer()
                     if settings.showMiniRadar {
@@ -289,6 +302,54 @@ struct CaptureView: View {
         }
     }
 
+    // MARK: - Autonomous / Hybrid / Manual Camera Brain Badge
+    private var brainModeBadge: some View {
+        let isHybrid = (settings.cameraBrainMode == .hybrid)
+        let isManual = (settings.cameraBrainMode == .manual)
+        return Button {
+            switch settings.cameraBrainMode {
+            case .autonomous:
+                settings.cameraBrainMode = .manual
+                camera.applyResolutionProfile(resolution)
+                showToast("Manual Mode · Follows \(resolution.rawValue) tier & your settings")
+            case .hybrid:
+                settings.cameraBrainMode = .autonomous
+                camera.setEVBias(0.0)
+                autoLockExposure = true
+                hdrMode = settings.enableHDR ? .bracket3 : .standard
+                camera.setFPSMode(.auto)
+                showToast("Autonomous Mode · Full Light + Gyro AI restored")
+            case .manual:
+                settings.cameraBrainMode = .autonomous
+                showToast("Autonomous Mode · Live Light + Gyro AI active")
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: isHybrid ? "sparkles.rectangle.stack.fill" : (isManual ? "slider.horizontal.3" : "brain.head.profile"))
+                    .font(.system(size: 9.5, weight: .bold))
+                Text(liveBrainDecision.badgeText)
+                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(isHybrid ? .black : (isManual ? settings.primaryText : settings.accentForeground))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(
+                isHybrid ? warnAmber : (isManual ? settings.hudGlassBackground : accentGold),
+                in: Capsule()
+            )
+            .overlay(Capsule().stroke(settings.tonalBorder, lineWidth: 0.8))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func promoteToHybridIfAutonomous(_ reason: String) {
+        if settings.cameraBrainMode == .autonomous {
+            settings.cameraBrainMode = .hybrid
+            showToast("Hybrid Mode · Adapted around \(reason)")
+        }
+    }
+
     // MARK: - Manual EV Quick Badge & Expandable Slider
     private var evQuickBadge: some View {
         Button {
@@ -327,7 +388,11 @@ struct CaptureView: View {
             Slider(
                 value: Binding(
                     get: { Double(camera.evBias) },
-                    set: { camera.setEVBias(Float($0)) }
+                    set: {
+                        let v = Float($0)
+                        camera.setEVBias(v)
+                        if abs(v) > 0.05 { promoteToHybridIfAutonomous(String(format: "EV %+.1f", v)) }
+                    }
                 ),
                 in: -2.0...2.0,
                 step: 0.1
@@ -638,7 +703,7 @@ struct CaptureView: View {
                             if let idx = all.firstIndex(of: camera.fpsMode) {
                                 let next = all[(idx + 1) % all.count]
                                 camera.setFPSMode(next)
-                                showToast("Preview · \(next.label)")
+                                if settings.cameraBrainMode == .autonomous && next != .auto { promoteToHybridIfAutonomous(next.label) } else { showToast("Preview · \(next.label)") }
                             }
                         } label: {
                             Text(camera.fpsMode == .auto ? "AUTO" : "\(camera.fpsMode.rawValue)p")
@@ -659,7 +724,7 @@ struct CaptureView: View {
                             } else if !shots.isEmpty {
                                 camera.setExposureAndWBLock(true)
                             }
-                            showToast(autoLockExposure ? "AE/AWB Lock On" : "AE/AWB Lock Off")
+                            if settings.cameraBrainMode == .autonomous { promoteToHybridIfAutonomous("AE Lock") } else { showToast(autoLockExposure ? "AE/AWB Lock On" : "AE/AWB Lock Off") }
                         } label: {
                             HStack(spacing: 5) {
                                 Image(systemName: autoLockExposure ? "lock.fill" : "lock.open")
@@ -748,7 +813,7 @@ struct CaptureView: View {
                         if let idx = all.firstIndex(of: camera.fpsMode) {
                             let next = all[(idx + 1) % all.count]
                             camera.setFPSMode(next)
-                            showToast("Preview · \(next.label)")
+                            if settings.cameraBrainMode == .autonomous && next != .auto { promoteToHybridIfAutonomous(next.label) } else { showToast("Preview · \(next.label)") }
                         }
                     } label: {
                         Text(camera.fpsMode == .auto ? "AUTO" : "\(camera.fpsMode.rawValue)p")
@@ -767,7 +832,7 @@ struct CaptureView: View {
                         } else if !shots.isEmpty {
                             camera.setExposureAndWBLock(true)
                         }
-                        showToast(autoLockExposure ? "AE/AWB Lock On" : "AE/AWB Lock Off")
+                        if settings.cameraBrainMode == .autonomous { promoteToHybridIfAutonomous("AE Lock") } else { showToast(autoLockExposure ? "AE/AWB Lock On" : "AE/AWB Lock Off") }
                     } label: {
                         Image(systemName: autoLockExposure ? "lock.fill" : "lock.open")
                             .font(.system(size: iconSize, weight: .semibold))
@@ -1008,7 +1073,25 @@ struct CaptureView: View {
             shakeHistory.removeFirst()
             shakeHistory.append(norm)
         }
-        let resPlan = resolution.capturePlan(angularSpeed: smoothedShake)
+        brainTickCounter += 1
+        if brainTickCounter >= 18 {
+            brainTickCounter = 0
+            let decision = AutonomousDecision.evaluate(
+                brainMode: settings.cameraBrainMode,
+                iso: camera.currentISO,
+                shutterSeconds: camera.exposureDurationSeconds,
+                shake: smoothedShake,
+                resolution: resolution,
+                evBias: camera.evBias
+            )
+            if decision != liveBrainDecision {
+                liveBrainDecision = decision
+            }
+            if settings.cameraBrainMode != .manual {
+                camera.applyAutonomousDecision(decision)
+            }
+        }
+        let resPlan = (burstFrames: liveBrainDecision.burstFrames, isShaky: liveBrainDecision.isShaky)
 
         let hasBlockingModal = (jobManager.currentJob != nil && !(jobManager.currentJob?.isMinimized ?? true))
         guard !camera.isCapturing, !hasBlockingModal, !targets.isEmpty else {
@@ -1053,7 +1136,7 @@ struct CaptureView: View {
 
             if settings.dotLockMode == .autoGreen {
                 // Auto mode: strictly wait until stability graph reaches GREEN (matched to 4K/6K/8K tier)
-                let greenLimit = resolution.greenStabilityThreshold
+                let greenLimit = liveBrainDecision.greenStabilityLimit
                 let isGreenStable = (smoothedShake <= greenLimit && motion.angularSpeed <= greenLimit * 1.45)
                 if !isGreenStable {
                     isTooShakyWarning = true

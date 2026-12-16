@@ -80,6 +80,117 @@ enum DotLockMode: String, CaseIterable, Identifiable, Codable {
     var id: String { rawValue }
 }
 
+enum CameraBrainMode: String, CaseIterable, Identifiable, Codable {
+    case autonomous = "AUTO"
+    case hybrid     = "HYBRID"
+    case manual     = "MANUAL"
+
+    var id: String { rawValue }
+}
+
+struct AutonomousDecision: Equatable {
+    let detailMode: CaptureDetailMode
+    let maxShutterSeconds: Double
+    let burstFrames: Int
+    let greenStabilityLimit: Float
+    let isShaky: Bool
+    let badgeText: String
+    let isNightScene: Bool
+
+    static func evaluate(
+        brainMode: CameraBrainMode,
+        iso: Float,
+        shutterSeconds: Double,
+        shake: Float,
+        resolution: OutputResolution,
+        evBias: Float
+    ) -> AutonomousDecision {
+        // Manual mode strictly follows the 4K/6K/8K tier without autonomous overrides
+        if brainMode == .manual {
+            let plan = resolution.capturePlan(angularSpeed: shake)
+            return AutonomousDecision(
+                detailMode: resolution.linkedDetailMode,
+                maxShutterSeconds: resolution.maxShutterDurationSeconds,
+                burstFrames: plan.burstFrames,
+                greenStabilityLimit: resolution.greenStabilityThreshold,
+                isShaky: plan.isShaky,
+                badgeText: "MANUAL · \(resolution.linkedDetailMode.rawValue)",
+                isNightScene: iso > 550
+            )
+        }
+
+        let isDaylight = (iso <= 125 && shutterSeconds <= 1.0 / 120.0)
+        let isNight = (iso > 550 || shutterSeconds > 1.0 / 20.0)
+        let isFastMove = (shake > 0.13)
+        let isSteady = (shake <= 0.065)
+        let prefix = (brainMode == .hybrid) ? "HYBRID" : "AUTO"
+
+        // Hybrid adapts extra fusion / binning when user pushes positive EV in dim light
+        let hybridBrightBoost = (brainMode == .hybrid && evBias > 0.35)
+
+        if isDaylight && !hybridBrightBoost {
+            // Abundant light: fast shutter already freezes motion -> full 48MP detail even handheld!
+            return AutonomousDecision(
+                detailMode: .mp48,
+                maxShutterSeconds: 1.0 / 120.0,
+                burstFrames: isSteady ? 2 : 1,
+                greenStabilityLimit: 0.125,
+                isShaky: shake > 0.22,
+                badgeText: "\(prefix) · ☀️ 48MP",
+                isNightScene: false
+            )
+        } else if isNight {
+            // Night/Dark: iPhone 12MP Quad-Pixel Binning captures 4x more light per pixel!
+            if isFastMove {
+                return AutonomousDecision(
+                    detailMode: .mp12,
+                    maxShutterSeconds: 1.0 / 25.0,
+                    burstFrames: 2,
+                    greenStabilityLimit: 0.095,
+                    isShaky: true,
+                    badgeText: "\(prefix) · 🌙 12MP 2×",
+                    isNightScene: true
+                )
+            } else {
+                return AutonomousDecision(
+                    detailMode: .mp12,
+                    maxShutterSeconds: isSteady ? (1.0 / 6.0) : (1.0 / 12.0),
+                    burstFrames: 4,
+                    greenStabilityLimit: 0.060,
+                    isShaky: false,
+                    badgeText: "\(prefix) · 🌙 12MP 4×",
+                    isNightScene: true
+                )
+            }
+        } else {
+            // Indoor / Evening / Golden Hour
+            if isFastMove {
+                return AutonomousDecision(
+                    detailMode: .mp12,
+                    maxShutterSeconds: 1.0 / 60.0,
+                    burstFrames: hybridBrightBoost ? 2 : 1,
+                    greenStabilityLimit: 0.105,
+                    isShaky: true,
+                    badgeText: "\(prefix) · ⚡ 12MP",
+                    isNightScene: false
+                )
+            } else {
+                let mp: CaptureDetailMode = hybridBrightBoost ? .mp12 : .mp24
+                let burst = (isSteady || hybridBrightBoost) ? 3 : 2
+                return AutonomousDecision(
+                    detailMode: mp,
+                    maxShutterSeconds: 1.0 / 30.0,
+                    burstFrames: burst,
+                    greenStabilityLimit: 0.080,
+                    isShaky: false,
+                    badgeText: "\(prefix) · 🌆 \(mp.rawValue) \(burst)×",
+                    isNightScene: false
+                )
+            }
+        }
+    }
+}
+
 enum CaptureDetailMode: String, CaseIterable, Identifiable, Codable {
     case mp12 = "12MP"
     case mp24 = "24MP"
@@ -226,6 +337,9 @@ final class AppSettings: ObservableObject {
     @AppStorage("spherehdr_dot_lock_duration") var dotLockDuration: Double = 1.2 {
         willSet { objectWillChange.send() }
     }
+    @AppStorage("spherehdr_camera_brain_mode") var cameraBrainModeRaw: String = CameraBrainMode.autonomous.rawValue {
+        willSet { objectWillChange.send() }
+    }
 
     var engine: StitchingEngine { .opencvAutoStitch }
 
@@ -247,6 +361,11 @@ final class AppSettings: ObservableObject {
     var dotLockMode: DotLockMode {
         get { DotLockMode(rawValue: dotLockModeRaw) ?? .autoGreen }
         set { dotLockModeRaw = newValue.rawValue }
+    }
+
+    var cameraBrainMode: CameraBrainMode {
+        get { CameraBrainMode(rawValue: cameraBrainModeRaw) ?? .autonomous }
+        set { cameraBrainModeRaw = newValue.rawValue }
     }
 
     // MARK: - Material You Full-App Dynamic Tonal Palette

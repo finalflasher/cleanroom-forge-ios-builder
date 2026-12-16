@@ -349,30 +349,52 @@ enum HDRProcessor {
         var hdrRGBA = [Float](repeating: 1.0, count: count * 4)
         var sdrRGBA = [Float](repeating: 1.0, count: count * 4)
 
+        // Project Indigo / GCam HDR+ Natural Filmic Tone Mapping + True >1.0..6.0 Specular EDR Pop!
         buffer.rgb.withUnsafeBufferPointer { src in
             for i in 0..<count {
                 let s = i * 3
                 let d = i * 4
-                let r = max(0, src[s])
-                let g = max(0, src[s + 1])
-                let b = max(0, src[s + 2])
+                let r0 = max(0, src[s])
+                let g0 = max(0, src[s + 1])
+                let b0 = max(0, src[s + 2])
 
-                hdrRGBA[d]     = r
-                hdrRGBA[d + 1] = g
-                hdrRGBA[d + 2] = b
+                let lum = 0.2126 * r0 + 0.7152 * g0 + 0.0722 * b0
+
+                // 1) Natural Photographic Shadow-Depth & Midtone Micro-Contrast (Indigo look: rich blacks, zero washed-out haze)
+                var contrastGain: Float = 1.0
+                if lum > 0.001 && lum < 0.75 {
+                    let shadowAnchor = powf(max(0.0001, lum / 0.18), 1.07) * 0.18
+                    contrastGain = (lum * 0.55 + shadowAnchor * 0.45) / lum
+                }
+
+                // 2) True EDR HDR Layer: Preserves real >1.0..6.0 linear Display P3 headroom + natural specular brilliance
+                var hr = r0 * contrastGain
+                var hg = g0 * contrastGain
+                var hb = b0 * contrastGain
+                let hLum = 0.2126 * hr + 0.7152 * hg + 0.0722 * hb
+                if buffer.isEDR && hLum > 0.78 {
+                    let t = min(1.0, (hLum - 0.78) / 1.4)
+                    let edrLift = 1.0 + 0.85 * t * t
+                    hr = min(6.0, hr * edrLift)
+                    hg = min(6.0, hg * edrLift)
+                    hb = min(6.0, hb * edrLift)
+                }
+                hdrRGBA[d]     = hr
+                hdrRGBA[d + 1] = hg
+                hdrRGBA[d + 2] = hb
                 hdrRGBA[d + 3] = 1.0
 
-                let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
-                if lum > 0.82 {
-                    let mappedLum = 0.82 + 0.18 * (1.0 - exp(-(lum - 0.82) * 1.6))
-                    let scale = mappedLum / max(0.0001, lum)
-                    sdrRGBA[d]     = min(1.0, r * scale)
-                    sdrRGBA[d + 1] = min(1.0, g * scale)
-                    sdrRGBA[d + 2] = min(1.0, b * scale)
+                // 3) Filmic SDR Base Layer: Soft shoulder roll-off above 0.62 so SDR looks natural & creates strong Gain Map delta!
+                if hLum > 0.62 {
+                    let mappedLum = 0.62 + 0.36 * (1.0 - exp(-(hLum - 0.62) * 1.15))
+                    let scale = mappedLum / max(0.0001, hLum)
+                    sdrRGBA[d]     = min(1.0, hr * scale)
+                    sdrRGBA[d + 1] = min(1.0, hg * scale)
+                    sdrRGBA[d + 2] = min(1.0, hb * scale)
                 } else {
-                    sdrRGBA[d]     = min(1.0, r)
-                    sdrRGBA[d + 1] = min(1.0, g)
-                    sdrRGBA[d + 2] = min(1.0, b)
+                    sdrRGBA[d]     = min(1.0, hr)
+                    sdrRGBA[d + 1] = min(1.0, hg)
+                    sdrRGBA[d + 2] = min(1.0, hb)
                 }
                 sdrRGBA[d + 3] = 1.0
             }

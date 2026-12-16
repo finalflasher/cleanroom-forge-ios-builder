@@ -7,50 +7,8 @@ import ImageIO
 import UniformTypeIdentifiers
 
 enum GPanoMetadataWriter {
-    /// Losslessly injects standard EXIF GPS coordinates into JPEG data (preserves Apple ISO HDR Gain Map intact).
-    static func embedEXIFGPS(jpegData: Data, location: CLLocation?) -> Data {
-        guard let loc = location,
-              let src = CGImageSourceCreateWithData(jpegData as CFData, nil) else {
-            return jpegData
-        }
-        let outData = NSMutableData()
-        guard let dest = CGImageDestinationCreateWithData(outData, UTType.jpeg.identifier as CFString, 1, nil) else {
-            return jpegData
-        }
-
-        let lat = loc.coordinate.latitude
-        let lon = loc.coordinate.longitude
-        let alt = loc.altitude
-
-        let timeFmt = DateFormatter()
-        timeFmt.timeZone = TimeZone(abbreviation: "UTC")
-        timeFmt.dateFormat = "HH:mm:ss.SS"
-
-        let dateFmt = DateFormatter()
-        dateFmt.timeZone = TimeZone(abbreviation: "UTC")
-        dateFmt.dateFormat = "yyyy:MM:dd"
-
-        let gpsDict: [CFString: Any] = [
-            kCGImagePropertyGPSLatitude: abs(lat),
-            kCGImagePropertyGPSLatitudeRef: lat >= 0 ? "N" : "S",
-            kCGImagePropertyGPSLongitude: abs(lon),
-            kCGImagePropertyGPSLongitudeRef: lon >= 0 ? "E" : "W",
-            kCGImagePropertyGPSAltitude: abs(alt),
-            kCGImagePropertyGPSAltitudeRef: alt >= 0 ? 0 : 1,
-            kCGImagePropertyGPSTimeStamp: timeFmt.string(from: loc.timestamp),
-            kCGImagePropertyGPSDateStamp: dateFmt.string(from: loc.timestamp)
-        ]
-
-        let metaProps: [CFString: Any] = [
-            kCGImagePropertyGPSDictionary: gpsDict
-        ]
-
-        if CGImageDestinationCopyImageSource(dest, src, metaProps as CFDictionary, nil) {
-            return outData as Data
-        }
-        return jpegData
-    }
-
+    /// Injects Google PhotoSphere GPano 360° XMP metadata WITHOUT breaking Apple's iOS 18 ISO HDR Gain Map!
+    /// Merges GPano directly into CoreImage's existing APP1 XMP packet (preserving hdrgm + GContainer + MPF offsets).
     static func embedGPanoXMP(
         jpegData: Data,
         width: Int,
@@ -58,25 +16,20 @@ enum GPanoMetadataWriter {
         headingDegrees: Double = 0.0,
         pitchDegrees: Double = 0.0,
         rollDegrees: Double = 0.0,
-        engineName: String = "SphereHDR iOS",
+        engineName: String = "SphereHDR Indigo EDR",
         location: CLLocation? = nil
     ) -> Data {
-        // GPS is already embedded inside CoreImage jpegRepresentation so Apple's ISO HDR Gain Map is 100% preserved!
-        let gpsTagged = jpegData
-        guard gpsTagged.count > 4, gpsTagged[0] == 0xFF, gpsTagged[1] == 0xD8 else {
-            return gpsTagged
+        guard jpegData.count > 4, jpegData[0] == 0xFF, jpegData[1] == 0xD8 else {
+            return jpegData
         }
 
         let normHeading = ((headingDegrees.truncatingRemainder(dividingBy: 360.0)) + 360.0).truncatingRemainder(dividingBy: 360.0)
-        let xmpXML = """
-        <?xpacket begin="\u{FEFF}" id="W5M0MpCehiHzreSzNTczkc9d"?>
-        <x:xmpmeta xmlns:x="adobe:ns:meta/">
-          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+        let gpanoDescription = """
             <rdf:Description rdf:about=""
               xmlns:GPano="http://ns.google.com/photos/1.0/panorama/"
               GPano:UsePanoramaViewer="True"
               GPano:ProjectionType="equirectangular"
-              GPano:CaptureSoftware="SphereHDR iOS 11.0"
+              GPano:CaptureSoftware="SphereHDR iOS 11.6"
               GPano:StitchingSoftware="SphereHDR \(engineName)"
               GPano:FullPanoWidthPixels="\(width)"
               GPano:FullPanoHeightPixels="\(height)"
@@ -89,32 +42,104 @@ enum GPanoMetadataWriter {
               GPano:PoseRollDegrees="\(String(format: "%.1f", rollDegrees))"
               GPano:InitialViewHeadingDegrees="0.0"
               GPano:InitialViewPitchDegrees="0.0"/>
+        """
+
+        let xmpSig = Data("http://ns.adobe.com/xap/1.0/\0".utf8)
+        let mpfSig = Data("MPF\0".utf8)
+
+        // Walk JPEG APP segments before SOS (0xDA) to find existing CoreImage XMP and check MPF position
+        var pos = 2
+        var xmpSegStart: Int? = nil
+        var xmpSegEnd: Int? = nil
+        var mpfSegStart: Int? = nil
+        var insertBeforePos: Int = 2
+
+        while pos + 4 <= jpegData.count {
+            guard jpegData[pos] == 0xFF else { break }
+            let marker = jpegData[pos + 1]
+            if marker == 0xDA || marker == 0xD9 { break } // Start of Scan or End of Image
+            if marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7) {
+                pos += 2
+                continue
+            }
+            let segLen = (Int(jpegData[pos + 2]) << 8) | Int(jpegData[pos + 3])
+            guard segLen >= 2, pos + 2 + segLen <= jpegData.count else { break }
+            let payloadStart = pos + 4
+            let segEnd = pos + 2 + segLen
+
+            if marker == 0xE0 || marker == 0xE1 {
+                if marker == 0xE1,
+                   segEnd - payloadStart >= xmpSig.count,
+                   jpegData[payloadStart..<(payloadStart + xmpSig.count)] == xmpSig {
+                    xmpSegStart = pos
+                    xmpSegEnd = segEnd
+                }
+                insertBeforePos = segEnd
+            } else if marker == 0xE2,
+                      segEnd - payloadStart >= mpfSig.count,
+                      jpegData[payloadStart..<(payloadStart + mpfSig.count)] == mpfSig {
+                mpfSegStart = pos
+                break
+            } else if marker < 0xE0 || marker > 0xEF {
+                break
+            }
+            pos = segEnd
+        }
+
+        // Case 1: Merge GPano directly into CoreImage's existing APP1 XMP packet (keeps Apple hdrgm + GContainer 100% intact!)
+        if let xStart = xmpSegStart, let xEnd = xmpSegEnd {
+            let xmlStart = xStart + 4 + xmpSig.count
+            if let existingXML = String(data: jpegData[xmlStart..<xEnd], encoding: .utf8),
+               let closeRange = existingXML.range(of: "</rdf:RDF>", options: .backwards) {
+                var mergedXML = existingXML
+                mergedXML.insert(contentsOf: "\n\(gpanoDescription)\n", at: closeRange.lowerBound)
+                if let mergedBody = mergedXML.data(using: .utf8) {
+                    let newPayload = xmpSig + mergedBody
+                    let newSegLen = newPayload.count + 2
+                    if newSegLen <= 65535 {
+                        var out = Data(capacity: jpegData.count + gpanoDescription.utf8.count + 16)
+                        out.append(jpegData[0..<xStart])
+                        out.append(0xFF)
+                        out.append(0xE1)
+                        out.append(UInt8((newSegLen >> 8) & 0xFF))
+                        out.append(UInt8(newSegLen & 0xFF))
+                        out.append(newPayload)
+                        out.append(jpegData[xEnd..<jpegData.count])
+                        return out
+                    }
+                }
+            }
+        }
+
+        // Case 2: No existing XMP packet (e.g. SDR mode) — insert clean standalone GPano APP1 right after EXIF & BEFORE MPF
+        let standaloneXML = """
+        <?xpacket begin="\u{FEFF}" id="W5M0MpCehiHzreSzNTczkc9d"?>
+        <x:xmpmeta xmlns:x="adobe:ns:meta/">
+          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+        \(gpanoDescription)
           </rdf:RDF>
         </x:xmpmeta>
         <?xpacket end="w"?>
         """
+        guard let body = standaloneXML.data(using: .utf8) else { return jpegData }
+        let payload = xmpSig + body
+        let segLen = payload.count + 2
+        guard segLen <= 65535 else { return jpegData }
 
-        guard let header = "http://ns.adobe.com/xap/1.0/\0".data(using: .utf8),
-              let body = xmpXML.data(using: .utf8) else {
-            return gpsTagged
-        }
-
-        let payload = header + body
-        let segmentLength = payload.count + 2
-        guard segmentLength <= 65535 else { return gpsTagged }
-
-        var app1 = Data()
+        var app1 = Data(capacity: segLen + 2)
         app1.append(0xFF)
         app1.append(0xE1)
-        app1.append(UInt8((segmentLength >> 8) & 0xFF))
-        app1.append(UInt8(segmentLength & 0xFF))
+        app1.append(UInt8((segLen >> 8) & 0xFF))
+        app1.append(UInt8(segLen & 0xFF))
         app1.append(payload)
 
-        var output = Data(capacity: gpsTagged.count + app1.count)
-        output.append(gpsTagged.prefix(2))
-        output.append(app1)
-        output.append(gpsTagged.dropFirst(2))
-        return output
+        // Ensure we always insert BEFORE APP2 MPF so relative MPF offsets never shift!
+        let safeInsert = min(insertBeforePos, mpfSegStart ?? insertBeforePos)
+        var out = Data(capacity: jpegData.count + app1.count)
+        out.append(jpegData[0..<safeInsert])
+        out.append(app1)
+        out.append(jpegData[safeInsert..<jpegData.count])
+        return out
     }
 
     static var spheresDirectory: URL {
@@ -127,25 +152,61 @@ enum GPanoMetadataWriter {
     static func saveLocally(jpegData: Data, width: Int, height: Int, engineTag: String? = nil) -> SavedSphereItem? {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd_HHmmss"
-        let tagPart = engineTag.map { "_\($0)" } ?? ""
-        let filename = "SphereHDR_\(formatter.string(from: Date()))\(tagPart)_\(width)x\(height).jpg"
-        let url = spheresDirectory.appendingPathComponent(filename)
-
+        let tag = engineTag.map { "_\($0)" } ?? ""
+        let filename = "SphereHDR_\(formatter.string(from: Date()))\(tag)_\(width)x\(height).jpg"
+        let fileURL = spheresDirectory.appendingPathComponent(filename)
         do {
-            try jpegData.write(to: url, options: .atomic)
-            return SavedSphereItem(id: filename, url: url, createdAt: Date(), width: width, height: height, engineTag: engineTag)
+            try jpegData.write(to: fileURL, options: .atomic)
+            return SavedSphereItem(
+                id: filename,
+                url: fileURL,
+                createdAt: Date(),
+                width: width,
+                height: height,
+                engineTag: engineTag
+            )
         } catch {
             return nil
         }
     }
 
+    static func loadSavedSpheres() -> [SavedSphereItem] {
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(
+            at: spheresDirectory,
+            includingPropertiesForKeys: [.creationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else { return [] }
+
+        return files
+            .filter { $0.pathExtension.lowercased() == "jpg" || $0.pathExtension.lowercased() == "jpeg" }
+            .compactMap { url -> SavedSphereItem? in
+                let vals = try? url.resourceValues(forKeys: [.creationDateKey])
+                let date = vals?.creationDate ?? Date()
+                return SavedSphereItem(
+                    id: url.lastPathComponent,
+                    url: url,
+                    createdAt: date,
+                    width: 4096,
+                    height: 2048,
+                    engineTag: nil
+                )
+            }
+            .sorted { $0.createdAt > $1.createdAt }
+    }
+
+    /// Loads a saved JPEG back with full Apple ISO HDR Gain Map expanded into EDR Display P3!
     static func loadEDRUIImage(from url: URL) -> UIImage? {
         guard let data = try? Data(contentsOf: url) else { return nil }
-        if let ci = CIImage(data: data, options: [.expandToHDR: true]),
+        if let ci = CIImage(data: data, options: [.applyOrientationProperty: true, .expandToHDR: true]),
            let cg = HDRProcessor.ciContext.createCGImage(ci, from: ci.extent, format: .RGB10, colorSpace: HDRProcessor.hlg2100) {
             return UIImage(cgImage: cg)
         }
         return UIImage(data: data)
+    }
+
+    static func deleteSavedSphere(_ item: SavedSphereItem) {
+        try? FileManager.default.removeItem(at: item.url)
     }
 
     static func saveToPhotosLibrary(jpegData: Data, location: CLLocation? = nil) async -> Bool {
@@ -155,7 +216,9 @@ enum GPanoMetadataWriter {
         return await withCheckedContinuation { cont in
             PHPhotoLibrary.shared().performChanges({
                 let req = PHAssetCreationRequest.forAsset()
-                req.addResource(with: .photo, data: jpegData, options: nil)
+                let opts = PHAssetResourceCreationOptions()
+                opts.uniformTypeIdentifier = UTType.jpeg.identifier
+                req.addResource(with: .photo, data: jpegData, options: opts)
                 if let loc = location {
                     req.location = loc
                 }
@@ -163,40 +226,5 @@ enum GPanoMetadataWriter {
                 cont.resume(returning: success)
             }
         }
-    }
-
-    static func listSavedSpheres() -> [SavedSphereItem] {
-        let fm = FileManager.default
-        guard let urls = try? fm.contentsOfDirectory(
-            at: spheresDirectory,
-            includingPropertiesForKeys: [.creationDateKey],
-            options: [.skipsHiddenFiles]
-        ) else { return [] }
-
-        let knownTags = Set(["AutoStitch", "SuperPoint", "DISK", "VisionEDR", "OpenCV", "Neural", "Hybrid", "Level", "TinyPlanet"])
-
-        return urls
-            .filter { $0.pathExtension.lowercased() == "jpg" }
-            .compactMap { url -> SavedSphereItem? in
-                let values = try? url.resourceValues(forKeys: [.creationDateKey])
-                let date = values?.creationDate ?? Date()
-                let parts = url.deletingPathExtension().lastPathComponent.split(separator: "_")
-                var w = 4096, h = 2048
-                if let dim = parts.last, dim.contains("x") {
-                    let wh = dim.split(separator: "x")
-                    if wh.count == 2, let pw = Int(wh[0]), let ph = Int(wh[1]) {
-                        w = pw; h = ph
-                    }
-                }
-                var tag: String? = nil
-                if parts.count >= 5 {
-                    let candidate = String(parts[3])
-                    if knownTags.contains(candidate) {
-                        tag = candidate
-                    }
-                }
-                return SavedSphereItem(id: url.lastPathComponent, url: url, createdAt: date, width: w, height: h, engineTag: tag)
-            }
-            .sorted { $0.createdAt > $1.createdAt }
     }
 }

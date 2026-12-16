@@ -79,7 +79,7 @@ struct SettingsView: View {
                         resolutionProfilesCard
 
                         // Quick Footer
-                        Text("SphereHDR v11.5.0 · OpenCV AutoStitch · True Apple EDR")
+                        Text("SphereHDR v11.6.0 · OpenCV AutoStitch · True Apple EDR")
                             .font(.caption2.monospaced())
                             .foregroundStyle(settings.secondaryText.opacity(0.75))
                             .frame(maxWidth: .infinity)
@@ -303,6 +303,56 @@ private struct CaptureSettingsPage: View {
             ScrollView {
                 VStack(spacing: 18) {
                     VStack(spacing: 0) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Text("Camera Brain Mode")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(settings.primaryText)
+                                Spacer()
+                                Text(settings.cameraBrainMode.rawValue)
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(settings.accentForeground)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(settings.accentColor, in: Capsule())
+                            }
+
+                            HStack(spacing: 6) {
+                                ForEach(CameraBrainMode.allCases) { mode in
+                                    let selected = settings.cameraBrainMode == mode
+                                    Button {
+                                        withAnimation(.easeInOut(duration: 0.16)) {
+                                            settings.cameraBrainModeRaw = mode.rawValue
+                                        }
+                                    } label: {
+                                        Text(mode.rawValue)
+                                            .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                            .foregroundStyle(selected ? settings.accentForeground : settings.primaryText.opacity(0.85))
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 9)
+                                            .background(
+                                                selected ? settings.accentColor : settings.elevatedSurface,
+                                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+
+                            Text(
+                                settings.cameraBrainMode == .autonomous
+                                    ? "Auto: Dynamically tunes 48MP/24MP/12MP, shutter speed & fusion using live light (ISO) + 100Hz gyro."
+                                    : (settings.cameraBrainMode == .hybrid
+                                        ? "Hybrid: Keeps your manual overrides (EV/AE/FPS) and adapts all other settings around them."
+                                        : "Manual: Full control using your 4K/6K/8K tier and manual controls without automatic changes.")
+                            )
+                            .font(.caption)
+                            .foregroundStyle(settings.secondaryText)
+                        }
+                        .padding(14)
+
+                        Divider().overlay(settings.dividerColor)
+
                         Toggle(isOn: $settings.enableHDR) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("True HDR / EDR Capture")

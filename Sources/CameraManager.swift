@@ -19,6 +19,8 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var activeFPS: Int = 60
     @Published var isExposureLocked = false
     @Published var evBias: Float = 0.0
+    private var lastAppliedDetailMode: CaptureDetailMode?
+    private var lastAppliedMaxShutter: Double = -1
     @Published var hFovRad: Float = 72.0 * .pi / 180.0
     @Published var vFovRad: Float = 92.0 * .pi / 180.0
     @Published var exposureDurationSeconds: Double = 1.0 / 60.0
@@ -135,6 +137,39 @@ final class CameraManager: NSObject, ObservableObject {
                 }
                 cam.unlockForConfiguration()
             } catch { }
+        }
+    }
+
+    /// Lightweight autonomous hardware tuner: only updates sensor MP / shutter cap when the tier actually changes.
+    func applyAutonomousDecision(_ decision: AutonomousDecision) {
+        sessionQueue.async { [weak self] in
+            guard let self = self, let cam = self.currentDevice else { return }
+            let mpChanged = (self.lastAppliedDetailMode != decision.detailMode)
+            let shutterChanged = abs(self.lastAppliedMaxShutter - decision.maxShutterSeconds) > 0.002
+            guard mpChanged || shutterChanged else { return }
+
+            if mpChanged {
+                self.lastAppliedDetailMode = decision.detailMode
+                self.session.beginConfiguration()
+                self.applyMaxPhotoDimensionsLocked(cam: cam, mode: decision.detailMode)
+                self.photoOutput.maxPhotoQualityPrioritization = decision.burstFrames >= 3 ? .quality : (decision.isShaky ? .speed : .balanced)
+                self.session.commitConfiguration()
+            }
+            if shutterChanged {
+                self.lastAppliedMaxShutter = decision.maxShutterSeconds
+                do {
+                    try cam.lockForConfiguration()
+                    let targetMax = CMTime(seconds: decision.maxShutterSeconds, preferredTimescale: 1000)
+                    let minDur = cam.activeFormat.minExposureDuration
+                    let maxDur = cam.activeFormat.maxExposureDuration
+                    if CMTimeCompare(targetMax, minDur) >= 0 && CMTimeCompare(targetMax, maxDur) <= 0 {
+                        cam.activeMaxExposureDuration = targetMax
+                    } else {
+                        cam.activeMaxExposureDuration = .invalid
+                    }
+                    cam.unlockForConfiguration()
+                } catch { }
+            }
         }
     }
 

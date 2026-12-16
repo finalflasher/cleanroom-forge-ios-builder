@@ -158,19 +158,17 @@ enum SphereStitcher {
                         let sg = (Float(bytes[i00 + 1]) * w00 + Float(bytes[i10 + 1]) * w10 + Float(bytes[i01 + 1]) * w01 + Float(bytes[i11 + 1]) * w11) / 255.0
                         let sb = (Float(bytes[i00 + 2]) * w00 + Float(bytes[i10 + 2]) * w10 + Float(bytes[i01 + 2]) * w01 + Float(bytes[i11 + 2]) * w11) / 255.0
 
-                        if sr < 0.008 && sg < 0.008 && sb < 0.008 { continue }
+                        if sr < 0.004 && sg < 0.004 && sb < 0.004 { continue }
 
-                        var lr = powf(sr, 2.2)
-                        var lg = powf(sg, 2.2)
-                        var lb = powf(sb, 2.2)
+                        // Exact inverse of Indigo Log-HDR (k=5.0, maxHDR=6.0):
+                        // Restores 100% of real >1.0..6.0 linear Display P3 specular highlights!
+                        let logDenom: Float = logf(1.0 + 5.0 * 6.0)
+                        var lr = (expf(sr * logDenom) - 1.0) / 5.0
+                        var lg = (expf(sg * logDenom) - 1.0) / 5.0
+                        var lb = (expf(sb * logDenom) - 1.0) / 5.0
 
-                        if isEDR {
-                            let lum = 0.2126 * lr + 0.7152 * lg + 0.0722 * lb
-                            if lum > 0.45 {
-                                let t = min(1.0, (lum - 0.45) / 0.55)
-                                let boost = 1.0 + 1.65 * t * t
-                                lr *= boost; lg *= boost; lb *= boost
-                            }
+                        if !isEDR {
+                            lr = min(1.0, lr); lg = min(1.0, lg); lb = min(1.0, lb)
                         }
 
                         let px = dstRow + offX + dx
@@ -370,22 +368,24 @@ enum SphereStitcher {
         }
     }
 
+    /// Reversible Indigo Log-HDR encoding (k=5.0, maxHDR=6.0 -> +2.6 stops of true EDR headroom preserved through OpenCV!).
     private static func hdrBufferToRGBA8(_ buf: HDRBuffer) -> Data {
         let count = buf.width * buf.height
         var rgba = [UInt8](repeating: 255, count: count * 4)
+        let invLogDenom: Float = 1.0 / logf(1.0 + 5.0 * 6.0)
         buf.rgb.withUnsafeBufferPointer { src in
             for i in 0..<count {
                 let s = i * 3
                 let d = i * 4
-                let r = max(0, src[s])
-                let g = max(0, src[s + 1])
-                let b = max(0, src[s + 2])
-                let tr = r / (1.0 + 0.35 * r)
-                let tg = g / (1.0 + 0.35 * g)
-                let tb = b / (1.0 + 0.35 * b)
-                rgba[d]     = UInt8(min(255.0, powf(min(1.0, tr), 1.0 / 2.2) * 255.0))
-                rgba[d + 1] = UInt8(min(255.0, powf(min(1.0, tg), 1.0 / 2.2) * 255.0))
-                rgba[d + 2] = UInt8(min(255.0, powf(min(1.0, tb), 1.0 / 2.2) * 255.0))
+                let r = max(0.0, min(6.0, src[s]))
+                let g = max(0.0, min(6.0, src[s + 1]))
+                let b = max(0.0, min(6.0, src[s + 2]))
+                let er = logf(1.0 + 5.0 * r) * invLogDenom
+                let eg = logf(1.0 + 5.0 * g) * invLogDenom
+                let eb = logf(1.0 + 5.0 * b) * invLogDenom
+                rgba[d]     = UInt8(max(0.0, min(255.0, roundf(er * 255.0))))
+                rgba[d + 1] = UInt8(max(0.0, min(255.0, roundf(eg * 255.0))))
+                rgba[d + 2] = UInt8(max(0.0, min(255.0, roundf(eb * 255.0))))
                 rgba[d + 3] = 255
             }
         }
