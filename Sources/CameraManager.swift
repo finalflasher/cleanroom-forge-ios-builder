@@ -103,6 +103,12 @@ final class CameraManager: NSObject, ObservableObject {
             }
 
             do {
+                try cam.lockForConfiguration()
+                if cam.isGeometricDistortionCorrectionSupported {
+                    cam.isGeometricDistortionCorrectionEnabled = true
+                }
+                cam.unlockForConfiguration()
+
                 let input = try AVCaptureDeviceInput(device: cam)
                 if self.session.canAddInput(input) {
                     self.session.addInput(input)
@@ -114,8 +120,14 @@ final class CameraManager: NSObject, ObservableObject {
                     self.photoOutput.maxPhotoQualityPrioritization = .quality
                 }
 
-                // Compute portrait FOV from sensor's long-edge videoFieldOfView (4:3 photo sensor)
-                let longEdgeDeg = max(45.0, min(122.0, cam.activeFormat.videoFieldOfView))
+                // Read exact sensor FOV (long edge of 4:3 sensor = vertical FOV in portrait)
+                let gdcFactor: Float = cam.isGeometricDistortionCorrectionEnabled
+                    ? max(0.82, min(1.0, 1.0 - (cam.activeFormat.geometricDistortionCorrectedVideoFieldOfView > 0 ? 0 : 0)))
+                    : 1.0
+                let rawDeg: Float = cam.activeFormat.geometricDistortionCorrectedVideoFieldOfView > 10
+                    ? cam.activeFormat.geometricDistortionCorrectedVideoFieldOfView
+                    : cam.activeFormat.videoFieldOfView
+                let longEdgeDeg = max(45.0, min(122.0, rawDeg * gdcFactor))
                 let vRad = longEdgeDeg * .pi / 180.0
                 let hRad = 2.0 * atan(tan(vRad * 0.5) * (3.0 / 4.0))
 

@@ -14,8 +14,9 @@ struct CaptureView: View {
     @State private var targets: [SphereTarget] = []
     @State private var shots: [CapturedShot] = []
     @State private var hasInitializedTargets = false
+    @State private var lastThumbnail: UIImage?
 
-    // Auto-capture alignment hold timer (Google Camera PhotoSphere feel)
+    // Auto-capture alignment hold state
     @State private var lockedTargetID: Int?
     @State private var holdProgress: CGFloat = 0
     @State private var lastTickDate = Date()
@@ -30,9 +31,12 @@ struct CaptureView: View {
     @State private var showGallery = false
     @State private var toastText: String?
 
-    private let alignmentTimer = Timer.publish(every: 1.0 / 30.0, on: .main, in: .common).autoconnect()
+    private let alignmentTimer = Timer.publish(every: 1.0 / 60.0, on: .main, in: .common).autoconnect()
     private let hapticLight = UIImpactFeedbackGenerator(style: .light)
-    private let hapticHeavy = UIImpactFeedbackGenerator(style: .medium)
+    private let hapticMedium = UIImpactFeedbackGenerator(style: .medium)
+
+    private let accentGold = Color(red: 1.0, green: 0.84, blue: 0.04)
+    private let targetBlue = Color(red: 0.35, green: 0.78, blue: 0.98)
 
     var capturedCount: Int { shots.count }
     var totalTargets: Int { max(1, targets.count) }
@@ -47,48 +51,66 @@ struct CaptureView: View {
             } else {
                 VStack(spacing: 12) {
                     Image(systemName: "camera.viewfinder")
-                        .font(.system(size: 48))
-                        .foregroundStyle(.cyan)
+                        .font(.system(size: 40, weight: .light))
+                        .foregroundStyle(.white.opacity(0.75))
                     Text(camera.statusError ?? "Requesting Camera Access…")
-                        .foregroundStyle(.white)
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.8))
                         .multilineTextAlignment(.center)
-                        .padding(.horizontal, 32)
+                        .padding(.horizontal, 36)
                 }
             }
 
-            // Live 3D PhotoSphere Guidance Overlay
+            // Subtle top & bottom vignette so minimal white controls always stay legible
+            VStack(spacing: 0) {
+                LinearGradient(
+                    colors: [.black.opacity(0.52), .clear],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 128)
+                Spacer()
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.68)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 210)
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+
+            // 1:1 World-Locked 3D PhotoSphere Guidance Overlay
             GeometryReader { geo in
                 ZStack {
-                    // Floating 3D-projected target dots
                     ForEach(targets) { target in
-                        let proj = motion.project(
+                        let proj = motion.projectToScreen(
                             direction: target.direction,
-                            hFovRad: camera.hFovRad,
+                            screenSize: geo.size,
                             vFovRad: camera.vFovRad
                         )
                         if proj.visible {
-                            let px = proj.x * geo.size.width
-                            let py = proj.y * geo.size.height
-                            let isNearest = (target.id == lockedTargetID) && !target.isCaptured
-
-                            TargetDotView(
+                            let isAligned = (target.id == lockedTargetID) && !target.isCaptured && proj.angleDeg < 4.0
+                            MinimalTargetDot(
                                 isCaptured: target.isCaptured,
-                                isAligned: isNearest && proj.angleDeg < 4.5,
-                                angleDeg: proj.angleDeg
+                                isAligned: isAligned,
+                                accentBlue: targetBlue,
+                                accentGold: accentGold
                             )
-                            .position(x: px, y: py)
+                            .position(proj.point)
                         }
                     }
 
-                    // Horizon level tilt indicator
-                    HorizonLevelIndicator(rollRad: motion.basis.roll)
+                    // Razor-thin true-gravity horizon level
+                    MinimalHorizonBar(rollRad: motion.basis.roll, accentGold: accentGold)
                         .position(x: geo.size.width * 0.5, y: geo.size.height * 0.5)
 
-                    // Center Google-PhotoSphere alignment reticle + hold progress ring
-                    CenterReticleView(
+                    // Minimalist Google-PhotoSphere center reticle + progress arc
+                    MinimalReticleView(
                         progress: holdProgress,
                         isCapturing: camera.isCapturing,
-                        isAligned: lockedTargetID != nil && holdProgress > 0.05
+                        isAligned: lockedTargetID != nil && holdProgress > 0.04,
+                        accentGold: accentGold
                     )
                     .position(x: geo.size.width * 0.5, y: geo.size.height * 0.5)
                 }
@@ -96,104 +118,50 @@ struct CaptureView: View {
             .ignoresSafeArea()
             .allowsHitTesting(false)
 
-            // Subtle shutter flash feedback
+            // Crisp shutter flash
             Color.white
                 .opacity(flashOpacity)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
 
-            // HUD Controls
+            // Ultra-Minimal Pro Camera HUD
             VStack(spacing: 0) {
-                topBar
-                    .padding(.top, 8)
-                    .padding(.horizontal, 14)
-
-                // Status & Mini Radar row
-                HStack(alignment: .top) {
-                    MiniSphereRadar(targets: targets, currentBasis: motion.basis)
-                        .padding(.leading, 16)
-                        .padding(.top, 12)
-
-                    Spacer()
-
-                    VStack(alignment: .trailing, spacing: 6) {
-                        Text("\(capturedCount) / \(totalTargets)")
-                            .font(.system(.caption, design: .monospaced).bold())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(.black.opacity(0.55), in: Capsule())
-
-                        if camera.isCapturing {
-                            Label(hdrMode == .bracket3 ? "HDR 3×" : "Capturing", systemImage: "sparkles")
-                                .font(.caption2.bold())
-                                .foregroundStyle(.black)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(.yellow, in: Capsule())
-                        } else if camera.isExposureLocked {
-                            Label("AE/AWB Lock", systemImage: "lock.fill")
-                                .font(.caption2.bold())
-                                .foregroundStyle(.cyan)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(.black.opacity(0.55), in: Capsule())
-                        }
-                    }
-                    .padding(.trailing, 16)
-                    .padding(.top, 12)
-                }
+                topGlassBar
+                    .padding(.top, 10)
+                    .padding(.horizontal, 16)
 
                 if let toast = toastText {
                     Text(toast)
-                        .font(.caption.weight(.semibold))
+                        .font(.caption.weight(.medium))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                        .background(.black.opacity(0.75), in: Capsule())
-                        .padding(.top, 8)
+                        .padding(.vertical, 6)
+                        .background(.black.opacity(0.6), in: Capsule())
+                        .padding(.top, 10)
                         .transition(.opacity)
                 }
 
                 Spacer()
 
-                // Guidance hint pill
-                Text(guidanceHint)
+                // Minimalist status text (no heavy box)
+                Text(statusLine)
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.9))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 7)
-                    .background(.black.opacity(0.55), in: Capsule())
+                    .foregroundStyle(.white.opacity(0.85))
+                    .shadow(color: .black.opacity(0.6), radius: 4, y: 1)
                     .padding(.bottom, 12)
 
-                // Mode selector strip
-                HStack(spacing: 8) {
-                    ForEach(CaptureMode.allCases) { mode in
-                        Button {
-                            guard shots.isEmpty else {
-                                showToast("Reset session to change mode")
-                                return
-                            }
-                            captureMode = mode
-                            regenerateTargets()
-                        } label: {
-                            Text(mode.rawValue)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(captureMode == mode ? .black : .white.opacity(0.85))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(
-                                    captureMode == mode ? Color.cyan : Color.black.opacity(0.45),
-                                    in: Capsule()
-                                )
-                        }
-                    }
-                }
-                .padding(.bottom, 16)
+                // Apple Camera style lens pill (0.5x | 1x)
+                lensSwitcherPill
+                    .padding(.bottom, 16)
 
-                bottomBar
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 22)
+                // Clean text-only mode strip (SPHERE · HORIZON · WIDE)
+                modeStrip
+                    .padding(.bottom, 18)
+
+                // Bottom Pro Shutter Deck
+                bottomDeck
+                    .padding(.horizontal, 28)
+                    .padding(.bottom, 20)
             }
 
             if isStitching {
@@ -205,14 +173,15 @@ struct CaptureView: View {
             camera.checkPermissionsAndStart()
             motion.start()
             hapticLight.prepare()
-            hapticHeavy.prepare()
+            hapticMedium.prepare()
+            loadLatestThumbnail()
         }
         .onDisappear {
             camera.stop()
             motion.stop()
         }
         .onReceive(alignmentTimer) { now in
-            let dt = CGFloat(min(0.1, now.timeIntervalSince(lastTickDate)))
+            let dt = CGFloat(min(0.05, now.timeIntervalSince(lastTickDate)))
             lastTickDate = now
             handleAlignmentTick(dt: dt)
         }
@@ -221,81 +190,70 @@ struct CaptureView: View {
                 SphereViewer360Sheet(image: img, fileURL: viewerURL)
             }
         }
-        .sheet(isPresented: $showGallery) {
+        .sheet(isPresented: $showGallery, onDismiss: { loadLatestThumbnail() }) {
             GalleryView()
         }
     }
 
-    private var guidanceHint: String {
+    private var statusLine: String {
         if camera.isCapturing {
-            return hdrMode == .bracket3 ? "Hold steady — capturing -2 / 0 / +2 EV HDR…" : "Capturing frame…"
-        }
-        if shots.isEmpty {
-            return "Align the center ring over any blue dot to start"
+            return hdrMode == .bracket3 ? "HOLD STEADY · HDR BRACKET" : "CAPTURING"
         }
         let remaining = targets.filter { !$0.isCaptured }.count
-        if remaining == 0 {
-            return "All targets captured! Tap ✓ to stitch your 360° HDR PhotoSphere"
+        if shots.isEmpty {
+            return "Align center ring with a dot"
         }
-        return "Center on the next blue dot • \(remaining) remaining"
+        if remaining == 0 {
+            return "Sphere complete · Tap Done to stitch"
+        }
+        return "\(capturedCount) of \(totalTargets) captured"
     }
 
-    private var topBar: some View {
-        HStack(spacing: 8) {
-            // HDR Mode cycle button
+    private var topGlassBar: some View {
+        HStack(spacing: 0) {
+            // HDR mode button
             Button {
                 let all = HDRMode.allCases
                 if let idx = all.firstIndex(of: hdrMode) {
                     hdrMode = all[(idx + 1) % all.count]
-                    showToast("\(hdrMode.rawValue): \(hdrMode.subtitle)")
+                    showToast("\(hdrMode.rawValue) · \(hdrMode.subtitle)")
                 }
             } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: hdrMode == .standard ? "camera" : "sparkles")
-                    Text(hdrMode.badgeText)
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(hdrMode == .standard ? Color.white.opacity(0.35) : accentGold)
+                        .frame(width: 6, height: 6)
+                    Text(hdrMode.rawValue)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(hdrMode == .standard ? .white.opacity(0.65) : .white)
                 }
-                .font(.caption.bold())
-                .foregroundStyle(hdrMode == .bracket3 ? .black : .white)
-                .padding(.horizontal, 11)
+                .padding(.horizontal, 12)
                 .padding(.vertical, 7)
-                .background(hdrMode == .bracket3 ? Color.yellow : Color.black.opacity(0.55), in: Capsule())
             }
 
-            // Lens toggle (0.5x Ultra-Wide vs 1x Wide)
-            Button {
-                guard shots.isEmpty else {
-                    showToast("Reset session to switch lens")
-                    return
-                }
-                let next: LensOption = (camera.currentLens == .ultraWide) ? .wide : .ultraWide
-                camera.switchLens(next)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                    regenerateTargets()
-                }
-                showToast("Lens: \(next.rawValue)")
-            } label: {
-                Text(camera.currentLens.rawValue)
-                    .font(.caption.bold())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 7)
-                    .background(.black.opacity(0.55), in: Capsule())
-            }
+            Divider()
+                .frame(height: 14)
+                .overlay(Color.white.opacity(0.2))
 
-            // Resolution toggle (4K vs 6K)
+            // Resolution toggle (4K / 6K)
             Button {
                 resolution = (resolution == .res4K) ? .res6K : .res4K
-                showToast("Output: \(resolution.width)×\(resolution.height)")
+                showToast("Output · \(resolution.width)×\(resolution.height)")
             } label: {
                 Text(resolution.rawValue)
-                    .font(.caption.bold())
-                    .foregroundStyle(.white)
+                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.9))
                     .padding(.horizontal, 11)
                     .padding(.vertical, 7)
-                    .background(.black.opacity(0.55), in: Capsule())
             }
 
             Spacer()
+
+            // Minimal progress pill
+            Text("\(capturedCount)/\(totalTargets)")
+                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.9))
+                .padding(.horizontal, 10)
 
             // AE/AWB Lock toggle
             Button {
@@ -305,113 +263,186 @@ struct CaptureView: View {
                 } else if !shots.isEmpty {
                     camera.setExposureAndWBLock(true)
                 }
-                showToast(autoLockExposure ? "Auto AE/AWB Lock On" : "AE/AWB Lock Off")
+                showToast(autoLockExposure ? "AE/AWB Lock On" : "AE/AWB Lock Off")
             } label: {
-                Image(systemName: autoLockExposure ? "lock.circle.fill" : "lock.open.fill")
-                    .font(.system(size: 16))
-                    .foregroundStyle(autoLockExposure ? .cyan : .white.opacity(0.75))
-                    .frame(width: 34, height: 34)
-                    .background(.black.opacity(0.55), in: Circle())
+                Image(systemName: autoLockExposure ? "lock.fill" : "lock.open")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(autoLockExposure ? accentGold : .white.opacity(0.55))
+                    .frame(width: 30, height: 30)
             }
 
-            // Reset session button
-            if !shots.isEmpty {
+            // Recenter / Reset button
+            Button {
+                resetSession()
+            } label: {
+                Image(systemName: shots.isEmpty ? "scope" : "arrow.counterclockwise")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .frame(width: 30, height: 30)
+            }
+            .padding(.trailing, 4)
+        }
+        .background(.ultraThinMaterial.opacity(0.85), in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.75))
+    }
+
+    private var lensSwitcherPill: some View {
+        HStack(spacing: 4) {
+            ForEach(LensOption.allCases) { lens in
+                let selected = camera.currentLens == lens
                 Button {
-                    resetSession()
+                    guard shots.isEmpty else {
+                        showToast("Reset to switch lens")
+                        return
+                    }
+                    guard !selected else { return }
+                    camera.switchLens(lens)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                        regenerateTargets()
+                    }
                 } label: {
-                    Image(systemName: "arrow.counterclockwise")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 34, height: 34)
-                        .background(.red.opacity(0.75), in: Circle())
+                    Text(lens.rawValue)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(selected ? accentGold : .white.opacity(0.75))
+                        .frame(width: 38, height: 30)
+                        .background(selected ? Color.white.opacity(0.16) : Color.clear, in: Circle())
+                }
+            }
+        }
+        .padding(3)
+        .background(.black.opacity(0.42), in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 0.75))
+    }
+
+    private var modeStrip: some View {
+        HStack(spacing: 24) {
+            ForEach(CaptureMode.allCases) { mode in
+                let selected = captureMode == mode
+                Button {
+                    guard shots.isEmpty else {
+                        showToast("Reset to change mode")
+                        return
+                    }
+                    captureMode = mode
+                    regenerateTargets()
+                } label: {
+                    Text(mode.rawValue)
+                        .font(.system(size: 12, weight: selected ? .bold : .medium))
+                        .tracking(1.1)
+                        .foregroundStyle(selected ? accentGold : .white.opacity(0.55))
                 }
             }
         }
     }
 
-    private var bottomBar: some View {
+    private var bottomDeck: some View {
         HStack {
-            // Gallery Button
+            // Left: Minimal rounded-square Gallery thumbnail
             Button {
                 showGallery = true
             } label: {
-                Image(systemName: "photo.stack.fill")
-                    .font(.system(size: 20))
-                    .foregroundStyle(.white)
-                    .frame(width: 52, height: 52)
-                    .background(.ultraThinMaterial, in: Circle())
+                Group {
+                    if let thumb = lastThumbnail {
+                        Image(uiImage: thumb)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        ZStack {
+                            Color.white.opacity(0.12)
+                            Image(systemName: "photo.on.rectangle")
+                                .font(.system(size: 17, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.85))
+                        }
+                    }
+                }
+                .frame(width: 46, height: 46)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(Color.white.opacity(0.28), lineWidth: 1)
+                )
             }
 
             Spacer()
 
-            // Manual Shutter OR Finish/Stitch Button
-            HStack(spacing: 18) {
-                // Manual capture button
-                Button {
-                    captureCurrentFrame(targetID: nil)
-                } label: {
-                    ZStack {
-                        Circle()
-                            .strokeBorder(.white, lineWidth: 3.5)
-                            .frame(width: 68, height: 68)
-                        Circle()
-                            .fill(camera.isCapturing ? Color.yellow : Color.white)
-                            .frame(width: 54, height: 54)
-                    }
+            // Center: Classic iOS Pro Shutter
+            Button {
+                captureCurrentFrame(targetID: nil)
+            } label: {
+                ZStack {
+                    Circle()
+                        .strokeBorder(.white, lineWidth: 3)
+                        .frame(width: 72, height: 72)
+                    Circle()
+                        .fill(camera.isCapturing ? accentGold : .white)
+                        .frame(width: 58, height: 58)
+                        .scaleEffect(camera.isCapturing ? 0.90 : 1.0)
+                        .animation(.easeOut(duration: 0.12), value: camera.isCapturing)
                 }
-                .disabled(camera.isCapturing || isStitching)
+            }
+            .disabled(camera.isCapturing || isStitching)
 
-                // Finish & Stitch button (enabled once at least 2 shots taken)
-                if shots.count >= 2 {
+            Spacer()
+
+            // Right: Done (Stitch) when >= 2 shots, or Undo when 1 shot
+            if shots.count >= 2 {
+                HStack(spacing: 10) {
+                    Button {
+                        undoLastShot()
+                    } label: {
+                        Image(systemName: "arrow.uturn.backward")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.85))
+                            .frame(width: 38, height: 38)
+                            .background(.white.opacity(0.14), in: Circle())
+                    }
+                    .disabled(camera.isCapturing)
+
                     Button {
                         finishAndStitch()
                     } label: {
                         Image(systemName: "checkmark")
-                            .font(.system(size: 24, weight: .bold))
+                            .font(.system(size: 18, weight: .bold))
                             .foregroundStyle(.black)
-                            .frame(width: 56, height: 56)
-                            .background(.cyan, in: Circle())
-                            .shadow(color: .cyan.opacity(0.5), radius: 10)
+                            .frame(width: 46, height: 46)
+                            .background(accentGold, in: Circle())
                     }
                     .disabled(camera.isCapturing || isStitching)
                 }
+            } else {
+                Button {
+                    undoLastShot()
+                } label: {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(shots.isEmpty ? .white.opacity(0.22) : .white.opacity(0.9))
+                        .frame(width: 46, height: 46)
+                        .background(.white.opacity(shots.isEmpty ? 0.06 : 0.14), in: Circle())
+                }
+                .disabled(shots.isEmpty || camera.isCapturing)
             }
-
-            Spacer()
-
-            // Undo Last Shot Button
-            Button {
-                undoLastShot()
-            } label: {
-                Image(systemName: "arrow.uturn.backward")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(shots.isEmpty ? .white.opacity(0.3) : .white)
-                    .frame(width: 52, height: 52)
-                    .background(.ultraThinMaterial, in: Circle())
-            }
-            .disabled(shots.isEmpty || camera.isCapturing)
         }
     }
 
     private var stitchingOverlay: some View {
         ZStack {
-            Color.black.opacity(0.84).ignoresSafeArea()
-            VStack(spacing: 18) {
+            Color.black.opacity(0.86).ignoresSafeArea()
+            VStack(spacing: 16) {
                 ProgressView(value: stitchProgress)
                     .progressViewStyle(.linear)
-                    .tint(.cyan)
-                    .frame(width: 240)
+                    .tint(accentGold)
+                    .frame(width: 220)
 
-                Text("Stitching 360° HDR PhotoSphere…")
-                    .font(.headline)
+                Text("Stitching 360° HDR Sphere")
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
 
-                Text("\(Int(stitchProgress * 100))% • \(resolution.width)×\(resolution.height) Equirectangular")
+                Text("\(Int(stitchProgress * 100))% · \(resolution.width)×\(resolution.height)")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(.white.opacity(0.6))
             }
-            .padding(28)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
+            .padding(26)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         }
     }
 
@@ -427,19 +458,18 @@ struct CaptureView: View {
             return
         }
 
-        // Find closest uncaptured target
         var bestID: Int?
         var bestAngle: Float = 999
 
         for t in targets where !t.isCaptured {
-            let p = motion.project(direction: t.direction, hFovRad: camera.hFovRad, vFovRad: camera.vFovRad)
-            if p.angleDeg < bestAngle {
-                bestAngle = p.angleDeg
+            let dotVal = max(-1.0, min(1.0, simd_dot(simd_normalize(t.direction), motion.basis.forward)))
+            let angleDeg = acos(dotVal) * 180.0 / .pi
+            if angleDeg < bestAngle {
+                bestAngle = angleDeg
                 bestID = t.id
             }
         }
 
-        // Auto-capture when centered within 3.6° and steady
         let isAligned = bestAngle < 3.6 && motion.angularSpeed < 0.45
         if isAligned, let tid = bestID {
             if lockedTargetID != tid {
@@ -447,14 +477,14 @@ struct CaptureView: View {
                 holdProgress = 0
                 hapticLight.impactOccurred()
             }
-            holdProgress = min(1.0, holdProgress + dt / 0.38)
+            holdProgress = min(1.0, holdProgress + dt / 0.36)
             if holdProgress >= 1.0 {
                 holdProgress = 0
                 captureCurrentFrame(targetID: tid)
             }
         } else {
             lockedTargetID = bestAngle < 10.0 ? bestID : nil
-            holdProgress = max(0, holdProgress - dt * 3.0)
+            holdProgress = max(0, holdProgress - dt * 3.5)
         }
     }
 
@@ -466,10 +496,10 @@ struct CaptureView: View {
         let vFov = camera.vFovRad
         let mode = hdrMode
 
-        hapticHeavy.impactOccurred()
-        withAnimation(.easeOut(duration: 0.08)) { flashOpacity = 0.35 }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) {
-            withAnimation(.easeOut(duration: 0.18)) { flashOpacity = 0 }
+        hapticMedium.impactOccurred()
+        withAnimation(.easeOut(duration: 0.07)) { flashOpacity = 0.28 }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            withAnimation(.easeOut(duration: 0.16)) { flashOpacity = 0 }
         }
 
         camera.capturePhoto(hdrMode: mode) { image in
@@ -490,7 +520,6 @@ struct CaptureView: View {
                 targets[idx].isCaptured = true
             }
 
-            // Lock exposure & WB after first shot for consistent stitching seams
             if shots.count == 1 && autoLockExposure {
                 camera.setExposureAndWBLock(true)
             }
@@ -505,14 +534,15 @@ struct CaptureView: View {
         if shots.isEmpty {
             camera.setExposureAndWBLock(false)
         }
-        showToast("Last shot removed")
+        showToast("Removed last frame")
     }
 
     private func resetSession() {
+        let wasEmpty = shots.isEmpty
         shots.removeAll()
         camera.setExposureAndWBLock(false)
         regenerateTargets()
-        showToast("Session reset")
+        showToast(wasEmpty ? "Recentered" : "Session reset")
     }
 
     private func regenerateTargets() {
@@ -521,6 +551,12 @@ struct CaptureView: View {
             startYaw: motion.basis.yaw,
             ultraWide: camera.currentLens == .ultraWide
         )
+    }
+
+    private func loadLatestThumbnail() {
+        if let first = GPanoMetadataWriter.listSavedSpheres().first {
+            lastThumbnail = UIImage(contentsOfFile: first.url.path)
+        }
     }
 
     private func finishAndStitch() {
@@ -548,6 +584,7 @@ struct CaptureView: View {
                 }
                 await MainActor.run {
                     isStitching = false
+                    lastThumbnail = img
                     viewerImage = img
                     viewerURL = saved?.0.url
                     showViewer = true
@@ -555,128 +592,90 @@ struct CaptureView: View {
             } else {
                 await MainActor.run {
                     isStitching = false
-                    showToast("Stitching failed. Try again.")
+                    showToast("Stitching failed")
                 }
             }
         }
     }
 
     private func showToast(_ text: String) {
-        withAnimation { toastText = text }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+        withAnimation(.easeInOut(duration: 0.18)) { toastText = text }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
             if toastText == text {
-                withAnimation { toastText = nil }
+                withAnimation(.easeInOut(duration: 0.2)) { toastText = nil }
             }
         }
     }
 }
 
-private struct TargetDotView: View {
+private struct MinimalTargetDot: View {
     let isCaptured: Bool
     let isAligned: Bool
-    let angleDeg: Float
+    let accentBlue: Color
+    let accentGold: Color
 
     var body: some View {
         ZStack {
             if isCaptured {
                 Circle()
-                    .fill(Color.green.opacity(0.65))
-                    .frame(width: 14, height: 14)
-                    .overlay(
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(.white)
-                    )
+                    .fill(Color.white.opacity(0.45))
+                    .frame(width: 7, height: 7)
             } else {
-                if isAligned {
-                    Circle()
-                        .fill(Color.cyan.opacity(0.3))
-                        .frame(width: 42, height: 42)
-                }
                 Circle()
-                    .fill(isAligned ? Color.cyan : Color(red: 0.16, green: 0.68, blue: 1.0))
-                    .frame(width: isAligned ? 24 : 20, height: isAligned ? 24 : 20)
-                    .overlay(Circle().stroke(.white, lineWidth: 2))
-                    .shadow(color: .cyan.opacity(0.7), radius: 6)
+                    .fill(isAligned ? accentGold.opacity(0.24) : accentBlue.opacity(0.20))
+                    .frame(width: isAligned ? 34 : 26, height: isAligned ? 34 : 26)
+                Circle()
+                    .fill(isAligned ? accentGold : accentBlue)
+                    .frame(width: isAligned ? 14 : 12, height: isAligned ? 14 : 12)
+                    .overlay(Circle().stroke(.white.opacity(0.9), lineWidth: 1.5))
             }
         }
     }
 }
 
-private struct CenterReticleView: View {
+private struct MinimalReticleView: View {
     let progress: CGFloat
     let isCapturing: Bool
     let isAligned: Bool
+    let accentGold: Color
 
     var body: some View {
         ZStack {
             Circle()
                 .stroke(
-                    isCapturing ? Color.yellow : (isAligned ? Color.cyan : Color.white.opacity(0.85)),
-                    lineWidth: 2.5
+                    isCapturing ? accentGold : (isAligned ? accentGold : Color.white.opacity(0.75)),
+                    lineWidth: 1.5
                 )
-                .frame(width: 58, height: 58)
+                .frame(width: 54, height: 54)
 
             Circle()
                 .trim(from: 0, to: progress)
-                .stroke(Color.cyan, style: StrokeStyle(lineWidth: 4.5, lineCap: .round))
-                .frame(width: 68, height: 68)
+                .stroke(accentGold, style: StrokeStyle(lineWidth: 2.8, lineCap: .round))
+                .frame(width: 62, height: 62)
                 .rotationEffect(.degrees(-90))
 
             Circle()
-                .fill(isAligned ? Color.cyan : Color.white.opacity(0.75))
-                .frame(width: 5, height: 5)
+                .fill(isAligned ? accentGold : Color.white.opacity(0.8))
+                .frame(width: 3.5, height: 3.5)
         }
     }
 }
 
-private struct HorizonLevelIndicator: View {
+private struct MinimalHorizonBar: View {
     let rollRad: Float
+    let accentGold: Color
 
     var body: some View {
-        let isLevel = abs(rollRad) < 0.05
-        HStack(spacing: 74) {
+        let isLevel = abs(rollRad) < 0.035 // within ~2 degrees
+        HStack(spacing: 68) {
             Capsule()
-                .fill(isLevel ? Color.cyan : Color.white.opacity(0.45))
-                .frame(width: 26, height: 2)
+                .fill(isLevel ? accentGold : Color.white.opacity(0.45))
+                .frame(width: 22, height: 1.5)
             Capsule()
-                .fill(isLevel ? Color.cyan : Color.white.opacity(0.45))
-                .frame(width: 26, height: 2)
+                .fill(isLevel ? accentGold : Color.white.opacity(0.45))
+                .frame(width: 22, height: 1.5)
         }
+        // Negative rollRad compensates device tilt so the bar stays glued to the real horizon
         .rotationEffect(.radians(Double(rollRad)))
-    }
-}
-
-private struct MiniSphereRadar: View {
-    let targets: [SphereTarget]
-    let currentBasis: CameraBasis
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .fill(.black.opacity(0.5))
-                .frame(width: 64, height: 64)
-                .overlay(Circle().stroke(.white.opacity(0.25), lineWidth: 1))
-
-            // Plot targets in top-down polar projection
-            ForEach(targets) { t in
-                let yaw = atan2(t.direction.x, t.direction.y) - currentBasis.yaw
-                let pitch = asin(max(-1, min(1, t.direction.z)))
-                let r = CGFloat(cos(pitch)) * 24.0
-                let x = CGFloat(sin(yaw)) * r
-                let y = -CGFloat(cos(yaw)) * r
-
-                Circle()
-                    .fill(t.isCaptured ? Color.green : Color.cyan.opacity(0.75))
-                    .frame(width: 4.5, height: 4.5)
-                    .offset(x: x, y: y)
-            }
-
-            // Forward arrow
-            Image(systemName: "arrowtriangle.up.fill")
-                .font(.system(size: 8))
-                .foregroundStyle(.yellow)
-                .offset(y: -26)
-        }
     }
 }

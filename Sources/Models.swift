@@ -4,41 +4,25 @@ import simd
 import UIKit
 
 enum CaptureMode: String, CaseIterable, Identifiable {
-    case fullSphere = "360° Sphere"
-    case horizontal360 = "360° Horizon"
-    case wideAngle = "Wide 3×3"
+    case fullSphere = "SPHERE"
+    case horizontal360 = "HORIZON"
+    case wideAngle = "WIDE"
 
     var id: String { rawValue }
-
-    var shortLabel: String {
-        switch self {
-        case .fullSphere: return "360°"
-        case .horizontal360: return "Horizon"
-        case .wideAngle: return "Wide"
-        }
-    }
 }
 
 enum HDRMode: String, CaseIterable, Identifiable {
-    case bracket3 = "HDR Bracket"
-    case smartHDR = "Smart HDR"
-    case standard = "Standard"
+    case bracket3 = "HDR 3×"
+    case smartHDR = "HDR"
+    case standard = "OFF"
 
     var id: String { rawValue }
 
-    var badgeText: String {
-        switch self {
-        case .bracket3: return "HDR 3×"
-        case .smartHDR: return "HDR Auto"
-        case .standard: return "SDR"
-        }
-    }
-
     var subtitle: String {
         switch self {
-        case .bracket3: return "-2 / 0 / +2 EV Fusion"
+        case .bracket3: return "-2 / 0 / +2 EV Bracket Fusion"
         case .smartHDR: return "Apple Smart HDR"
-        case .standard: return "Fast Single Shot"
+        case .standard: return "Standard Single Exposure"
         }
     }
 }
@@ -83,10 +67,16 @@ struct CameraBasis: Codable, Equatable {
         self.forward = simd_normalize(forward)
     }
 
+    /// Apple CoreMotion CMRotationMatrix M maps vectors from Reference (World) -> Device frame:
+    ///   v_device = M * v_world
+    /// Because M is orthonormal, its ROWS are the device's (+X, +Y, +Z) axes expressed in World coordinates:
+    ///   Device +X (Right)         = ( m11,  m12,  m13)
+    ///   Device +Y (Top / Up)      = ( m21,  m22,  m23)
+    ///   Device -Z (Rear Camera)   = (-m31, -m32, -m33)
     init(rotationMatrix m: CMRotationMatrix) {
-        let r = SIMD3<Float>(Float(m.m11), Float(m.m21), Float(m.m31))
-        let u = SIMD3<Float>(Float(m.m12), Float(m.m22), Float(m.m32))
-        let f = SIMD3<Float>(Float(-m.m13), Float(-m.m23), Float(-m.m33))
+        let r = SIMD3<Float>(Float(m.m11), Float(m.m12), Float(m.m13))
+        let u = SIMD3<Float>(Float(m.m21), Float(m.m22), Float(m.m23))
+        let f = SIMD3<Float>(Float(-m.m31), Float(-m.m32), Float(-m.m33))
         self.init(right: r, up: u, forward: f)
     }
 
@@ -100,7 +90,7 @@ struct CameraBasis: Codable, Equatable {
         asin(max(-1.0, min(1.0, forward.z)))
     }
 
-    /// Roll angle in radians (0 when horizon is level).
+    /// Roll angle in radians (0 when portrait horizon is perfectly level).
     var roll: Float {
         atan2(right.z, up.z)
     }
@@ -134,25 +124,21 @@ struct SphereTarget: Identifiable, Equatable {
             let lowerCount = ultraWide ? 6 : 8
             let ringPitch: Float = ultraWide ? 46.0 : 40.0
 
-            // Horizon ring (ring 0)
             for i in 0..<horizonCount {
                 let deg = Float(i) * (360.0 / Float(horizonCount))
                 targets.append(SphereTarget(id: idx, direction: dir(yawOffsetDeg: deg, pitchDeg: 0), ringIndex: 0))
                 idx += 1
             }
-            // Upper ring (ring 1)
             for i in 0..<upperCount {
                 let deg = Float(i) * (360.0 / Float(upperCount)) + (180.0 / Float(upperCount))
                 targets.append(SphereTarget(id: idx, direction: dir(yawOffsetDeg: deg, pitchDeg: ringPitch), ringIndex: 1))
                 idx += 1
             }
-            // Lower ring (ring 2)
             for i in 0..<lowerCount {
                 let deg = Float(i) * (360.0 / Float(lowerCount)) + (180.0 / Float(lowerCount))
                 targets.append(SphereTarget(id: idx, direction: dir(yawOffsetDeg: deg, pitchDeg: -ringPitch), ringIndex: 2))
                 idx += 1
             }
-            // Zenith & Nadir (ring 3)
             targets.append(SphereTarget(id: idx, direction: dir(yawOffsetDeg: 0, pitchDeg: 85), ringIndex: 3))
             idx += 1
             targets.append(SphereTarget(id: idx, direction: dir(yawOffsetDeg: 0, pitchDeg: -85), ringIndex: 3))
