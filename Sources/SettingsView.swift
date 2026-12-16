@@ -8,18 +8,27 @@ struct SettingsView: View {
     @State private var rawTotalMB: Double = 0
     @State private var showClearConfirm = false
 
-    private let accentGold = Color(red: 1.0, green: 0.84, blue: 0.04)
+    private var customColorBinding: Binding<Color> {
+        Binding(
+            get: { ThemeColorHelper.color(fromHex: settings.customAccentHex) },
+            set: { newColor in
+                settings.customAccentHex = ThemeColorHelper.hex(from: newColor)
+                settings.themePreset = .custom
+            }
+        )
+    }
 
     var body: some View {
         NavigationStack {
             ZStack {
-                Color(red: 0.04, green: 0.05, blue: 0.08).ignoresSafeArea()
+                settings.surfaceBackground.ignoresSafeArea()
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
-                        engineSection
+                        appearanceSection
                         smartCaptureSection
                         processingSection
+                        engineSection
                         rawLabSection
                         footerView
                     }
@@ -28,12 +37,11 @@ struct SettingsView: View {
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
                         .fontWeight(.semibold)
-                        .foregroundStyle(accentGold)
+                        .foregroundStyle(settings.accentColor)
                 }
             }
             .onAppear {
@@ -52,47 +60,99 @@ struct SettingsView: View {
         }
     }
 
-    private var engineSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("STITCHING ENGINE")
+    // MARK: - Appearance & Color Theme Presets
+    private var appearanceSection: some View {
+        let cols = [
+            GridItem(.flexible(), spacing: 10),
+            GridItem(.flexible(), spacing: 10),
+            GridItem(.flexible(), spacing: 10),
+            GridItem(.flexible(), spacing: 10)
+        ]
+
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("APPEARANCE & COLOR THEME")
                 .font(.system(size: 11, weight: .bold, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.5))
+                .foregroundStyle(settings.secondaryText)
                 .padding(.horizontal, 4)
 
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: settings.engine.iconName)
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(.black)
-                    .frame(width: 36, height: 36)
-                    .background(accentGold, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            VStack(alignment: .leading, spacing: 14) {
+                LazyVGrid(columns: cols, spacing: 10) {
+                    ForEach(ThemePreset.allCases) { preset in
+                        let isSelected = settings.themePreset == preset
+                        let displaySwatch: Color = (preset == .custom)
+                            ? ThemeColorHelper.color(fromHex: settings.customAccentHex)
+                            : preset.swatchColor
 
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Text(settings.engine.title)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
-                        Text(settings.engine.badge)
-                            .font(.system(size: 9, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(accentGold, in: Capsule())
+                        Button {
+                            settings.themePreset = preset
+                        } label: {
+                            VStack(spacing: 6) {
+                                ZStack {
+                                    if preset == .system {
+                                        Circle()
+                                            .fill(
+                                                AngularGradient(
+                                                    colors: [.blue, .purple, .pink, .orange, .yellow, .green, .blue],
+                                                    center: .center
+                                                )
+                                            )
+                                            .frame(width: 30, height: 30)
+                                    } else {
+                                        Circle()
+                                            .fill(displaySwatch)
+                                            .frame(width: 30, height: 30)
+                                    }
+
+                                    if isSelected {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 12, weight: .bold))
+                                            .foregroundStyle(preset.needsDarkForeground ? .black : .white)
+                                    }
+                                }
+                                .overlay(
+                                    Circle()
+                                        .stroke(isSelected ? settings.primaryText : Color.clear, lineWidth: 2)
+                                        .padding(-3)
+                                )
+
+                                Text(preset.title)
+                                    .font(.system(size: 10, weight: isSelected ? .bold : .medium))
+                                    .foregroundStyle(isSelected ? settings.primaryText : settings.secondaryText)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    Text(settings.engine.subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.65))
                 }
-                Spacer()
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 19))
-                    .foregroundStyle(accentGold)
+
+                if settings.themePreset == .custom {
+                    Divider().overlay(Color.white.opacity(0.08))
+                    ColorPicker("Match Wallpaper / Custom Accent", selection: customColorBinding, supportsOpacity: false)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(settings.primaryText)
+                }
+
+                Divider().overlay(Color.white.opacity(0.08))
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("App Surface")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(settings.primaryText)
+                    Picker("Surface", selection: $settings.surfaceThemeRaw) {
+                        ForEach(SurfaceTheme.allCases) { s in
+                            Text(s.rawValue).tag(s.rawValue)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    Text("Choose System to automatically follow iOS Light/Dark & Wallpaper theme")
+                        .font(.caption2)
+                        .foregroundStyle(settings.secondaryText)
+                }
             }
             .padding(14)
-            .background(accentGold.opacity(0.10), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(accentGold.opacity(0.65), lineWidth: 1.2)
-            )
+            .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
     }
 
@@ -101,7 +161,7 @@ struct SettingsView: View {
         return VStack(alignment: .leading, spacing: 10) {
             Text("SMART CAPTURE & NIGHT FUSION")
                 .font(.system(size: 11, weight: .bold, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.5))
+                .foregroundStyle(settings.secondaryText)
                 .padding(.horizontal, 4)
 
             VStack(spacing: 0) {
@@ -109,13 +169,13 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Adaptive Multi-Frame Fusion")
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(settings.primaryText)
                         Text("Auto-blends multiple frames like Night Mode when held still; switches to fast shutter automatically if shaking")
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(settings.secondaryText)
                     }
                 }
-                .tint(accentGold)
+                .tint(settings.accentColor)
                 .padding(14)
 
                 Divider().overlay(Color.white.opacity(0.08))
@@ -124,18 +184,18 @@ struct SettingsView: View {
                     HStack {
                         Text("Capture Quality & Stillness Wait")
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(settings.primaryText)
                         Spacer()
                         Text(tierText)
                             .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.black)
+                            .foregroundStyle(settings.accentForeground)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
-                            .background(accentGold, in: Capsule())
+                            .background(settings.accentColor, in: Capsule())
                     }
 
                     Slider(value: $settings.captureQuality, in: 0.0...1.0, step: 0.05)
-                        .tint(accentGold)
+                        .tint(settings.accentColor)
 
                     HStack {
                         Text("Fast (1–2×)")
@@ -145,19 +205,20 @@ struct SettingsView: View {
                         Text("Max Detail (4×)")
                     }
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(settings.secondaryText)
                 }
                 .padding(14)
             }
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
     }
 
     private var processingSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("PROCESSING & CAMERA")
+        let liveSupported = StitchJobManager.shared.areLiveActivitiesSupported
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("PROCESSING & DYNAMIC ISLAND")
                 .font(.system(size: 11, weight: .bold, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.5))
+                .foregroundStyle(settings.secondaryText)
                 .padding(.horizontal, 4)
 
             VStack(spacing: 0) {
@@ -165,13 +226,13 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Background Stitching")
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
-                        Text("Runs stitching minimized in a top status pill so you can keep shooting or switch apps immediately")
+                            .foregroundStyle(settings.primaryText)
+                        Text("Runs stitching minimized so you can keep shooting or switch apps immediately")
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(settings.secondaryText)
                     }
                 }
-                .tint(accentGold)
+                .tint(settings.accentColor)
                 .onChange(of: settings.backgroundProcessing) { _, enabled in
                     if enabled {
                         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
@@ -181,20 +242,89 @@ struct SettingsView: View {
 
                 Divider().overlay(Color.white.opacity(0.08))
 
+                Toggle(isOn: $settings.dynamicIslandEnabled) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("Dynamic Island Progress")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(settings.primaryText)
+                            Text(liveSupported ? "READY" : "IN-APP PILL")
+                                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                .foregroundStyle(settings.accentForeground)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(settings.accentColor, in: Capsule())
+                        }
+                        Text(liveSupported
+                             ? "Shows live background stitching progress in Dynamic Island & Lock Screen"
+                             : "Install via SideStore standalone for system Dynamic Island; uses top pill inside LiveContainer")
+                            .font(.caption)
+                            .foregroundStyle(settings.secondaryText)
+                    }
+                }
+                .tint(settings.accentColor)
+                .padding(14)
+
+                Divider().overlay(Color.white.opacity(0.08))
+
                 Toggle(isOn: $settings.silentShutter) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Silent Shutter")
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(settings.primaryText)
                         Text("Mutes camera shutter click during auto-capture")
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(settings.secondaryText)
                     }
                 }
-                .tint(accentGold)
+                .tint(settings.accentColor)
                 .padding(14)
             }
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+    }
+
+    private var engineSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("STITCHING ENGINE")
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundStyle(settings.secondaryText)
+                .padding(.horizontal, 4)
+
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: settings.engine.iconName)
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(settings.accentForeground)
+                    .frame(width: 36, height: 36)
+                    .background(settings.accentColor, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text(settings.engine.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(settings.primaryText)
+                        Text(settings.engine.badge)
+                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .foregroundStyle(settings.accentForeground)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(settings.accentColor, in: Capsule())
+                    }
+                    Text(settings.engine.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(settings.secondaryText)
+                }
+                Spacer()
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 19))
+                    .foregroundStyle(settings.accentColor)
+            }
+            .padding(14)
+            .background(settings.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(settings.accentColor.opacity(0.65), lineWidth: 1.2)
+            )
         }
     }
 
@@ -202,7 +332,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("RAW DATA LAB")
                 .font(.system(size: 11, weight: .bold, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.5))
+                .foregroundStyle(settings.secondaryText)
                 .padding(.horizontal, 4)
 
             VStack(spacing: 0) {
@@ -210,13 +340,13 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Keep Raw EDR Sequences")
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(settings.primaryText)
                         Text("Save captured linear HDR frames so you can re-stitch at 4K or 6K anytime")
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(settings.secondaryText)
                     }
                 }
-                .tint(accentGold)
+                .tint(settings.accentColor)
                 .padding(14)
 
                 Divider().overlay(Color.white.opacity(0.08))
@@ -225,10 +355,10 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Stored Raw Sequences")
                             .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(settings.primaryText)
                         Text("\(rawCount) session\(rawCount == 1 ? "" : "s") · \(String(format: "%.1f MB", rawTotalMB))")
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.55))
+                            .foregroundStyle(settings.secondaryText)
                     }
                     Spacer()
                     if rawCount > 0 {
@@ -244,15 +374,15 @@ struct SettingsView: View {
                 }
                 .padding(14)
             }
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
     }
 
     private var footerView: some View {
         VStack(spacing: 3) {
-            Text("SphereHDR v8.0.0 · OpenCV 5.1 AutoStitch + Night Fusion")
+            Text("SphereHDR v9.0.0 · Dynamic Island + Custom Themes")
                 .font(.caption2.monospaced())
-                .foregroundStyle(.white.opacity(0.4))
+                .foregroundStyle(settings.secondaryText.opacity(0.7))
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 4)

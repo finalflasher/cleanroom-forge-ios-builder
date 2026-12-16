@@ -37,7 +37,7 @@ struct CaptureView: View {
     private let hapticMedium = UIImpactFeedbackGenerator(style: .medium)
     private let hapticNotify = UINotificationFeedbackGenerator()
 
-    private let accentGold = Color(red: 1.0, green: 0.84, blue: 0.04)
+    private var accentGold: Color { settings.accentColor }
     private let targetBlue = Color(red: 0.35, green: 0.78, blue: 0.98)
     private let warnAmber = Color(red: 1.0, green: 0.62, blue: 0.04)
 

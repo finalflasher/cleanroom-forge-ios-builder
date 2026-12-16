@@ -4,6 +4,108 @@ import simd
 import UIKit
 import SwiftUI
 
+enum ThemePreset: String, CaseIterable, Identifiable, Codable {
+    case system = "system"
+    case gold = "gold"
+    case blue = "blue"
+    case emerald = "emerald"
+    case crimson = "crimson"
+    case violet = "violet"
+    case mono = "mono"
+    case custom = "custom"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system:  return "System"
+        case .gold:    return "Pro Gold"
+        case .blue:    return "Glacier"
+        case .emerald: return "Emerald"
+        case .crimson: return "Crimson"
+        case .violet:  return "Violet"
+        case .mono:    return "Titanium"
+        case .custom:  return "Custom"
+        }
+    }
+
+    var hexString: String {
+        switch self {
+        case .system:  return "#0A84FF"
+        case .gold:    return "#FFD60A"
+        case .blue:    return "#38BDF8"
+        case .emerald: return "#34D399"
+        case .crimson: return "#FF453A"
+        case .violet:  return "#BF5AF2"
+        case .mono:    return "#F5F5F7"
+        case .custom:  return "#FFD60A"
+        }
+    }
+
+    var swatchColor: Color {
+        switch self {
+        case .system:  return Color.accentColor
+        case .gold:    return Color(red: 1.0, green: 0.84, blue: 0.04)
+        case .blue:    return Color(red: 0.22, green: 0.74, blue: 0.97)
+        case .emerald: return Color(red: 0.20, green: 0.83, blue: 0.60)
+        case .crimson: return Color(red: 1.0, green: 0.27, blue: 0.23)
+        case .violet:  return Color(red: 0.75, green: 0.35, blue: 0.95)
+        case .mono:    return Color(red: 0.96, green: 0.96, blue: 0.97)
+        case .custom:  return Color(red: 1.0, green: 0.84, blue: 0.04)
+        }
+    }
+
+    var needsDarkForeground: Bool {
+        switch self {
+        case .gold, .blue, .emerald, .mono:
+            return true
+        case .system, .crimson, .violet, .custom:
+            return false
+        }
+    }
+}
+
+enum SurfaceTheme: String, CaseIterable, Identifiable, Codable {
+    case system = "System"
+    case obsidian = "Obsidian"
+    case oled = "OLED"
+
+    var id: String { rawValue }
+}
+
+enum ThemeColorHelper {
+    static func color(fromHex hex: String) -> Color {
+        let cleaned = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        guard cleaned.count == 6, let val = UInt64(cleaned, radix: 16) else {
+            return Color(red: 1.0, green: 0.84, blue: 0.04)
+        }
+        let r = Double((val >> 16) & 0xFF) / 255.0
+        let g = Double((val >> 8) & 0xFF) / 255.0
+        let b = Double(val & 0xFF) / 255.0
+        return Color(red: r, green: g, blue: b)
+    }
+
+    static func hex(from color: Color) -> String {
+        let ui = UIColor(color)
+        var r: CGFloat = 1, g: CGFloat = 0.84, b: CGFloat = 0.04, a: CGFloat = 1
+        ui.getRed(&r, green: &g, blue: &b, alpha: &a)
+        let ri = Int(max(0, min(255, round(r * 255))))
+        let gi = Int(max(0, min(255, round(g * 255))))
+        let bi = Int(max(0, min(255, round(b * 255))))
+        return String(format: "#%02X%02X%02X", ri, gi, bi)
+    }
+
+    static func isBrightHex(_ hex: String) -> Bool {
+        let cleaned = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        guard cleaned.count == 6, let val = UInt64(cleaned, radix: 16) else { return true }
+        let r = Double((val >> 16) & 0xFF) / 255.0
+        let g = Double((val >> 8) & 0xFF) / 255.0
+        let b = Double(val & 0xFF) / 255.0
+        let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        return lum > 0.58
+    }
+}
+
 enum StitchingEngine: String, CaseIterable, Identifiable, Codable {
     case opencvAutoStitch = "autostitch"
 
@@ -27,19 +129,93 @@ final class AppSettings: ObservableObject {
     @AppStorage("spherehdr_background_processing") var backgroundProcessing: Bool = true {
         willSet { objectWillChange.send() }
     }
+    @AppStorage("spherehdr_dynamic_island") var dynamicIslandEnabled: Bool = true {
+        willSet { objectWillChange.send() }
+    }
     @AppStorage("spherehdr_silent_shutter") var silentShutter: Bool = true {
         willSet { objectWillChange.send() }
     }
-    /// Adaptive Night-Mode Multi-Frame Fusion: automatically blends multiple frames when steady, shoots fast when shaky.
     @AppStorage("spherehdr_adaptive_night_fusion") var adaptiveNightFusion: Bool = true {
         willSet { objectWillChange.send() }
     }
-    /// 0.0 = Fast Capture, 0.5 = Balanced, 1.0 = Max Quality / Ultra-Still Multi-Frame Fusion
     @AppStorage("spherehdr_capture_quality") var captureQuality: Double = 0.65 {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage("spherehdr_theme_preset") var themePresetRaw: String = ThemePreset.gold.rawValue {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage("spherehdr_surface_theme") var surfaceThemeRaw: String = SurfaceTheme.obsidian.rawValue {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage("spherehdr_custom_accent_hex") var customAccentHex: String = "#FFD60A" {
         willSet { objectWillChange.send() }
     }
 
     var engine: StitchingEngine { .opencvAutoStitch }
+
+    var themePreset: ThemePreset {
+        get { ThemePreset(rawValue: themePresetRaw) ?? .gold }
+        set { themePresetRaw = newValue.rawValue }
+    }
+
+    var surfaceTheme: SurfaceTheme {
+        get { SurfaceTheme(rawValue: surfaceThemeRaw) ?? .obsidian }
+        set { surfaceThemeRaw = newValue.rawValue }
+    }
+
+    var accentColor: Color {
+        switch themePreset {
+        case .system: return Color.accentColor
+        case .custom: return ThemeColorHelper.color(fromHex: customAccentHex)
+        default:      return themePreset.swatchColor
+        }
+    }
+
+    var accentHex: String {
+        switch themePreset {
+        case .custom: return customAccentHex
+        case .system: return ThemeColorHelper.hex(from: Color(UIColor.tintColor))
+        default:      return themePreset.hexString
+        }
+    }
+
+    var accentForeground: Color {
+        if themePreset == .custom {
+            return ThemeColorHelper.isBrightHex(customAccentHex) ? .black : .white
+        }
+        return themePreset.needsDarkForeground ? .black : .white
+    }
+
+    var preferredColorScheme: ColorScheme? {
+        switch surfaceTheme {
+        case .system: return nil // Follows iOS Light / Dark wallpaper & system theme automatically!
+        case .obsidian, .oled: return .dark
+        }
+    }
+
+    var surfaceBackground: Color {
+        switch surfaceTheme {
+        case .system:   return Color(.systemGroupedBackground)
+        case .obsidian: return Color(red: 0.04, green: 0.05, blue: 0.08)
+        case .oled:     return .black
+        }
+    }
+
+    var cardBackground: Color {
+        switch surfaceTheme {
+        case .system:   return Color(.secondarySystemGroupedBackground)
+        case .obsidian: return Color.white.opacity(0.06)
+        case .oled:     return Color.white.opacity(0.08)
+        }
+    }
+
+    var primaryText: Color {
+        surfaceTheme == .system ? Color(.label) : .white
+    }
+
+    var secondaryText: Color {
+        surfaceTheme == .system ? Color(.secondaryLabel) : Color.white.opacity(0.6)
+    }
 
     var qualityTierLabel: String {
         if captureQuality < 0.34 { return "Fast" }
@@ -47,7 +223,6 @@ final class AppSettings: ObservableObject {
         return "Max Detail"
     }
 
-    /// Computes how many frames to blend and how long to wait for stillness given current live gyro speed.
     func adaptiveCapturePlan(angularSpeed: Float) -> (burstFrames: Int, holdSeconds: CGFloat, isShaky: Bool, badge: String) {
         let q = max(0.0, min(1.0, captureQuality))
         guard adaptiveNightFusion else {
@@ -55,10 +230,6 @@ final class AppSettings: ObservableObject {
             return (1, hold, angularSpeed > 0.32, "STANDARD")
         }
 
-        // Dynamic stability tiers:
-        // Rock-solid (<= 0.05 rad/s): Night-Mode multi-frame fusion (2..4 frames based on quality slider)
-        // Steady (0.05..0.14 rad/s): Quick multi-frame fusion (2..3 frames)
-        // Shaky (> 0.14 rad/s): Fast single capture (no slow shutter wait, prevents motion blur!)
         if angularSpeed <= 0.05 {
             let frames = q >= 0.68 ? 4 : (q >= 0.34 ? 3 : 2)
             let hold = CGFloat(0.30 + q * 0.55)
@@ -68,7 +239,6 @@ final class AppSettings: ObservableObject {
             let hold = CGFloat(0.28 + q * 0.38)
             return (frames, hold, false, "STEADY · \(frames)×")
         } else {
-            // Shaky hand: do NOT wait long or drag shutter — shoot fast!
             let hold = CGFloat(0.22 + q * 0.12)
             return (1, hold, true, "SHAKY · FAST 1×")
         }

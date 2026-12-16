@@ -22,7 +22,8 @@ struct SphereViewer360Sheet: View {
     @State private var croppedEDRImage: UIImage?
     @State private var croppedJPEGData: Data?
 
-    private let accentGold = Color(red: 1.0, green: 0.84, blue: 0.04)
+    @ObservedObject private var settings = AppSettings.shared
+    private var accentGold: Color { settings.accentColor }
 
     init(
         edrImage: UIImage,

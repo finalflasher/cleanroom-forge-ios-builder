@@ -3,6 +3,7 @@ import SwiftUI
 struct GalleryView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var jobManager = StitchJobManager.shared
+    @ObservedObject private var settings = AppSettings.shared
 
     enum LibraryTab: String, CaseIterable {
         case stitched = "Stitched"
@@ -17,7 +18,7 @@ struct GalleryView: View {
     @State private var isLoadingItem = false
     @State private var showSettings = false
 
-    private let accentGold = Color(red: 1.0, green: 0.84, blue: 0.04)
+    private var accentGold: Color { settings.accentColor }
 
     private let columns = [
         GridItem(.flexible(), spacing: 12),
@@ -27,7 +28,7 @@ struct GalleryView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color(red: 0.04, green: 0.05, blue: 0.08).ignoresSafeArea()
+                settings.surfaceBackground.ignoresSafeArea()
 
                 VStack(spacing: 0) {
                     if let job = jobManager.currentJob, !job.isCompleted {
@@ -381,12 +382,13 @@ private struct RawRestitchSheet: View {
     @State private var statusText: String = ""
     @State private var errorMessage: String?
 
-    private let accentGold = Color(red: 1.0, green: 0.84, blue: 0.04)
+    @ObservedObject private var settings = AppSettings.shared
+    private var accentGold: Color { settings.accentColor }
 
     var body: some View {
         NavigationStack {
             ZStack {
-                Color(red: 0.04, green: 0.05, blue: 0.08).ignoresSafeArea()
+                settings.surfaceBackground.ignoresSafeArea()
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
