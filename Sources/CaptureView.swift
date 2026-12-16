@@ -1,3 +1,4 @@
+import simd
 import Combine
 import SwiftUI
 import UIKit
