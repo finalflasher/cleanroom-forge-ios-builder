@@ -9,6 +9,8 @@ packages:
   OpenCV:
     url: https://github.com/yeatse/opencv-spm.git
     from: "5.1.0"
+  ORTPackage:
+    path: LocalPackages/ORTPackage
 
 targets:
   SphereHDR:
@@ -21,12 +23,14 @@ targets:
     dependencies:
       - package: OpenCV
         product: OpenCV-NoDNN
+      - package: ORTPackage
+        product: ORTPackage
     settings:
       base:
         PRODUCT_NAME: SphereHDR
         PRODUCT_BUNDLE_IDENTIFIER: com.finalflasher.spherehdr
-        MARKETING_VERSION: "6.0.0"
-        CURRENT_PROJECT_VERSION: "7"
+        MARKETING_VERSION: "7.0.0"
+        CURRENT_PROJECT_VERSION: "8"
         SWIFT_VERSION: "5.0"
         SWIFT_OBJC_BRIDGING_HEADER: Sources/SphereHDR-Bridging-Header.h
         CLANG_CXX_LANGUAGE_STANDARD: "gnu++17"

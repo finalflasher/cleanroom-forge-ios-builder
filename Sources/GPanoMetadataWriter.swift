@@ -4,8 +4,6 @@ import Photos
 import CoreImage
 
 enum GPanoMetadataWriter {
-    /// Injects Google PhotoSphere GPano XMP metadata into a JPEG Data blob (right after SOI 0xFF 0xD8)
-    /// while keeping Apple's trailing ISO HDR Gain Map MPF segment 100% intact!
     static func embedGPanoXMP(
         jpegData: Data,
         width: Int,
@@ -25,7 +23,7 @@ enum GPanoMetadataWriter {
               xmlns:GPano="http://ns.google.com/photos/1.0/panorama/"
               GPano:UsePanoramaViewer="True"
               GPano:ProjectionType="equirectangular"
-              GPano:CaptureSoftware="SphereHDR iOS 5.0"
+              GPano:CaptureSoftware="SphereHDR iOS 7.0"
               GPano:StitchingSoftware="SphereHDR \(engineName)"
               GPano:FullPanoWidthPixels="\(width)"
               GPano:FullPanoHeightPixels="\(height)"
@@ -58,7 +56,7 @@ enum GPanoMetadataWriter {
         app1.append(payload)
 
         var output = Data(capacity: jpegData.count + app1.count)
-        output.append(jpegData.prefix(2)) // SOI
+        output.append(jpegData.prefix(2))
         output.append(app1)
         output.append(jpegData.dropFirst(2))
         return output
@@ -117,6 +115,8 @@ enum GPanoMetadataWriter {
             options: [.skipsHiddenFiles]
         ) else { return [] }
 
+        let knownTags = Set(["AutoStitch", "SuperPoint", "DISK", "VisionEDR", "OpenCV", "Neural", "Hybrid"])
+
         return urls
             .filter { $0.pathExtension.lowercased() == "jpg" }
             .compactMap { url -> SavedSphereItem? in
@@ -130,11 +130,10 @@ enum GPanoMetadataWriter {
                         w = pw; h = ph
                     }
                 }
-                // Parse optional engine tag: SphereHDR_YYYYMMDD_HHMMSS_OpenCV_4096x2048
                 var tag: String? = nil
                 if parts.count >= 5 {
                     let candidate = String(parts[3])
-                    if ["OpenCV", "Neural", "Hybrid"].contains(candidate) {
+                    if knownTags.contains(candidate) {
                         tag = candidate
                     }
                 }

@@ -29,7 +29,6 @@ struct GalleryView: View {
                 Color(red: 0.04, green: 0.05, blue: 0.08).ignoresSafeArea()
 
                 VStack(spacing: 0) {
-                    // Segmented Tab Bar: Stitched vs Raw Captures
                     Picker("Library Section", selection: $selectedTab) {
                         Text("Stitched (\(items.count))").tag(LibraryTab.stitched)
                         Text("Raw (\(rawSessions.count))").tag(LibraryTab.raw)
@@ -143,7 +142,7 @@ struct GalleryView: View {
                 Text("No Raw Sequences Saved")
                     .font(.headline)
                     .foregroundStyle(.white)
-                Text("When you capture a PhotoSphere, its raw linear EDR frames are saved here so you can test OpenCV, Neural ANE, and Hybrid engines anytime without re-shooting.")
+                Text("When you capture a PhotoSphere, its raw linear EDR frames are saved here so you can test OpenCV AutoStitch, SuperPoint+LightGlue, DISK+LightGlue, and Vision EDR anytime without re-shooting.")
                     .font(.subheadline)
                     .foregroundStyle(.white.opacity(0.6))
                     .multilineTextAlignment(.center)
@@ -200,7 +199,6 @@ private struct SphereThumbnailCard: View {
     var body: some View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 6) {
-                // Anchor inside Color.clear/fill so scaledToFill NEVER expands wider than the grid column!
                 Color.white.opacity(0.08)
                     .frame(height: 110)
                     .overlay {
@@ -344,9 +342,11 @@ private struct RawSessionCard: View {
     }
 }
 
-// MARK: - Re-Stitch Studio Sheet (Run Any Engine or Compare All 3 on Saved Raw Data!)
+// MARK: - Re-Stitch Studio Sheet (Run Any of 4 Engines or Compare All Ready Engines on Saved Raw Data!)
 private struct RawRestitchSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var modelManager = AIModelManager.shared
+
     let session: RawCaptureSession
     let onFinishedSingle: (StitchedResult) -> Void
 
@@ -358,6 +358,11 @@ private struct RawRestitchSheet: View {
 
     private let accentGold = Color(red: 1.0, green: 0.84, blue: 0.04)
 
+    private var readyEngines: [StitchingEngine] {
+        _ = modelManager.revision
+        return StitchingEngine.allCases.filter { $0.isReadyToUse }
+    }
+
     var body: some View {
         NavigationStack {
             ZStack {
@@ -365,7 +370,6 @@ private struct RawRestitchSheet: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
-                        // Session Metadata Header
                         HStack(spacing: 12) {
                             Image(systemName: "square.stack.3d.up.fill")
                                 .font(.system(size: 24))
@@ -386,7 +390,6 @@ private struct RawRestitchSheet: View {
                         .padding(14)
                         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
-                        // Resolution Picker
                         HStack {
                             Text("Output Resolution")
                                 .font(.subheadline.weight(.medium))
@@ -403,7 +406,6 @@ private struct RawRestitchSheet: View {
                         .padding(14)
                         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
-                        // Individual Engine Buttons
                         VStack(alignment: .leading, spacing: 10) {
                             Text("RE-STITCH WITH ENGINE")
                                 .font(.system(size: 11, weight: .bold, design: .monospaced))
@@ -411,35 +413,53 @@ private struct RawRestitchSheet: View {
                                 .padding(.horizontal, 4)
 
                             ForEach(StitchingEngine.allCases) { engine in
+                                let ready = engine.isReadyToUse
+                                let reqModel = engine.requiredModel
+                                let isDownloading = reqModel.map { modelManager.activeDownloads.contains($0) } ?? false
+                                let dlPct = reqModel.flatMap { modelManager.downloadProgress[$0] } ?? 0
+
                                 Button {
-                                    runSingle(engine: engine)
+                                    if ready {
+                                        runSingle(engine: engine)
+                                    } else if let m = reqModel, !isDownloading {
+                                        modelManager.startDownload(m)
+                                    }
                                 } label: {
                                     HStack(spacing: 12) {
                                         Image(systemName: engine.iconName)
                                             .font(.system(size: 17, weight: .medium))
-                                            .foregroundStyle(accentGold)
+                                            .foregroundStyle(ready ? accentGold : .white.opacity(0.45))
                                             .frame(width: 34, height: 34)
-                                            .background(accentGold.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                            .background(
+                                                (ready ? accentGold.opacity(0.14) : Color.white.opacity(0.08)),
+                                                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                            )
 
-                                        VStack(alignment: .leading, spacing: 2) {
+                                        VStack(alignment: .leading, spacing: 3) {
                                             HStack(spacing: 6) {
                                                 Text(engine.title)
                                                     .font(.subheadline.weight(.semibold))
                                                     .foregroundStyle(.white)
-                                                Text(engine.badge)
+                                                Text(ready ? engine.badge : (isDownloading ? "\(Int(dlPct * 100))%" : "DOWNLOAD"))
                                                     .font(.system(size: 9, weight: .bold, design: .monospaced))
-                                                    .foregroundStyle(accentGold)
+                                                    .foregroundStyle(ready ? accentGold : .black)
                                                     .padding(.horizontal, 6)
                                                     .padding(.vertical, 2)
-                                                    .background(accentGold.opacity(0.16), in: Capsule())
+                                                    .background(ready ? accentGold.opacity(0.16) : accentGold, in: Capsule())
                                             }
                                             Text(engine.subtitle)
                                                 .font(.caption2)
                                                 .foregroundStyle(.white.opacity(0.58))
                                                 .multilineTextAlignment(.leading)
+
+                                            if isDownloading {
+                                                ProgressView(value: dlPct)
+                                                    .tint(accentGold)
+                                                    .padding(.top, 2)
+                                            }
                                         }
                                         Spacer()
-                                        Image(systemName: "play.fill")
+                                        Image(systemName: ready ? "play.fill" : (isDownloading ? "arrow.down.circle" : "icloud.and.arrow.down"))
                                             .font(.caption)
                                             .foregroundStyle(accentGold)
                                     }
@@ -451,13 +471,12 @@ private struct RawRestitchSheet: View {
                             }
                         }
 
-                        // Run All 3 Engines Batch Comparison Button
                         Button {
-                            runAllThreeEngines()
+                            runAllReadyEngines()
                         } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: "sparkles.rectangle.stack.fill")
-                                Text("Compare All 3 Engines on This Raw Sequence")
+                                Text("Compare All \(readyEngines.count) Ready Engines")
                                     .font(.subheadline.weight(.bold))
                             }
                             .foregroundStyle(.black)
@@ -465,13 +484,14 @@ private struct RawRestitchSheet: View {
                             .padding(.vertical, 14)
                             .background(accentGold, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         }
-                        .disabled(isRunning)
+                        .disabled(isRunning || readyEngines.isEmpty)
 
                         if let msg = batchDoneMessage {
                             Text(msg)
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(accentGold)
                                 .frame(maxWidth: .infinity, alignment: .center)
+                                .multilineTextAlignment(.center)
                                 .padding(.top, 4)
                         }
                     }
@@ -513,6 +533,7 @@ private struct RawRestitchSheet: View {
         guard !isRunning else { return }
         isRunning = true
         progress = 0.02
+        batchDoneMessage = nil
         statusText = "Loading \(session.frames.count) raw EDR frames…"
 
         let w = resolution.width
@@ -548,14 +569,15 @@ private struct RawRestitchSheet: View {
                     dismiss()
                     onFinishedSingle(res)
                 } else {
-                    batchDoneMessage = "Stitching failed with \(engine.title)."
+                    batchDoneMessage = SphereStitcher.lastErrorMessage ?? "Stitching failed with \(engine.title)."
                 }
             }
         }
     }
 
-    private func runAllThreeEngines() {
-        guard !isRunning else { return }
+    private func runAllReadyEngines() {
+        let engines = readyEngines
+        guard !isRunning, !engines.isEmpty else { return }
         isRunning = true
         progress = 0.02
         batchDoneMessage = nil
@@ -563,7 +585,6 @@ private struct RawRestitchSheet: View {
 
         let w = resolution.width
         let h = resolution.height
-        let allEngines = StitchingEngine.allCases
 
         Task {
             let shots = await Task.detached(priority: .userInitiated) {
@@ -579,9 +600,9 @@ private struct RawRestitchSheet: View {
             }
 
             var summaryParts: [String] = []
-            for (idx, engine) in allEngines.enumerated() {
-                let base = Double(idx) / Double(allEngines.count)
-                let span = 1.0 / Double(allEngines.count)
+            for (idx, engine) in engines.enumerated() {
+                let base = Double(idx) / Double(engines.count)
+                let span = 1.0 / Double(engines.count)
                 let res = await SphereStitcher.stitch(
                     shots: shots,
                     outputWidth: w,
@@ -590,16 +611,18 @@ private struct RawRestitchSheet: View {
                     saveToPhotos: false
                 ) { pct, stage in
                     self.progress = base + pct * span
-                    self.statusText = "(\(idx + 1)/\(allEngines.count)) \(engine.title): \(stage)"
+                    self.statusText = "(\(idx + 1)/\(engines.count)) \(engine.title): \(stage)"
                 }
                 if let r = res {
                     summaryParts.append("\(engine.shortTag) \(String(format: "%.1fs", r.elapsedSeconds))")
+                } else {
+                    summaryParts.append("\(engine.shortTag) FAILED")
                 }
             }
 
             await MainActor.run {
                 isRunning = false
-                batchDoneMessage = "Saved all 3 to Stitched Library: \(summaryParts.joined(separator: " · "))"
+                batchDoneMessage = "Saved to Stitched Library: \(summaryParts.joined(separator: " · "))"
             }
         }
     }

@@ -1,36 +1,23 @@
 import Foundation
 import UIKit
 import CoreImage
-import Vision
-import CoreVideo
 import UserNotifications
 import simd
 
 enum SphereStitcher {
-    private struct FlowWarpPatch {
-        let minU: Float
-        let minV: Float
-        let spanU: Float
-        let spanV: Float
-        let width: Int
-        let height: Int
-        /// Dense (du, dv) offset in normalized equirectangular UV space
-        let du: [Float]
-        let dv: [Float]
-    }
+    /// Human-readable reason if the most recent stitch returned nil (shown in UI toast/alert).
+    static var lastErrorMessage: String?
 
     private struct PreparedShot {
         let buffer: HDRBuffer
         var basis: CameraBasis
+        let hFovRad: Float
+        let vFovRad: Float
         let invTanHalfH: Float
         let invTanHalfV: Float
         var gainR: Float = 1.0
         var gainG: Float = 1.0
         var gainB: Float = 1.0
-        /// Residual inverse perspective warp in normalized equirectangular [0..1] coords
-        var invWarpUV: simd_float3x3 = matrix_identity_float3x3
-        /// Symmetric Bi-Directional Neural Optical-Flow parallax warp patches
-        var flowPatches: [FlowWarpPatch] = []
     }
 
     private struct PyramidLevel {
@@ -40,12 +27,11 @@ enum SphereStitcher {
         var weight: [Float]
     }
 
-    /// Seamless Hardware+AI 360° Linear-EDR Stitcher (v6.0):
-    /// 1) Global 2-Pass Feature/Vision Registration + Symmetric Bi-Directional Neural Optical-Flow De-Ghosting
-    /// 2) Linear RGB Exposure & White-Balance Gain Compensation
-    /// 3) Native C++ OpenCV Sobel-Edge-Aware 40-Pass Red-Black Graph-Cut Seam Optimizer
-    /// 4) 6-Level Wide-Band (~64px) Normalized-Convolution Laplacian Pyramid in Linear Float32 EDR
-    /// + Optional iOS Background AI Processing with Completion Notification!
+    /// v7.0 Multi-Engine 360° Linear-EDR Stitcher — 4 Genuinely Distinct Pipelines (ZERO Silent Cross-Engine Fallback!):
+    /// 1) `.opencvAutoStitch` — Real OpenCV 5.1 C++ `cv::Stitcher::PANORAMA` on original rectilinear frames
+    /// 2) `.superpointAI`     — Offline ONNX Runtime SuperPoint + LightGlue Transformer -> SVD 3D Rotation + 6-Band EDR
+    /// 3) `.diskAI`           — Offline ONNX Runtime 3-ch RGB DISK + LightGlue Transformer -> SVD 3D Rotation + 6-Band EDR
+    /// 4) `.visionEDR`        — Pure Rigid 3-DoF Spherical Projection (zero wavy flow warp) + C++ Graph-Cut + 6-Band EDR
     static func stitch(
         shots: [CapturedShot],
         outputWidth: Int,
@@ -54,7 +40,17 @@ enum SphereStitcher {
         saveToPhotos: Bool = true,
         progress: @escaping (Double, String) -> Void
     ) async -> StitchedResult? {
-        guard !shots.isEmpty else { return nil }
+        guard !shots.isEmpty else {
+            lastErrorMessage = "No frames captured."
+            return nil
+        }
+        lastErrorMessage = nil
+
+        // Pre-flight check for downloadable ONNX models
+        if let reqModel = engine.requiredModel, !reqModel.isDownloaded {
+            lastErrorMessage = "\(reqModel.displayName) is not downloaded yet. Open Settings to download it."
+            return nil
+        }
 
         let allowBG = AppSettings.shared.backgroundProcessing
         var bgTaskID: UIBackgroundTaskIdentifier = .invalid
@@ -84,16 +80,56 @@ enum SphereStitcher {
             let startTime = Date()
             let isEDR = shots.contains(where: { $0.hdrBuffer.isEDR })
 
+            // =========================================================================
+            // ENGINE 1: REAL OpenCV 5.1 C++ AutoStitch (cv::Stitcher::PANORAMA)
+            // =========================================================================
+            if engine == .opencvAutoStitch {
+                return await runOpenCVAutoStitch(
+                    shots: shots,
+                    outputWidth: outputWidth,
+                    outputHeight: outputHeight,
+                    isEDR: isEDR,
+                    saveToPhotos: saveToPhotos,
+                    startTime: startTime,
+                    progress: progress
+                )
+            }
+
+            // =========================================================================
+            // ENGINES 2, 3, 4: Spherical 3D Pipeline (SuperPoint AI / DISK RGB AI / Vision EDR Pro)
+            // =========================================================================
             var prepared: [PreparedShot] = shots.map { s in
                 PreparedShot(
                     buffer: s.hdrBuffer,
                     basis: s.basis,
+                    hFovRad: s.hFovRad,
+                    vFovRad: s.vFovRad,
                     invTanHalfH: 1.0 / tan(max(0.2, s.hFovRad) * 0.5),
                     invTanHalfV: 1.0 / tan(max(0.2, s.vFovRad) * 0.5)
                 )
             }
 
-            // Spherical centroid -> captured area always opens dead-center at u = 0.5!
+            var diagnosticTag = "Rigid 3-DoF + 6-Band"
+
+            // STAGE 1: Real ONNX Neural Feature Matching -> Pure SO(3) 3D Rotation Refinement
+            if (engine == .superpointAI || engine == .diskAI), prepared.count >= 2, let model = engine.requiredModel {
+                await MainActor.run { progress(0.04, "1/4 Loading \(model.displayName) ONNX…") }
+                let (alignedCount, totalPairs, totalMatches, totalInliers, errMsg) = alignWithONNXModel(
+                    &prepared,
+                    model: model
+                ) { frac, detail in
+                    Task { @MainActor in progress(0.05 + frac * 0.25, detail) }
+                }
+                if let err = errMsg {
+                    lastErrorMessage = err
+                    return nil
+                }
+                diagnosticTag = "\(totalMatches) AI matches (\(alignedCount)/\(totalPairs) pairs, \(totalInliers) inliers)"
+            } else {
+                await MainActor.run { progress(0.15, "1/4 Rigid 3-DoF spherical projection…") }
+            }
+
+            // Compute spherical centroid AFTER AI rotation refinement so captured area opens dead-center!
             var centroid = SIMD3<Float>(0, 0, 0)
             for s in prepared { centroid += s.basis.forward }
             let centerYaw: Float
@@ -107,42 +143,26 @@ enum SphereStitcher {
                 centerPitch = 0.0
             }
 
-            // =========================================================================
-            // STAGE 1: Global Registration + Symmetric Bi-Directional Neural Optical Flow
-            // =========================================================================
-            let stage1Label: String
-            switch engine {
-            case .opencvPro:   stage1Label = "1/4 OpenCV C++ SIFT + Global BA…"
-            case .neuralANE:   stage1Label = "1/4 Neural ANE + Bi-Directional Flow…"
-            case .hybridUltra: stage1Label = "1/4 Hybrid SIFT + Bi-Directional Flow…"
-            }
-            await MainActor.run { progress(0.05, stage1Label) }
-
-            if prepared.count >= 2 {
-                alignShots(&prepared, centerYaw: centerYaw, engine: engine) { p, detail in
-                    Task { @MainActor in progress(0.05 + p * 0.24, detail) }
-                }
-            }
-
-            // =========================================================================
             // STAGE 2: Linear RGB Exposure & White-Balance Gain Compensation
-            // =========================================================================
-            await MainActor.run { progress(0.30, "2/4 Matching HDR exposure…") }
+            await MainActor.run { progress(0.32, "2/4 Matching HDR exposure & WB…") }
             if prepared.count >= 2 {
                 computeGainCompensation(&prepared, centerYaw: centerYaw)
             }
 
-            // =========================================================================
             // STAGE 3: Native C++ OpenCV Sobel-Edge-Aware 40-Pass Graph-Cut Seam Finder
-            // =========================================================================
-            await MainActor.run { progress(0.35, "3/4 Edge-aware Graph-Cut seams…") }
+            await MainActor.run { progress(0.36, "3/4 C++ Edge-Aware Graph-Cut seams…") }
 
             let outW = outputWidth
             let outH = outputHeight
             let totalPixels = outW * outH
 
             let seamW = 512, seamH = 256
-            let coarseOwners = computeEdgeAwareGraphCutSeams(prepared: prepared, centerYaw: centerYaw, seamW: seamW, seamH: seamH)
+            let coarseOwners = computeEdgeAwareGraphCutSeams(
+                prepared: prepared,
+                centerYaw: centerYaw,
+                seamW: seamW,
+                seamH: seamH
+            )
 
             var ownerMap = [Int16](repeating: -1, count: totalPixels)
             var minX = outW - 1, maxX = 0, minY = outH - 1, maxY = 0
@@ -176,9 +196,7 @@ enum SphereStitcher {
             let coverageRatio = Float(coveredCount) / Float(totalPixels)
             let isPartial = coverageRatio < 0.72
 
-            // =========================================================================
             // STAGE 4: 6-Level Wide-Band (~64px) Linear-EDR Laplacian Pyramid Blend
-            // =========================================================================
             let numLevels = 6
             var accumLevels: [PyramidLevel] = []
             var lw = outW, lh = outH
@@ -332,7 +350,10 @@ enum SphereStitcher {
             await MainActor.run { progress(0.94, "Encoding Apple EDR Gain Map…") }
 
             let finalHDR = HDRBuffer(width: outW, height: outH, rgb: reconstructed, isEDR: isEDR)
-            guard let bundle = HDRProcessor.exportHDRBundle(from: finalHDR) else { return nil }
+            guard let bundle = HDRProcessor.exportHDRBundle(from: finalHDR) else {
+                lastErrorMessage = "Failed to encode Apple EDR Gain Map."
+                return nil
+            }
 
             let gpanoJPEG = GPanoMetadataWriter.embedGPanoXMP(
                 jpegData: bundle.gainMapJPEG,
@@ -353,6 +374,7 @@ enum SphereStitcher {
             }
 
             let elapsed = Date().timeIntervalSince(startTime)
+            let diag = "\(engine.title) · \(diagnosticTag) · \(String(format: "%.1fs", elapsed))"
             await MainActor.run { progress(1.0, "Complete (\(String(format: "%.1fs", elapsed)))") }
 
             return StitchedResult(
@@ -366,17 +388,17 @@ enum SphereStitcher {
                 isPartialSphere: isPartial,
                 isEDR: isEDR,
                 engine: engine,
-                elapsedSeconds: elapsed
+                elapsedSeconds: elapsed,
+                diagnosticSummary: diag
             )
         }.value
 
-        // If user switched apps / locked phone during Background AI Processing, send a completion notification!
         if allowBG, let res = result {
             await MainActor.run {
                 if UIApplication.shared.applicationState != .active {
                     let content = UNMutableNotificationContent()
                     content.title = "SphereHDR Ready"
-                    content.body = "\(res.engine.title) finished stitching your \(outputWidth)×\(outputHeight) 360° EDR PhotoSphere in \(String(format: "%.1fs", res.elapsedSeconds))."
+                    content.body = res.diagnosticSummary
                     content.sound = .default
                     let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
                     UNUserNotificationCenter.current().add(req)
@@ -387,7 +409,323 @@ enum SphereStitcher {
         return result
     }
 
-    // MARK: - Unified Equirectangular Shot Sampler (Homography + Symmetric Bi-Directional Flow)
+    // MARK: - Engine 1: Real OpenCV 5.1 C++ cv::Stitcher::PANORAMA
+    private static func runOpenCVAutoStitch(
+        shots: [CapturedShot],
+        outputWidth: Int,
+        outputHeight: Int,
+        isEDR: Bool,
+        saveToPhotos: Bool,
+        startTime: Date,
+        progress: @escaping (Double, String) -> Void
+    ) async -> StitchedResult? {
+        await MainActor.run { progress(0.08, "1/3 Preparing \(shots.count) rectilinear frames for OpenCV…") }
+
+        var rgbaFrames: [Data] = []
+        var widths: [NSNumber] = []
+        var heights: [NSNumber] = []
+        rgbaFrames.reserveCapacity(shots.count)
+
+        for shot in shots {
+            let data = hdrBufferToRGBA8(shot.hdrBuffer)
+            rgbaFrames.append(data)
+            widths.append(NSNumber(value: shot.hdrBuffer.width))
+            heights.append(NSNumber(value: shot.hdrBuffer.height))
+        }
+
+        await MainActor.run { progress(0.28, "2/3 OpenCV 5.1 Global Bundle Adjustment + GraphCut…") }
+
+        var panoW: Int32 = 0
+        var panoH: Int32 = 0
+        var statusCode: Int32 = -1
+
+        guard let panoRGBA = OpenCVStitchBridge.stitchAutoPanorama(
+            withRGBAFrames: rgbaFrames,
+            widths: widths,
+            heights: heights,
+            outWidth: &panoW,
+            outHeight: &panoH,
+            outStatusCode: &statusCode
+        ), panoW > 32, panoH > 32 else {
+            let reason: String
+            switch statusCode {
+            case 1: reason = "OpenCV AutoStitch needs more overlap between frames (code 1)."
+            case 2: reason = "OpenCV AutoStitch homography failed — try SuperPoint or Vision EDR (code 2)."
+            case 3: reason = "OpenCV AutoStitch camera parameters failed (code 3)."
+            default: reason = "OpenCV AutoStitch could not stitch these frames (code \(statusCode))."
+            }
+            lastErrorMessage = reason
+            return nil
+        }
+
+        await MainActor.run { progress(0.76, "3/3 Mapping \(panoW)×\(panoH) panorama to EDR sphere…") }
+
+        let outW = outputWidth
+        let outH = outputHeight
+        let totalPixels = outW * outH
+        var linearRGB = [Float](repeating: 0, count: totalPixels * 3)
+
+        // Fill uncaptured background with deep obsidian
+        for i in 0..<totalPixels {
+            let o = i * 3
+            linearRGB[o] = 0.004
+            linearRGB[o + 1] = 0.006
+            linearRGB[o + 2] = 0.011
+        }
+
+        // Fit the stitched panorama centered on the equirectangular canvas preserving exact aspect ratio
+        let pw = Int(panoW)
+        let ph = Int(panoH)
+        let maxDrawW = Int(Float(outW) * 0.94)
+        let maxDrawH = Int(Float(outH) * 0.90)
+        let scale = min(Float(maxDrawW) / Float(pw), Float(maxDrawH) / Float(ph))
+        let dstW = max(16, min(outW, Int(round(Float(pw) * scale))))
+        let dstH = max(16, min(outH, Int(round(Float(ph) * scale))))
+        let offX = (outW - dstW) / 2
+        let offY = (outH - dstH) / 2
+
+        panoRGBA.withUnsafeBytes { rawPtr in
+            let bytes = rawPtr.bindMemory(to: UInt8.self)
+            for dy in 0..<dstH {
+                let sy = (Float(dy) + 0.5) * Float(ph) / Float(dstH) - 0.5
+                let y0 = max(0, min(ph - 1, Int(floor(sy))))
+                let y1 = min(ph - 1, y0 + 1)
+                let ty = max(0, min(1, sy - Float(y0)))
+                let dstRow = (offY + dy) * outW
+
+                for dx in 0..<dstW {
+                    let sx = (Float(dx) + 0.5) * Float(pw) / Float(dstW) - 0.5
+                    let x0 = max(0, min(pw - 1, Int(floor(sx))))
+                    let x1 = min(pw - 1, x0 + 1)
+                    let tx = max(0, min(1, sx - Float(x0)))
+
+                    let i00 = (y0 * pw + x0) * 4, i10 = (y0 * pw + x1) * 4
+                    let i01 = (y1 * pw + x0) * 4, i11 = (y1 * pw + x1) * 4
+                    let w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty)
+                    let w01 = (1 - tx) * ty,       w11 = tx * ty
+
+                    let sr = (Float(bytes[i00]) * w00 + Float(bytes[i10]) * w10 + Float(bytes[i01]) * w01 + Float(bytes[i11]) * w11) / 255.0
+                    let sg = (Float(bytes[i00 + 1]) * w00 + Float(bytes[i10 + 1]) * w10 + Float(bytes[i01 + 1]) * w01 + Float(bytes[i11 + 1]) * w11) / 255.0
+                    let sb = (Float(bytes[i00 + 2]) * w00 + Float(bytes[i10 + 2]) * w10 + Float(bytes[i01 + 2]) * w01 + Float(bytes[i11 + 2]) * w11) / 255.0
+
+                    // Skip pure black border pixels produced by spherical warper
+                    if sr < 0.008 && sg < 0.008 && sb < 0.008 { continue }
+
+                    // Inverse sRGB gamma -> linear Display P3 + smooth specular EDR headroom lift
+                    var lr = powf(sr, 2.2)
+                    var lg = powf(sg, 2.2)
+                    var lb = powf(sb, 2.2)
+
+                    if isEDR {
+                        let lum = 0.2126 * lr + 0.7152 * lg + 0.0722 * lb
+                        if lum > 0.78 {
+                            let t = min(1.0, (lum - 0.78) / 0.22)
+                            let boost = 1.0 + 1.15 * t * t
+                            lr *= boost; lg *= boost; lb *= boost
+                        }
+                    }
+
+                    let o = (dstRow + offX + dx) * 3
+                    linearRGB[o] = lr
+                    linearRGB[o + 1] = lg
+                    linearRGB[o + 2] = lb
+                }
+            }
+        }
+
+        let bounds = CaptureBounds(
+            minX: offX,
+            maxX: min(outW - 1, offX + dstW - 1),
+            minY: offY,
+            maxY: min(outH - 1, offY + dstH - 1)
+        )
+
+        var centroid = SIMD3<Float>(0, 0, 0)
+        for s in shots { centroid += s.basis.forward }
+        let centerYaw = simd_length(centroid) > 0.05 ? atan2(centroid.x, centroid.y) : shots[0].basis.yaw
+        let centerPitch = simd_length(centroid) > 0.05 ? asin(max(-1.0, min(1.0, simd_normalize(centroid).z))) : 0.0
+
+        await MainActor.run { progress(0.92, "Encoding Apple EDR Gain Map…") }
+        let finalHDR = HDRBuffer(width: outW, height: outH, rgb: linearRGB, isEDR: isEDR)
+        guard let bundle = HDRProcessor.exportHDRBundle(from: finalHDR) else {
+            lastErrorMessage = "Failed to encode EDR bundle for OpenCV AutoStitch."
+            return nil
+        }
+
+        let gpanoJPEG = GPanoMetadataWriter.embedGPanoXMP(
+            jpegData: bundle.gainMapJPEG,
+            width: outW,
+            height: outH,
+            headingDegrees: Double(centerYaw * 180.0 / .pi),
+            engineName: StitchingEngine.opencvAutoStitch.title
+        )
+
+        let saved = GPanoMetadataWriter.saveLocally(
+            jpegData: gpanoJPEG,
+            width: outW,
+            height: outH,
+            engineTag: StitchingEngine.opencvAutoStitch.shortTag
+        )
+        if saveToPhotos {
+            _ = await GPanoMetadataWriter.saveToPhotosLibrary(jpegData: gpanoJPEG)
+        }
+
+        let elapsed = Date().timeIntervalSince(startTime)
+        let diag = "OpenCV AutoStitch · \(pw)×\(ph) · \(String(format: "%.1fs", elapsed))"
+        await MainActor.run { progress(1.0, "Complete (\(String(format: "%.1fs", elapsed)))") }
+
+        return StitchedResult(
+            sdrImage: bundle.sdr,
+            edrImage: bundle.edr,
+            hdrBuffer: finalHDR,
+            jpegDataWithGainMapAndGPano: gpanoJPEG,
+            savedItem: saved,
+            centerPitchRad: centerPitch,
+            bounds: bounds,
+            isPartialSphere: true,
+            isEDR: isEDR,
+            engine: .opencvAutoStitch,
+            elapsedSeconds: elapsed,
+            diagnosticSummary: diag
+        )
+    }
+
+    // MARK: - Engines 2 & 3: Real ONNX Runtime (SuperPoint+LightGlue / DISK+LightGlue) -> Pure 3D SO(3) Rotation
+    private static func alignWithONNXModel(
+        _ shots: inout [PreparedShot],
+        model: OfflineAIModel,
+        onStep: (Double, String) -> Void
+    ) -> (alignedPairs: Int, totalPairs: Int, totalMatches: Int, totalInliers: Int, error: String?) {
+        guard let matcher = ONNXMatcherBridge(modelPath: model.localURL.path, channels: model.channels) else {
+            return (0, shots.count - 1, 0, 0, "Failed to load \(model.displayName) ONNX session. Try re-downloading in Settings.")
+        }
+
+        let n = shots.count
+        let rgbaFrames: [Data] = shots.map { hdrBufferToRGBA8($0.buffer) }
+
+        var aligned: Set<Int> = [0]
+        var alignedPairs = 0
+        var totalMatches = 0
+        var totalInliers = 0
+        let totalPairs = n - 1
+
+        for step in 0..<totalPairs {
+            // Maximum-overlap spanning tree: pick the unaligned shot closest in angle to any already-aligned shot
+            var bestSrc = -1
+            var bestDst = -1
+            var bestDot: Float = -2.0
+
+            for i in 0..<n where !aligned.contains(i) {
+                for j in aligned {
+                    let d = simd_dot(shots[i].basis.forward, shots[j].basis.forward)
+                    if d > bestDot {
+                        bestDot = d
+                        bestSrc = i
+                        bestDst = j
+                    }
+                }
+            }
+
+            guard bestSrc >= 0, bestDst >= 0 else { break }
+
+            onStep(Double(step) / Double(max(1, totalPairs)), "1/4 \(model.displayName) (\(step + 1)/\(totalPairs))…")
+
+            let srcShot = shots[bestSrc]
+            let dstShot = shots[bestDst]
+            let origW = Int32(srcShot.buffer.width)
+            let origH = Int32(srcShot.buffer.height)
+
+            if srcShot.buffer.width == dstShot.buffer.width && srcShot.buffer.height == dstShot.buffer.height,
+               let matchRes = matcher.matchSrcRGBA(
+                rgbaFrames[bestSrc],
+                dstRGBA: rgbaFrames[bestDst],
+                origW: origW,
+                origH: origH,
+                netW: 512,
+                netH: 384,
+                minScore: 0.22
+               ) {
+                let mCount = Int(matchRes.matchCount)
+                totalMatches += mCount
+
+                if mCount >= 12 {
+                    let fx = 0.5 * Float(origW) / tan(max(0.2, srcShot.hFovRad) * 0.5)
+                    let fy = 0.5 * Float(origH) / tan(max(0.2, srcShot.vFovRad) * 0.5)
+                    var inliers: Int32 = 0
+
+                    if let rotData = OpenCVStitchBridge.estimateRotation(
+                        fromSrcPoints: matchRes.srcPointsData,
+                        dstPoints: matchRes.dstPointsData,
+                        pointCount: matchRes.matchCount,
+                        width: origW,
+                        height: origH,
+                        fx: fx,
+                        fy: fy,
+                        outInlierCount: &inliers
+                    ), inliers >= 12, rotData.count == 9 * MemoryLayout<Float>.size {
+                        let rFloats: [Float] = rotData.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+                        let R_cv = simd_float3x3(rows: [
+                            SIMD3<Float>(rFloats[0], rFloats[1], rFloats[2]),
+                            SIMD3<Float>(rFloats[3], rFloats[4], rFloats[5]),
+                            SIMD3<Float>(rFloats[6], rFloats[7], rFloats[8])
+                        ])
+
+                        // M_dst columns = [dst.right, -dst.up, dst.forward] (OpenCV camera axes -> World)
+                        let M_dst = simd_float3x3(columns: (
+                            dstShot.basis.right,
+                            -dstShot.basis.up,
+                            dstShot.basis.forward
+                        ))
+                        let M_src_new = M_dst * R_cv
+                        let newBasis = CameraBasis(
+                            right: M_src_new.columns.0,
+                            up: -M_src_new.columns.1,
+                            forward: M_src_new.columns.2
+                        )
+
+                        // Sanity check against CoreMotion gyro prior (< 18° deviation prevents any wild flip)
+                        let dotPrior = max(-1.0, min(1.0, simd_dot(newBasis.forward, srcShot.basis.forward)))
+                        let angleDeg = acos(dotPrior) * 180.0 / .pi
+                        if angleDeg < 18.0 {
+                            shots[bestSrc].basis = newBasis
+                            alignedPairs += 1
+                            totalInliers += Int(inliers)
+                        }
+                    }
+                }
+            }
+
+            aligned.insert(bestSrc)
+        }
+
+        return (alignedPairs, totalPairs, totalMatches, totalInliers, nil)
+    }
+
+    // MARK: - Linear HDRBuffer -> Tone-Mapped sRGB RGBA8 Converter
+    private static func hdrBufferToRGBA8(_ buf: HDRBuffer) -> Data {
+        let count = buf.width * buf.height
+        var rgba = [UInt8](repeating: 255, count: count * 4)
+        buf.rgb.withUnsafeBufferPointer { src in
+            for i in 0..<count {
+                let s = i * 3
+                let d = i * 4
+                let r = max(0, src[s])
+                let g = max(0, src[s + 1])
+                let b = max(0, src[s + 2])
+                // Filmic tone-compression so bright HDR windows/bulbs retain crisp texture for AI/OpenCV matching
+                let tr = r / (1.0 + 0.35 * r)
+                let tg = g / (1.0 + 0.35 * g)
+                let tb = b / (1.0 + 0.35 * b)
+                rgba[d]     = UInt8(min(255.0, powf(min(1.0, tr), 1.0 / 2.2) * 255.0))
+                rgba[d + 1] = UInt8(min(255.0, powf(min(1.0, tg), 1.0 / 2.2) * 255.0))
+                rgba[d + 2] = UInt8(min(255.0, powf(min(1.0, tb), 1.0 / 2.2) * 255.0))
+                rgba[d + 3] = 255
+            }
+        }
+        return Data(rgba)
+    }
+
+    // MARK: - Clean Rigid Spherical Equirectangular Shot Sampler (Zero Wavy Distortion!)
     @inline(__always)
     private static func sampleShot(
         _ s: PreparedShot,
@@ -398,44 +736,8 @@ enum SphereStitcher {
         v: Float,
         centerYaw: Float
     ) -> (Float, Float, Float)? {
-        var sampleU = u
-        var sampleV = v
-
-        // Accumulate symmetric bi-directional optical-flow parallax warps
-        if !s.flowPatches.isEmpty {
-            var accU: Float = 0
-            var accV: Float = 0
-            for fp in s.flowPatches {
-                let nu = (u - fp.minU) / fp.spanU
-                let nv = (v - fp.minV) / fp.spanV
-                if nu > 0.0 && nu < 1.0 && nv > 0.0 && nv < 1.0 {
-                    let fx = nu * Float(fp.width - 1)
-                    let fy = nv * Float(fp.height - 1)
-                    let x0 = Int(fx), y0 = Int(fy)
-                    let x1 = min(x0 + 1, fp.width - 1)
-                    let y1 = min(y0 + 1, fp.height - 1)
-                    let tx = fx - Float(x0), ty = fy - Float(y0)
-                    let i00 = y0 * fp.width + x0, i10 = y0 * fp.width + x1
-                    let i01 = y1 * fp.width + x0, i11 = y1 * fp.width + x1
-                    let w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty)
-                    let w01 = (1 - tx) * ty,       w11 = tx * ty
-                    accU += fp.du[i00] * w00 + fp.du[i10] * w10 + fp.du[i01] * w01 + fp.du[i11] * w11
-                    accV += fp.dv[i00] * w00 + fp.dv[i10] * w10 + fp.dv[i01] * w01 + fp.dv[i11] * w11
-                }
-            }
-            sampleU += accU
-            sampleV = max(0.0001, min(0.9999, sampleV + accV))
-        }
-
-        let p = s.invWarpUV * SIMD3<Float>(sampleU, sampleV, 1.0)
-        guard abs(p.z) > 0.0001 else { return nil }
-        var wu = p.x / p.z
-        let wv = p.y / p.z
-        guard wv >= 0.0 && wv <= 1.0 else { return nil }
-        if wu < 0 { wu += 1.0 } else if wu >= 1.0 { wu -= 1.0 }
-
-        let yaw = centerYaw + (wu - 0.5) * 2.0 * Float.pi
-        let pitch = Float.pi * 0.5 - wv * Float.pi
+        let yaw = centerYaw + (u - 0.5) * 2.0 * Float.pi
+        let pitch = Float.pi * 0.5 - v * Float.pi
         let cosP = cos(pitch)
         let dx = sin(yaw) * cosP
         let dy = cos(yaw) * cosP
@@ -469,382 +771,6 @@ enum SphereStitcher {
         let pg = (src[i00 + 1] * w00 + src[i10 + 1] * w10 + src[i01 + 1] * w01 + src[i11 + 1] * w11) * s.gainG * vig
         let pb = (src[i00 + 2] * w00 + src[i10 + 2] * w10 + src[i01 + 2] * w01 + src[i11 + 2] * w11) * s.gainB * vig
         return (pr, pg, pb)
-    }
-
-    // MARK: - Stage 1: Global Registration + Symmetric Bi-Directional Neural Optical Flow
-    private static func alignShots(
-        _ shots: inout [PreparedShot],
-        centerYaw: Float,
-        engine: StitchingEngine,
-        onStep: (Double, String) -> Void
-    ) {
-        let W = 1024, H = 512
-        let count = W * H
-        var refGray = [UInt8](repeating: 0, count: count)
-        var refValid = [Bool](repeating: false, count: count)
-        var refOwner = [Int16](repeating: -1, count: count)
-
-        func renderShotToGray(_ s: PreparedShot) -> ([UInt8], [Bool], Int, Int, Int, Int) {
-            var gray = [UInt8](repeating: 0, count: count)
-            var valid = [Bool](repeating: false, count: count)
-            var minX = W - 1, maxX = 0, minY = H - 1, maxY = 0
-            let bw = s.buffer.width, bh = s.buffer.height
-            let invW = 1.0 / Float(W), invH = 1.0 / Float(H)
-
-            s.buffer.rgb.withUnsafeBufferPointer { src in
-                for y in 0..<H {
-                    let v = (Float(y) + 0.5) * invH
-                    let row = y * W
-                    for x in 0..<W {
-                        let u = (Float(x) + 0.5) * invW
-                        guard let (r, g, b) = sampleShot(s, src: src, bw: bw, bh: bh, u: u, v: v, centerYaw: centerYaw) else { continue }
-                        let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
-                        let gVal = min(255.0, max(0.0, logf(1.0 + lum * 4.0) / logf(5.0) * 255.0))
-                        gray[row + x] = UInt8(gVal)
-                        valid[row + x] = true
-                        if x < minX { minX = x }; if x > maxX { maxX = x }
-                        if y < minY { minY = y }; if y > maxY { maxY = y }
-                    }
-                }
-            }
-            return (gray, valid, minX, maxX, minY, maxY)
-        }
-
-        func splatIntoRef(_ s: PreparedShot, shotIdx: Int) {
-            let (gray, valid, _, _, _, _) = renderShotToGray(s)
-            for i in 0..<count where valid[i] {
-                refGray[i] = refValid[i] ? UInt8((Int(refGray[i]) + Int(gray[i])) / 2) : gray[i]
-                refValid[i] = true
-                if refOwner[i] < 0 { refOwner[i] = Int16(shotIdx) }
-            }
-        }
-
-        func extractPatchGrayAndMask(from buf: [UInt8], valid: [Bool], x0: Int, y0: Int, pw: Int, ph: Int) -> (Data, Data) {
-            var gOut = [UInt8](repeating: 0, count: pw * ph)
-            var mOut = [UInt8](repeating: 0, count: pw * ph)
-            for py in 0..<ph {
-                let srcRow = (y0 + py) * W + x0
-                let dstRow = py * pw
-                for px in 0..<pw {
-                    gOut[dstRow + px] = buf[srcRow + px]
-                    mOut[dstRow + px] = valid[srcRow + px] ? 255 : 0
-                }
-            }
-            return (Data(gOut), Data(mOut))
-        }
-
-        func makeGrayCIImage(from buf: [UInt8], x0: Int, y0: Int, pw: Int, ph: Int) -> CIImage? {
-            var rgba = [UInt8](repeating: 255, count: pw * ph * 4)
-            for py in 0..<ph {
-                let srcRow = (y0 + (ph - 1 - py)) * W + x0
-                let dstRow = py * pw * 4
-                for px in 0..<pw {
-                    let v = buf[srcRow + px]
-                    let o = dstRow + px * 4
-                    rgba[o] = v; rgba[o + 1] = v; rgba[o + 2] = v; rgba[o + 3] = 255
-                }
-            }
-            let data = Data(rgba)
-            return CIImage(
-                bitmapData: data,
-                bytesPerRow: pw * 4,
-                size: CGSize(width: pw, height: ph),
-                format: .RGBA8,
-                colorSpace: CGColorSpaceCreateDeviceRGB()
-            )
-        }
-
-        func tryOpenCVHomography(
-            shotGray: [UInt8], shotValid: [Bool],
-            oMinX: Int, oMinY: Int, pw: Int, ph: Int
-        ) -> simd_float3x3? {
-            let (tgtG, tgtM) = extractPatchGrayAndMask(from: shotGray, valid: shotValid, x0: oMinX, y0: oMinY, pw: pw, ph: ph)
-            let (refG, refM) = extractPatchGrayAndMask(from: refGray, valid: refValid, x0: oMinX, y0: oMinY, pw: pw, ph: ph)
-            var inliers: Int32 = 0
-            guard let hData = OpenCVStitchBridge.computeHomography(
-                fromGray: tgtG,
-                toRefGray: refG,
-                width: Int32(pw),
-                height: Int32(ph),
-                targetMask: tgtM,
-                refMask: refM,
-                outInlierCount: &inliers
-            ), inliers >= 12, hData.count == 9 * MemoryLayout<Float>.size else {
-                return nil
-            }
-
-            let hFloats: [Float] = hData.withUnsafeBytes { ptr in
-                Array(ptr.bindMemory(to: Float.self))
-            }
-            let H_cv = simd_float3x3(rows: [
-                SIMD3<Float>(hFloats[0], hFloats[1], hFloats[2]),
-                SIMD3<Float>(hFloats[3], hFloats[4], hFloats[5]),
-                SIMD3<Float>(hFloats[6], hFloats[7], hFloats[8])
-            ])
-
-            let corners = [
-                SIMD3<Float>(0, 0, 1),
-                SIMD3<Float>(Float(pw), 0, 1),
-                SIMD3<Float>(0, Float(ph), 1),
-                SIMD3<Float>(Float(pw), Float(ph), 1)
-            ]
-            var maxDisp: Float = 0
-            for c in corners {
-                let tc = H_cv * c
-                if abs(tc.z) < 0.25 { return nil }
-                maxDisp = max(maxDisp, hypot((tc.x / tc.z) - c.x, (tc.y / tc.z) - c.y))
-            }
-            guard maxDisp > 0.2 && maxDisp < Float(H) * 0.13 else { return nil }
-
-            let uvToPatchTL = simd_float3x3(rows: [
-                SIMD3<Float>(Float(W), 0, -Float(oMinX)),
-                SIMD3<Float>(0, Float(H), -Float(oMinY)),
-                SIMD3<Float>(0, 0, 1)
-            ])
-            return uvToPatchTL.inverse * H_cv.inverse * uvToPatchTL
-        }
-
-        func tryAppleVisionHomography(
-            shotGray: [UInt8],
-            oMinX: Int, oMinY: Int, pw: Int, ph: Int
-        ) -> simd_float3x3? {
-            guard let refCI = makeGrayCIImage(from: refGray, x0: oMinX, y0: oMinY, pw: pw, ph: ph),
-                  let curCI = makeGrayCIImage(from: shotGray, x0: oMinX, y0: oMinY, pw: pw, ph: ph) else {
-                return nil
-            }
-            let homoReq = VNHomographicImageRegistrationRequest(targetedCIImage: refCI)
-            let transReq = VNTranslationalImageRegistrationRequest(targetedCIImage: refCI)
-            let handler = VNImageRequestHandler(ciImage: curCI, options: [:])
-            try? handler.perform([homoReq, transReq])
-
-            if let obs = homoReq.results?.first as? VNImageHomographicAlignmentObservation {
-                let H_pix = obs.warpTransform
-                let corners = [
-                    SIMD3<Float>(0, 0, 1),
-                    SIMD3<Float>(Float(pw), 0, 1),
-                    SIMD3<Float>(0, Float(ph), 1),
-                    SIMD3<Float>(Float(pw), Float(ph), 1)
-                ]
-                var maxDisp: Float = 0
-                var validH = true
-                let det = simd_determinant(H_pix)
-                if !det.isFinite || det < 0.55 || det > 1.8 { validH = false }
-                for c in corners where validH {
-                    let tc = H_pix * c
-                    if abs(tc.z) < 0.2 { validH = false; break }
-                    maxDisp = max(maxDisp, hypot((tc.x / tc.z) - c.x, (tc.y / tc.z) - c.y))
-                }
-                if validH && maxDisp > 0.25 && maxDisp < Float(H) * 0.11 {
-                    let uvToPatch = simd_float3x3(rows: [
-                        SIMD3<Float>(Float(W), 0, -Float(oMinX)),
-                        SIMD3<Float>(0, -Float(H), Float(oMinY + ph - 1)),
-                        SIMD3<Float>(0, 0, 1)
-                    ])
-                    return uvToPatch.inverse * H_pix.inverse * uvToPatch
-                }
-            }
-
-            if let tObs = transReq.results?.first as? VNImageTranslationAlignmentObservation {
-                let t = tObs.alignmentTransform
-                let disp = hypot(Float(t.tx), Float(t.ty))
-                if disp > 0.25 && disp < Float(H) * 0.10 {
-                    let du = -Float(t.tx) / Float(W)
-                    let dv = Float(t.ty) / Float(H)
-                    return simd_float3x3(rows: [
-                        SIMD3<Float>(1, 0, du),
-                        SIMD3<Float>(0, 1, dv),
-                        SIMD3<Float>(0, 0, 1)
-                    ])
-                }
-            }
-            return nil
-        }
-
-        /// Computes Symmetric Bi-Directional Neural Optical-Flow Patches (+0.5 for cur, -0.5 for neighbor)
-        /// so parallax steps on indoor doorframes/curtain rods meet seamlessly at the midpoint!
-        func computeBiDirectionalFlowPatches(
-            alignedShot: PreparedShot,
-            oMinX: Int, oMinY: Int, pw: Int, ph: Int
-        ) -> (forward: FlowWarpPatch, inverse: FlowWarpPatch)? {
-            guard pw >= 64 && ph >= 64 else { return nil }
-            let (alignedGray, alignedValid, _, _, _, _) = renderShotToGray(alignedShot)
-            guard let refCI = makeGrayCIImage(from: refGray, x0: oMinX, y0: oMinY, pw: pw, ph: ph),
-                  let curCI = makeGrayCIImage(from: alignedGray, x0: oMinX, y0: oMinY, pw: pw, ph: ph) else {
-                return nil
-            }
-
-            let flowReq = VNGenerateOpticalFlowRequest(targetedCIImage: curCI)
-            flowReq.computationAccuracy = .high
-            flowReq.outputPixelFormat = kCVPixelFormatType_TwoComponent32Float
-            let handler = VNImageRequestHandler(ciImage: refCI, options: [:])
-            do {
-                try handler.perform([flowReq])
-            } catch {
-                return nil
-            }
-
-            guard let obs = flowReq.results?.first as? VNPixelBufferObservation else { return nil }
-            let pb = obs.pixelBuffer
-            CVPixelBufferLockBaseAddress(pb, .readOnly)
-            defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
-
-            guard let base = CVPixelBufferGetBaseAddress(pb) else { return nil }
-            let fW = CVPixelBufferGetWidth(pb)
-            let fH = CVPixelBufferGetHeight(pb)
-            let bpr = CVPixelBufferGetBytesPerRow(pb)
-            guard fW >= 16 && fH >= 16 else { return nil }
-
-            let gW = min(64, fW)
-            let gH = min(64, fH)
-            var duPos = [Float](repeating: 0, count: gW * gH)
-            var dvPos = [Float](repeating: 0, count: gW * gH)
-
-            let maxShiftPx: Float = 16.0
-            let invW = 1.0 / Float(W)
-            let invH = 1.0 / Float(H)
-
-            for gy in 0..<gH {
-                let fyNorm = (Float(gy) + 0.5) / Float(gH)
-                let srcY = min(fH - 1, Int(fyNorm * Float(fH)))
-                let rowPtr = base.advanced(by: srcY * bpr).assumingMemoryBound(to: Float.self)
-                let edgeY = sin(fyNorm * Float.pi)
-                let featherY = edgeY * edgeY
-                let globalY = min(H - 1, oMinY + Int(fyNorm * Float(ph)))
-
-                for gx in 0..<gW {
-                    let fxNorm = (Float(gx) + 0.5) / Float(gW)
-                    let srcX = min(fW - 1, Int(fxNorm * Float(fW)))
-                    let globalX = min(W - 1, oMinX + Int(fxNorm * Float(pw)))
-                    let gIdx = globalY * W + globalX
-
-                    guard refValid[gIdx] && alignedValid[gIdx] else { continue }
-
-                    let dx = rowPtr[srcX * 2]
-                    let dy = rowPtr[srcX * 2 + 1]
-                    guard dx.isFinite && dy.isFinite else { continue }
-
-                    let mag = hypot(dx, dy)
-                    let clampedScale = mag > maxShiftPx ? (maxShiftPx / mag) : 1.0
-                    let edgeX = sin(fxNorm * Float.pi)
-                    // 0.50 symmetric half-warp on each side!
-                    let feather = featherY * edgeX * edgeX * 0.50
-
-                    duPos[gy * gW + gx] = (dx * clampedScale * feather) * invW
-                    dvPos[gy * gW + gx] = (-dy * clampedScale * feather) * invH
-                }
-            }
-
-            // 3-pass 3x3 smoothing for guaranteed C1 fold-free warp
-            for _ in 0..<3 {
-                var sU = duPos, sV = dvPos
-                for y in 1..<(gH - 1) {
-                    for x in 1..<(gW - 1) {
-                        var sumU: Float = 0, sumV: Float = 0
-                        for ky in -1...1 {
-                            for kx in -1...1 {
-                                let idx = (y + ky) * gW + (x + kx)
-                                sumU += duPos[idx]
-                                sumV += dvPos[idx]
-                            }
-                        }
-                        sU[y * gW + x] = sumU / 9.0
-                        sV[y * gW + x] = sumV / 9.0
-                    }
-                }
-                duPos = sU; dvPos = sV
-            }
-
-            let duNeg = duPos.map { -$0 }
-            let dvNeg = dvPos.map { -$0 }
-
-            let minU = Float(oMinX) / Float(W)
-            let minV = Float(oMinY) / Float(H)
-            let spanU = max(0.001, Float(pw) / Float(W))
-            let spanV = max(0.001, Float(ph) / Float(H))
-
-            let fwd = FlowWarpPatch(minU: minU, minV: minV, spanU: spanU, spanV: spanV, width: gW, height: gH, du: duPos, dv: dvPos)
-            let inv = FlowWarpPatch(minU: minU, minV: minV, spanU: spanU, spanV: spanV, width: gW, height: gH, du: duNeg, dv: dvNeg)
-            return (fwd, inv)
-        }
-
-        splatIntoRef(shots[0], shotIdx: 0)
-
-        for i in 1..<shots.count {
-            let stepFrac = Double(i) / Double(shots.count)
-            let label: String
-            switch engine {
-            case .opencvPro:   label = "1/4 OpenCV SIFT + MAGSAC++ (\(i)/\(shots.count - 1))…"
-            case .neuralANE:   label = "1/4 Neural ANE Bi-Flow (\(i)/\(shots.count - 1))…"
-            case .hybridUltra: label = "1/4 Hybrid SIFT + Bi-Flow (\(i)/\(shots.count - 1))…"
-            }
-            onStep(stepFrac, label)
-
-            let (shotGray, shotValid, sMinX, sMaxX, sMinY, sMaxY) = renderShotToGray(shots[i])
-
-            let spansEdge = (sMinX <= 2 && sMaxX >= W - 3)
-            if !spansEdge && sMaxX > sMinX + 24 && sMaxY > sMinY + 24 {
-                var oMinX = W - 1, oMaxX = 0, oMinY = H - 1, oMaxY = 0
-                var overlapPixels = 0
-                var neighborCounts: [Int: Int] = [:]
-
-                for y in sMinY...sMaxY {
-                    let row = y * W
-                    for x in sMinX...sMaxX {
-                        let p = row + x
-                        if shotValid[p] && refValid[p] {
-                            overlapPixels += 1
-                            let owner = Int(refOwner[p])
-                            if owner >= 0 && owner < i {
-                                neighborCounts[owner, default: 0] += 1
-                            }
-                            if x < oMinX { oMinX = x }; if x > oMaxX { oMaxX = x }
-                            if y < oMinY { oMinY = y }; if y > oMaxY { oMaxY = y }
-                        }
-                    }
-                }
-
-                let pw = oMaxX - oMinX + 1
-                let ph = oMaxY - oMinY + 1
-                let primaryNeighbor = neighborCounts.max(by: { $0.value < $1.value })?.key
-
-                if overlapPixels > 400 && pw >= 32 && ph >= 32 {
-                    switch engine {
-                    case .opencvPro:
-                        if let cvWarp = tryOpenCVHomography(shotGray: shotGray, shotValid: shotValid, oMinX: oMinX, oMinY: oMinY, pw: pw, ph: ph) {
-                            shots[i].invWarpUV = cvWarp
-                        } else if let visWarp = tryAppleVisionHomography(shotGray: shotGray, oMinX: oMinX, oMinY: oMinY, pw: pw, ph: ph) {
-                            shots[i].invWarpUV = visWarp
-                        }
-
-                    case .neuralANE:
-                        if let visWarp = tryAppleVisionHomography(shotGray: shotGray, oMinX: oMinX, oMinY: oMinY, pw: pw, ph: ph) {
-                            shots[i].invWarpUV = visWarp
-                        }
-                        if let (fwd, inv) = computeBiDirectionalFlowPatches(alignedShot: shots[i], oMinX: oMinX, oMinY: oMinY, pw: pw, ph: ph) {
-                            shots[i].flowPatches.append(fwd)
-                            if let nb = primaryNeighbor {
-                                shots[nb].flowPatches.append(inv)
-                            }
-                        }
-
-                    case .hybridUltra:
-                        if let cvWarp = tryOpenCVHomography(shotGray: shotGray, shotValid: shotValid, oMinX: oMinX, oMinY: oMinY, pw: pw, ph: ph) {
-                            shots[i].invWarpUV = cvWarp
-                        } else if let visWarp = tryAppleVisionHomography(shotGray: shotGray, oMinX: oMinX, oMinY: oMinY, pw: pw, ph: ph) {
-                            shots[i].invWarpUV = visWarp
-                        }
-                        if let (fwd, inv) = computeBiDirectionalFlowPatches(alignedShot: shots[i], oMinX: oMinX, oMinY: oMinY, pw: pw, ph: ph) {
-                            shots[i].flowPatches.append(fwd)
-                            if let nb = primaryNeighbor {
-                                shots[nb].flowPatches.append(inv)
-                            }
-                        }
-                    }
-                }
-            }
-
-            splatIntoRef(shots[i], shotIdx: i)
-        }
     }
 
     // MARK: - Stage 2: Linear RGB Exposure & WB Gain Compensation
@@ -966,7 +892,6 @@ enum SphereStitcher {
             }
         }
 
-        // Pure Voronoi fallback (should never hit)
         var owners = [Int16](repeating: -1, count: count)
         for p in 0..<count {
             var best: Int16 = -1

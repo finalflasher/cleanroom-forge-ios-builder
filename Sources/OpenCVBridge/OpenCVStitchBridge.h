@@ -4,21 +4,32 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface OpenCVStitchBridge : NSObject
 
-/// Computes a robust 3x3 homography mapping target patch coordinates -> reference patch coordinates
-/// using OpenCV 5.1 C++ SIFT (with ORB fallback) + CLAHE + Lowe's Ratio Test + USAC_MAGSAC++.
-/// Returns 9 Floats (row-major 3x3) wrapped in NSData, or nil if insufficient inliers.
-+ (nullable NSData *)computeHomographyFromGray:(NSData *)targetGray
-                                      toRefGray:(NSData *)refGray
-                                          width:(int)width
-                                         height:(int)height
-                                    targetMask:(NSData *)targetMask
-                                       refMask:(NSData *)refMask
-                                  outInlierCount:(int *)outInlierCount;
+/// Runs OpenCV 5.1's FULL C++ AutoStitch panorama pipeline (`cv::Stitcher::create(PANORAMA)`)
+/// directly on original rectilinear RGBA8 images (SIFT/ORB + Global BundleAdjustment + WaveCorrect
+/// + SphericalWarper + BlocksGainCompensator + Max-Flow GraphCut Seam + MultiBandBlender).
+/// Returns stitched RGBA8 bytes, setting outWidth and outHeight, or nil on failure.
++ (nullable NSData *)stitchAutoPanoramaWithRGBAFrames:(NSArray<NSData *> *)rgbaFrames
+                                               widths:(NSArray<NSNumber *> *)widths
+                                              heights:(NSArray<NSNumber *> *)heights
+                                             outWidth:(int *)outWidth
+                                            outHeight:(int *)outHeight
+                                       outStatusCode:(int *)outStatusCode;
+
+/// Given matched 2D pixel coordinates (ptsSrc -> ptsDst, packed as [x0,y0,x1,y1,...] Float32)
+/// on two rectilinear photos of size (width, height) with focal lengths (fx, fy),
+/// computes robust USAC_MAGSAC++ homography H and extracts the exact pure 3x3 camera rotation R
+/// via polar SVD decomposition of K^-1 * H * K.
+/// Returns 9 Floats (row-major 3x3 rotation matrix R) + inlier count, or nil if insufficient inliers.
++ (nullable NSData *)estimateRotationFromSrcPoints:(NSData *)srcPtsData
+                                         dstPoints:(NSData *)dstPtsData
+                                        pointCount:(int)pointCount
+                                             width:(int)width
+                                            height:(int)height
+                                                fx:(float)fx
+                                                fy:(float)fy
+                                    outInlierCount:(int *)outInlierCount;
 
 /// Native C++ OpenCV Sobel-Edge-Aware 40-Pass Red-Black Graph-Cut Seam Optimizer.
-/// Routes seams globally around sharp structural edges (doorframes, curtain rods, bulbs)
-/// into smooth flat regions (walls/ceilings) while minimizing photometric + gradient mismatch.
-/// Returns `seamW * seamH` Int16 owner IDs wrapped in NSData.
 + (nullable NSData *)optimizeSeamsWithRGB:(NSData *)rgbData
                                   weights:(NSData *)weightData
                                    nShots:(int)nShots

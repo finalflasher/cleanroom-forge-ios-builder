@@ -130,7 +130,6 @@ struct CaptureView: View {
                     .padding(.top, 10)
                     .padding(.horizontal, 14)
 
-                // Live Shutter Speed / FPS / Motion-Blur Smart Telemetry Pill
                 smartTelemetryPill
                     .padding(.top, 10)
 
@@ -138,16 +137,17 @@ struct CaptureView: View {
                     Text(toast)
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 6)
-                        .background(.black.opacity(0.65), in: Capsule())
+                        .background(.black.opacity(0.72), in: Capsule())
+                        .padding(.horizontal, 16)
                         .padding(.top, 8)
                         .transition(.opacity)
                 }
 
                 Spacer()
 
-                // Smart Guidance / Motion-Blur Warning
                 Text(statusLine)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(isTooShakyWarning ? warnAmber : .white.opacity(0.9))
@@ -160,7 +160,6 @@ struct CaptureView: View {
                 modeStrip
                     .padding(.bottom, 18)
 
-                // Pure Auto-Capture Bottom Deck (NO manual shutter button!)
                 bottomDeck
                     .padding(.horizontal, 28)
                     .padding(.bottom, 22)
@@ -188,7 +187,6 @@ struct CaptureView: View {
             lastTickDate = now
             handleAlignmentTick(dt: dt)
         }
-        // Item-bound fullScreenCover guarantees result is ALWAYS non-nil
         .fullScreenCover(item: $stitchedResult) { res in
             SphereViewer360Sheet(
                 edrImage: res.edrImage,
@@ -228,7 +226,7 @@ struct CaptureView: View {
                 Circle()
                     .fill(camera.isLowShutterSpeed ? warnAmber : Color.green.opacity(0.85))
                     .frame(width: 6, height: 6)
-                Text("\(camera.shutterLabel) · \(camera.activeFPS)fps")
+                Text("\(camera.shutterLabel) · \(camera.activeFPS)fps · \(settings.engine.shortTag)")
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.88))
                 if camera.isLowShutterSpeed {
@@ -266,7 +264,6 @@ struct CaptureView: View {
 
     private var topGlassBar: some View {
         HStack(spacing: 0) {
-            // HDR Mode toggle
             Button {
                 let all = HDRMode.allCases
                 if let idx = all.firstIndex(of: hdrMode) {
@@ -288,7 +285,6 @@ struct CaptureView: View {
 
             Divider().frame(height: 13).overlay(Color.white.opacity(0.18))
 
-            // Resolution toggle (4K / 6K)
             Button {
                 resolution = (resolution == .res4K) ? .res6K : .res4K
                 showToast("Output · \(resolution.width)×\(resolution.height)")
@@ -302,7 +298,6 @@ struct CaptureView: View {
 
             Divider().frame(height: 13).overlay(Color.white.opacity(0.18))
 
-            // FPS Mode toggle (AUTO / 60 / 30)
             Button {
                 let all = FPSMode.allCases
                 if let idx = all.firstIndex(of: camera.fpsMode) {
@@ -320,7 +315,6 @@ struct CaptureView: View {
 
             Spacer()
 
-            // AE/AWB Lock toggle
             Button {
                 autoLockExposure.toggle()
                 if !autoLockExposure {
@@ -336,7 +330,6 @@ struct CaptureView: View {
                     .frame(width: 28, height: 28)
             }
 
-            // Recenter / Reset
             Button {
                 resetSession()
             } label: {
@@ -346,7 +339,6 @@ struct CaptureView: View {
                     .frame(width: 28, height: 28)
             }
 
-            // Stitch Engine & Raw Lab Settings
             Button {
                 showSettings = true
             } label: {
@@ -412,7 +404,6 @@ struct CaptureView: View {
 
     private var bottomDeck: some View {
         HStack {
-            // Left: EDR Gallery thumbnail
             Button {
                 showGallery = true
             } label: {
@@ -441,7 +432,6 @@ struct CaptureView: View {
 
             Spacer()
 
-            // Center: Pure Auto-Capture Progress Ring -> becomes Tap-to-Stitch (✓) once >= 2 shots captured!
             if shots.count >= 2 {
                 Button {
                     finishAndStitch()
@@ -465,7 +455,6 @@ struct CaptureView: View {
                 }
                 .disabled(camera.isCapturing || isStitching)
             } else {
-                // Non-tappable Auto-Capture Status Orb (prevents accidental manual shutter presses!)
                 ZStack {
                     Circle()
                         .strokeBorder(.white.opacity(0.22), lineWidth: 2.5)
@@ -489,7 +478,6 @@ struct CaptureView: View {
 
             Spacer()
 
-            // Right: Undo Last Shot
             Button {
                 undoLastShot()
             } label: {
@@ -515,6 +503,7 @@ struct CaptureView: View {
                 Text(stitchStageText)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
 
                 Text("\(Int(stitchProgress * 100))% · \(settings.engine.title) · \(resolution.width)×\(resolution.height)")
                     .font(.caption.monospacedDigit())
@@ -550,8 +539,6 @@ struct CaptureView: View {
             }
         }
 
-        // Smart Shutter-Speed & Motion-Blur Guard:
-        // In slow shutter speed (< 1/32s), require much steadier hand + longer settle time!
         let slowShutter = camera.isLowShutterSpeed
         let maxAllowedSpeed: Float = slowShutter ? 0.14 : 0.36
         let requiredHoldSec: CGFloat = slowShutter ? 0.62 : 0.34
@@ -559,7 +546,6 @@ struct CaptureView: View {
         let inTargetZone = bestAngle < 3.6
         if inTargetZone, let tid = bestID {
             if motion.angularSpeed > maxAllowedSpeed {
-                // Aligned on dot, but phone is moving too fast for current shutter speed -> warn & pause!
                 isTooShakyWarning = true
                 holdProgress = max(0, holdProgress - dt * 2.5)
                 lockedTargetID = tid
@@ -664,9 +650,16 @@ struct CaptureView: View {
 
     private func finishAndStitch() {
         guard !shots.isEmpty else { return }
+        let chosenEngine = settings.engine
+
+        if !chosenEngine.isReadyToUse {
+            showToast("Download \(chosenEngine.title) in Settings first")
+            showSettings = true
+            return
+        }
+
         isStitching = true
         stitchProgress = 0
-        let chosenEngine = settings.engine
         let shouldSaveRaw = settings.saveRawSessions
         stitchStageText = shouldSaveRaw ? "Saving raw EDR sequence…" : "Starting \(chosenEngine.title)…"
 
@@ -704,8 +697,9 @@ struct CaptureView: View {
                 if let res = result {
                     lastThumbnail = res.edrImage
                     stitchedResult = res
+                    showToast(res.diagnosticSummary)
                 } else {
-                    showToast("Stitching failed")
+                    showToast(SphereStitcher.lastErrorMessage ?? "Stitching failed")
                 }
             }
         }
@@ -713,7 +707,7 @@ struct CaptureView: View {
 
     private func showToast(_ text: String) {
         withAnimation(.easeInOut(duration: 0.18)) { toastText = text }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) {
             if toastText == text {
                 withAnimation(.easeInOut(duration: 0.2)) { toastText = nil }
             }

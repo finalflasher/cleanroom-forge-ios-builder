@@ -5,60 +5,80 @@ import UIKit
 import SwiftUI
 
 enum StitchingEngine: String, CaseIterable, Identifiable, Codable {
-    case opencvPro = "opencv"
-    case neuralANE = "neural"
-    case hybridUltra = "hybrid"
+    case opencvAutoStitch = "autostitch"
+    case superpointAI = "superpoint"
+    case diskAI = "disk"
+    case visionEDR = "vision"
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .opencvPro: return "OpenCV Pro"
-        case .neuralANE: return "Neural ANE"
-        case .hybridUltra: return "Hybrid Ultra"
+        case .opencvAutoStitch: return "OpenCV AutoStitch"
+        case .superpointAI: return "SuperPoint + LightGlue"
+        case .diskAI: return "DISK + LightGlue RGB"
+        case .visionEDR: return "Vision EDR Pro"
         }
     }
 
     var shortTag: String {
         switch self {
-        case .opencvPro: return "OpenCV"
-        case .neuralANE: return "Neural"
-        case .hybridUltra: return "Hybrid"
+        case .opencvAutoStitch: return "AutoStitch"
+        case .superpointAI: return "SuperPoint"
+        case .diskAI: return "DISK"
+        case .visionEDR: return "VisionEDR"
         }
     }
 
     var badge: String {
         switch self {
-        case .opencvPro: return "C++ MAGSAC++"
-        case .neuralANE: return "A18 PRO ANE"
-        case .hybridUltra: return "BEST QUALITY"
+        case .opencvAutoStitch: return "BUILT-IN · C++"
+        case .superpointAI: return "ONNX AI · 51 MB"
+        case .diskAI: return "ONNX RGB · 50 MB"
+        case .visionEDR: return "BUILT-IN · EDR"
         }
     }
 
     var subtitle: String {
         switch self {
-        case .opencvPro:
-            return "OpenCV 5.1 C++ SIFT/ORB + CLAHE + USAC MAGSAC++ homography & Potts seam"
-        case .neuralANE:
-            return "Apple Neural Engine Vision 8-DoF homography + Dense Neural Optical-Flow parallax warp"
-        case .hybridUltra:
-            return "OpenCV C++ MAGSAC++ global alignment + Neural Optical-Flow de-ghosting + Linear EDR blend"
+        case .opencvAutoStitch:
+            return "Full OpenCV 5.1 cv::Stitcher on raw photos: Global 3D Bundle Adjustment, Wave Correction, Max-Flow GraphCut & Multi-Band"
+        case .superpointAI:
+            return "Downloadable ETHz LightGlue Transformer + SuperPoint neural matcher -> SVD 3D Rotation + 6-Band Linear EDR"
+        case .diskAI:
+            return "Downloadable 3-channel RGB DISK neural keypoints + LightGlue Transformer -> SVD 3D Rotation + 6-Band Linear EDR"
+        case .visionEDR:
+            return "Rigid 3-DoF spherical alignment (zero wavy distortion) + C++ Edge-Aware Graph-Cut + 6-Band Linear EDR"
         }
     }
 
     var iconName: String {
         switch self {
-        case .opencvPro: return "viewfinder.circle"
-        case .neuralANE: return "cpu"
-        case .hybridUltra: return "sparkles"
+        case .opencvAutoStitch: return "pano.fill"
+        case .superpointAI: return "brain.head.profile"
+        case .diskAI: return "sparkles"
+        case .visionEDR: return "cube.transparent"
         }
+    }
+
+    var requiredModel: OfflineAIModel? {
+        switch self {
+        case .superpointAI: return .superpointLightGlue
+        case .diskAI: return .diskLightGlue
+        case .opencvAutoStitch, .visionEDR: return nil
+        }
+    }
+
+    var isReadyToUse: Bool {
+        guard let model = requiredModel else { return true }
+        return model.isDownloaded
     }
 }
 
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
 
-    @AppStorage("spherehdr_stitch_engine") var engineRaw: String = StitchingEngine.hybridUltra.rawValue {
+    @AppStorage("spherehdr_stitch_engine_v7") var engineRaw: String = StitchingEngine.opencvAutoStitch.rawValue {
         willSet { objectWillChange.send() }
     }
     @AppStorage("spherehdr_save_raw_sessions") var saveRawSessions: Bool = true {
@@ -72,7 +92,7 @@ final class AppSettings: ObservableObject {
     }
 
     var engine: StitchingEngine {
-        get { StitchingEngine(rawValue: engineRaw) ?? .hybridUltra }
+        get { StitchingEngine(rawValue: engineRaw) ?? .opencvAutoStitch }
         set { engineRaw = newValue.rawValue }
     }
 }
@@ -171,6 +191,7 @@ struct StitchedResult: Identifiable {
     let isEDR: Bool
     let engine: StitchingEngine
     let elapsedSeconds: Double
+    let diagnosticSummary: String
 }
 
 struct GalleryViewerPayload: Identifiable {
@@ -207,7 +228,6 @@ struct CameraBasis: Codable, Equatable {
     var pitch: Float { asin(max(-1.0, min(1.0, forward.z))) }
     var roll: Float { atan2(right.z, up.z) }
 
-    /// 3-DoF rotation adjustment (world yaw, local pitch, local roll) for sub-degree stitch alignment.
     func adjusted(deltaYaw: Float, deltaPitch: Float, deltaRoll: Float = 0) -> CameraBasis {
         let cy = cos(deltaYaw), sy = sin(deltaYaw)
         func rotZ(_ v: SIMD3<Float>) -> SIMD3<Float> {
@@ -217,13 +237,11 @@ struct CameraBasis: Codable, Equatable {
         var u = rotZ(up)
         var f = rotZ(forward)
 
-        // Local pitch around right
         let cp = cos(deltaPitch), sp = sin(deltaPitch)
         f = simd_normalize(f * cp + u * sp)
         u = simd_normalize(simd_cross(r, f))
         r = simd_normalize(simd_cross(f, u))
 
-        // Local roll around forward
         if abs(deltaRoll) > 0.0001 {
             let cr = cos(deltaRoll), sr = sin(deltaRoll)
             let r2 = simd_normalize(r * cr + u * sr)
