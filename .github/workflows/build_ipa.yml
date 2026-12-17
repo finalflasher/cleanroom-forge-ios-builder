@@ -1,6 +1,8 @@
 name: Build Unsigned iOS IPA
 on:
   push:
+    branches:
+      - photosphere-hdr-pro
     paths-ignore:
       - 'scripts/**'
       - '.github/workflows/export_superpoint_lightglue.yml'
@@ -13,7 +15,7 @@ concurrency:
 
 jobs:
   build-ipa:
-    runs-on: macos-latest
+    runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
