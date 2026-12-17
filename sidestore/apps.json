@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "11.9.0",
+          "buildVersion": "25",
+          "date": "2026-12-17T09:17:03Z",
+          "localizedDescription": "\u2022 Fixed black TV & dark object stripe corruption via true OpenCV alpha validity mask.\n\u2022 Minimal percentage-only progress pill tucked directly under Dynamic Island + removed background toast.\n\u2022 Hybrid Settings (core controls up front) + unified SF Pro typography across the app.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v11.9.0/SphereHDR_v11.9.0.ipa",
+          "size": 4145482,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "11.8.0",
           "buildVersion": "24",
           "date": "2026-12-17T08:34:01Z",
@@ -164,11 +173,11 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "11.8.0",
-      "versionDate": "2026-12-17T08:34:01Z",
-      "versionDescription": "\u2022 All tappable controls (AUTO/HYBRID, EV, Lens, HDR, AE Lock, Recenter, Settings) now in bottom thumb zone.\n\u2022 Minimal SF Symbols (no emojis) + revamped Settings with UI Text Size & UI Scale sliders.\n\u2022 Fixed Ghost #1 box inverted roll + CLAHE SIFT & tighter 3-band stitch blending.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v11.8.0/SphereHDR_v11.8.0.ipa",
-      "size": 4161089
+      "version": "11.9.0",
+      "versionDate": "2026-12-17T09:17:03Z",
+      "versionDescription": "\u2022 Fixed black TV & dark object stripe corruption via true OpenCV alpha validity mask.\n\u2022 Minimal percentage-only progress pill tucked directly under Dynamic Island + removed background toast.\n\u2022 Hybrid Settings (core controls up front) + unified SF Pro typography across the app.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v11.9.0/SphereHDR_v11.9.0.ipa",
+      "size": 4145482
     }
   ],
   "news": [
