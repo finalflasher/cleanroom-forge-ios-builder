@@ -632,7 +632,7 @@ bool runGyroStabilizedDetailStitch(
     compensator->feed(corners, imagesWarped, masksWarped);
 
     // Center-weighted seam bias: gently erode the outermost distorted 0.5x rim ONLY where another frame covers it
-    {
+    try {
         cv::Rect seamRoi = cv::detail::resultRoi(corners, sizes);
         if (seamRoi.width > 16 && seamRoi.height > 16 && seamRoi.width <= 8000 && seamRoi.height <= 4500) {
             cv::Mat covCount = cv::Mat::zeros(seamRoi.size(), CV_16U);
@@ -674,6 +674,8 @@ bool runGyroStabilizedDetailStitch(
                 eroded.copyTo(masksWarped[i]);
             }
         }
+    } catch (...) {
+        // Fallback safely to unmodified masksWarped if center-bias encounters an edge case
     }
 
     cv::Ptr<cv::detail::SeamFinder> seamFinder =
@@ -781,106 +783,106 @@ bool runGyroStabilizedDetailStitch(
 
 #if SPHEREHDR_HAS_DIS_OPTICAL_FLOW
         if (enableMicroSnap && imgWarped.cols >= 64 && imgWarped.rows >= 64) {
-            int sx = (int)std::round(relTL.x * snapScale);
-            int sy = (int)std::round(relTL.y * snapScale);
-            int sw = std::max(4, (int)std::round(imgWarped.cols * snapScale));
-            int sh = std::max(4, (int)std::round(imgWarped.rows * snapScale));
+            try {
+                int sx = (int)std::round(relTL.x * snapScale);
+                int sy = (int)std::round(relTL.y * snapScale);
+                int sw = std::max(4, (int)std::round(imgWarped.cols * snapScale));
+                int sh = std::max(4, (int)std::round(imgWarped.rows * snapScale));
 
-            cv::Mat frameSmallBGR, frameSmallGray, frameSmallMask;
-            cv::resize(imgWarped, frameSmallBGR, cv::Size(sw, sh), 0, 0, cv::INTER_AREA);
-            cv::cvtColor(frameSmallBGR, frameSmallGray, cv::COLOR_BGR2GRAY);
-            cv::resize(maskWarped, frameSmallMask, cv::Size(sw, sh), 0, 0, cv::INTER_NEAREST);
+                cv::Mat frameSmallBGR, frameSmallGray, frameSmallMask;
+                cv::resize(imgWarped, frameSmallBGR, cv::Size(sw, sh), 0, 0, cv::INTER_AREA);
+                cv::cvtColor(frameSmallBGR, frameSmallGray, cv::COLOR_BGR2GRAY);
+                cv::resize(maskWarped, frameSmallMask, cv::Size(sw, sh), 0, 0, cv::INTER_NEAREST);
 
-            cv::Rect canvasRect = cv::Rect(sx, sy, sw, sh) & cv::Rect(0, 0, snapW, snapH);
-            if (i > 0 && canvasRect.width >= 24 && canvasRect.height >= 24) {
-                cv::Rect localRect(canvasRect.x - sx, canvasRect.y - sy, canvasRect.width, canvasRect.height);
-                cv::Mat refGray = runningSnapGray(canvasRect);
-                cv::Mat refMask = runningSnapMask(canvasRect);
-                cv::Mat curGray = frameSmallGray(localRect);
-                cv::Mat curMask = frameSmallMask(localRect);
+                cv::Rect canvasRect = cv::Rect(sx, sy, sw, sh) & cv::Rect(0, 0, snapW, snapH);
+                if (i > 0 && canvasRect.width >= 32 && canvasRect.height >= 32) {
+                    cv::Rect localRect(canvasRect.x - sx, canvasRect.y - sy, canvasRect.width, canvasRect.height);
+                    // Clone to 100% contiguous CV_8UC1 buffers (DISOpticalFlow requires continuous mats!)
+                    cv::Mat refContig = runningSnapGray(canvasRect).clone();
+                    cv::Mat refMask = runningSnapMask(canvasRect).clone();
+                    cv::Mat curContig = frameSmallGray(localRect).clone();
+                    cv::Mat curMask = frameSmallMask(localRect).clone();
 
-                cv::Mat overlapMask;
-                cv::bitwise_and(refMask, curMask, overlapMask);
-                cv::Mat safeInterior;
-                cv::erode(overlapMask, safeInterior, snapErodeKernel);
+                    cv::Mat overlapMask;
+                    cv::bitwise_and(refMask, curMask, overlapMask);
+                    cv::Mat safeInterior;
+                    cv::erode(overlapMask, safeInterior, snapErodeKernel);
 
-                if (cv::countNonZero(safeInterior) >= 350) {
-                    // Compute DIS optical flow ONLY on safe interior overlap; copy refGray outside overlap so DIS never sees black cliffs
-                    cv::Mat curClean = refGray.clone();
-                    curGray.copyTo(curClean, overlapMask);
+                    if (cv::countNonZero(safeInterior) >= 350) {
+                        cv::Mat curClean = refContig.clone();
+                        curContig.copyTo(curClean, overlapMask);
 
-                    cv::Mat flowSmall;
-                    disFlow->calc(refGray, curClean, flowSmall);
+                        cv::Mat flowSmall;
+                        disFlow->calc(refContig, curClean, flowSmall);
 
-                    // Distance-feathered weight: 0 at boundary of safeInterior -> 1 inside
-                    cv::Mat distF;
-                    cv::distanceTransform(safeInterior, distF, cv::DIST_L2, 3);
-                    cv::Mat weightF = cv::min(distF / 8.0f, 1.0f);
+                        if (!flowSmall.empty() && flowSmall.size() == refContig.size() && flowSmall.type() == CV_32FC2) {
+                            cv::Mat distF;
+                            cv::distanceTransform(safeInterior, distF, cv::DIST_L2, 3);
+                            cv::Mat weightF = cv::min(distF / 8.0f, 1.0f);
 
-                    cv::Mat flowCh[2];
-                    cv::split(flowSmall, flowCh);
-                    const float maxShiftSmall = 3.0f; // ±3.0px at 0.25x = ±12.0px full-res clamp
-                    cv::max(flowCh[0], -maxShiftSmall, flowCh[0]);
-                    cv::min(flowCh[0],  maxShiftSmall, flowCh[0]);
-                    cv::max(flowCh[1], -maxShiftSmall, flowCh[1]);
-                    cv::min(flowCh[1],  maxShiftSmall, flowCh[1]);
+                            cv::Mat flowCh[2];
+                            cv::split(flowSmall, flowCh);
+                            const float maxShiftSmall = 3.0f; // ±3.0px at 0.25x = ±12.0px full-res clamp
+                            cv::max(flowCh[0], -maxShiftSmall, flowCh[0]);
+                            cv::min(flowCh[0],  maxShiftSmall, flowCh[0]);
+                            cv::max(flowCh[1], -maxShiftSmall, flowCh[1]);
+                            cv::min(flowCh[1],  maxShiftSmall, flowCh[1]);
 
-                    // Multiply by feathered interior weight so edges smoothly taper to 0.0px
-                    flowCh[0] = flowCh[0].mul(weightF);
-                    flowCh[1] = flowCh[1].mul(weightF);
+                            flowCh[0] = flowCh[0].mul(weightF);
+                            flowCh[1] = flowCh[1].mul(weightF);
 
-                    // Heavy Gaussian smoothing keeps straight lines straight while absorbing parallax step
-                    cv::GaussianBlur(flowCh[0], flowCh[0], cv::Size(0, 0), 6.5);
-                    cv::GaussianBlur(flowCh[1], flowCh[1], cv::Size(0, 0), 6.5);
-                    flowCh[0] = flowCh[0].mul(weightF);
-                    flowCh[1] = flowCh[1].mul(weightF);
+                            cv::GaussianBlur(flowCh[0], flowCh[0], cv::Size(0, 0), 6.5);
+                            cv::GaussianBlur(flowCh[1], flowCh[1], cv::Size(0, 0), 6.5);
+                            flowCh[0] = flowCh[0].mul(weightF);
+                            flowCh[1] = flowCh[1].mul(weightF);
 
-                    // Place into full frame-sized small displacement grid (zero outside overlap)
-                    cv::Mat fullDxSmall = cv::Mat::zeros(sh, sw, CV_32F);
-                    cv::Mat fullDySmall = cv::Mat::zeros(sh, sw, CV_32F);
-                    flowCh[0].copyTo(fullDxSmall(localRect));
-                    flowCh[1].copyTo(fullDySmall(localRect));
+                            cv::Mat fullDxSmall = cv::Mat::zeros(sh, sw, CV_32F);
+                            cv::Mat fullDySmall = cv::Mat::zeros(sh, sw, CV_32F);
+                            flowCh[0].copyTo(fullDxSmall(localRect));
+                            flowCh[1].copyTo(fullDySmall(localRect));
 
-                    double maxAbsDx = 0, maxAbsDy = 0;
-                    cv::minMaxLoc(cv::abs(fullDxSmall), nullptr, &maxAbsDx);
-                    cv::minMaxLoc(cv::abs(fullDySmall), nullptr, &maxAbsDy);
+                            double maxAbsDx = 0, maxAbsDy = 0;
+                            cv::minMaxLoc(cv::abs(fullDxSmall), nullptr, &maxAbsDx);
+                            cv::minMaxLoc(cv::abs(fullDySmall), nullptr, &maxAbsDy);
 
-                    if (maxAbsDx > 0.15 || maxAbsDy > 0.15) {
-                        cv::Mat dxFull, dyFull;
-                        cv::resize(fullDxSmall, dxFull, imgWarped.size(), 0, 0, cv::INTER_LINEAR);
-                        cv::resize(fullDySmall, dyFull, imgWarped.size(), 0, 0, cv::INTER_LINEAR);
-                        dxFull *= (float)(imgWarped.cols / (double)sw);
-                        dyFull *= (float)(imgWarped.rows / (double)sh);
+                            if (maxAbsDx > 0.15 || maxAbsDy > 0.15) {
+                                cv::Mat dxFull, dyFull;
+                                cv::resize(fullDxSmall, dxFull, imgWarped.size(), 0, 0, cv::INTER_LINEAR);
+                                cv::resize(fullDySmall, dyFull, imgWarped.size(), 0, 0, cv::INTER_LINEAR);
+                                dxFull *= (float)(imgWarped.cols / (double)sw);
+                                dyFull *= (float)(imgWarped.rows / (double)sh);
 
-                        cv::Mat mapX(imgWarped.size(), CV_32F), mapY(imgWarped.size(), CV_32F);
-                        for (int y = 0; y < imgWarped.rows; y++) {
-                            float *mx = mapX.ptr<float>(y);
-                            float *my = mapY.ptr<float>(y);
-                            const float *dx = dxFull.ptr<float>(y);
-                            const float *dy = dyFull.ptr<float>(y);
-                            for (int x = 0; x < imgWarped.cols; x++) {
-                                mx[x] = (float)x + dx[x];
-                                my[x] = (float)y + dy[x];
+                                cv::Mat mapX(imgWarped.size(), CV_32F), mapY(imgWarped.size(), CV_32F);
+                                for (int y = 0; y < imgWarped.rows; y++) {
+                                    float *mx = mapX.ptr<float>(y);
+                                    float *my = mapY.ptr<float>(y);
+                                    const float *dx = dxFull.ptr<float>(y);
+                                    const float *dy = dyFull.ptr<float>(y);
+                                    for (int x = 0; x < imgWarped.cols; x++) {
+                                        mx[x] = (float)x + dx[x];
+                                        my[x] = (float)y + dy[x];
+                                    }
+                                }
+                                cv::Mat snapped;
+                                cv::remap(imgWarped, snapped, mapX, mapY, cv::INTER_LINEAR, cv::BORDER_REPLICATE);
+                                snapped.copyTo(imgWarped, maskWarped);
+
+                                cv::resize(imgWarped, frameSmallBGR, cv::Size(sw, sh), 0, 0, cv::INTER_AREA);
+                                cv::cvtColor(frameSmallBGR, frameSmallGray, cv::COLOR_BGR2GRAY);
                             }
                         }
-                        cv::Mat snapped;
-                        cv::remap(imgWarped, snapped, mapX, mapY, cv::INTER_LINEAR, cv::BORDER_REPLICATE);
-                        snapped.copyTo(imgWarped, maskWarped);
-
-                        // Refresh small gray for running canvas update
-                        cv::resize(imgWarped, frameSmallBGR, cv::Size(sw, sh), 0, 0, cv::INTER_AREA);
-                        cv::cvtColor(frameSmallBGR, frameSmallGray, cv::COLOR_BGR2GRAY);
                     }
                 }
-            }
 
-            // Update running canvas with newly covered pixels (keep earlier frames anchored)
-            if (canvasRect.width > 0 && canvasRect.height > 0) {
-                cv::Rect localRect(canvasRect.x - sx, canvasRect.y - sy, canvasRect.width, canvasRect.height);
-                cv::Mat curMask = frameSmallMask(localRect);
-                cv::Mat newOnly = (curMask > 0) & (runningSnapMask(canvasRect) == 0);
-                frameSmallGray(localRect).copyTo(runningSnapGray(canvasRect), newOnly);
-                cv::bitwise_or(runningSnapMask(canvasRect), curMask, runningSnapMask(canvasRect));
+                if (canvasRect.width > 0 && canvasRect.height > 0) {
+                    cv::Rect localRect(canvasRect.x - sx, canvasRect.y - sy, canvasRect.width, canvasRect.height);
+                    cv::Mat curMask = frameSmallMask(localRect);
+                    cv::Mat newOnly = (curMask > 0) & (runningSnapMask(canvasRect) == 0);
+                    frameSmallGray(localRect).copyTo(runningSnapGray(canvasRect), newOnly);
+                    cv::bitwise_or(runningSnapMask(canvasRect), curMask, runningSnapMask(canvasRect));
+                }
+            } catch (...) {
+                // Never abort a stitch if optional parallax micro-snap fails on a frame
             }
         }
 #endif

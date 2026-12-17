@@ -57,7 +57,7 @@ struct SettingsView: View {
                         .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
 
-                        Text("SphereHDR v12.4.0")
+                        Text("SphereHDR v12.4.1")
                             .font(.system(size: 11 * tScale, weight: .medium))
                             .monospacedDigit()
                             .foregroundStyle(settings.secondaryText.opacity(0.55))
@@ -96,45 +96,8 @@ struct SettingsView: View {
     }
 
     private var coreCaptureCard: some View {
-                        // 1. Core Capture Controls (Right on main screen — zero digging)
+                        // 1. Core Capture Controls (zero duplicates with Camera HUD)
                         VStack(spacing: 0) {
-                            VStack(alignment: .leading, spacing: 11) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Camera Mode")
-                                        .font(.system(size: 13.5 * tScale, weight: .semibold))
-                                        .foregroundStyle(settings.primaryText)
-                                    Text("Auto picks 8K–16K by light · Manual locks resolution")
-                                        .font(.system(size: 11 * tScale))
-                                        .foregroundStyle(settings.secondaryText)
-                                }
-
-                                HStack(spacing: 8) {
-                                    ForEach(CameraBrainMode.allCases) { mode in
-                                        let selected = settings.cameraBrainMode == mode
-                                        Button {
-                                            withAnimation(.easeInOut(duration: 0.16)) {
-                                                settings.cameraBrainModeRaw = mode.rawValue
-                                            }
-                                        } label: {
-                                            Text(mode.rawValue)
-                                                .font(.system(size: 11.5 * tScale, weight: .bold))
-                                                .tracking(0.3)
-                                                .foregroundStyle(selected ? settings.accentForeground : settings.primaryText.opacity(0.85))
-                                                .frame(maxWidth: .infinity)
-                                                .padding(.vertical, 10 * uScale)
-                                                .background(
-                                                    selected ? settings.accentColor : settings.elevatedSurface,
-                                                    in: RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                                )
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-                            }
-                            .padding(13 * uScale)
-
-                            Divider().overlay(settings.dividerColor)
-
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Stitch Engine")
@@ -183,21 +146,6 @@ struct SettingsView: View {
                             Divider().overlay(settings.dividerColor)
 
                             overlapDotsRow
-
-                            Divider().overlay(settings.dividerColor)
-
-                            Toggle(isOn: $settings.enableHDR) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("True HDR")
-                                        .font(.system(size: 13.5 * tScale, weight: .semibold))
-                                        .foregroundStyle(settings.primaryText)
-                                    Text("Brighter highlights & richer shadows")
-                                        .font(.system(size: 11 * tScale))
-                                        .foregroundStyle(settings.secondaryText)
-                                }
-                            }
-                            .tint(settings.toggleTintColor)
-                            .padding(13 * uScale)
 
                             Divider().overlay(settings.dividerColor)
 
@@ -410,6 +358,16 @@ struct SettingsView: View {
                                         }
                                     }
                                 }
+
+                                if settings.themePreset == .custom {
+                                    ColorPicker("Custom Color", selection: Binding(
+                                        get: { ThemeColorHelper.color(fromHex: settings.customAccentHex) },
+                                        set: { settings.customAccentHex = ThemeColorHelper.hex(from: $0) }
+                                    ), supportsOpacity: false)
+                                    .font(.system(size: 12.5 * tScale, weight: .medium))
+                                    .foregroundStyle(settings.secondaryText)
+                                    .padding(.top, 2)
+                                }
                             }
                             .padding(13 * uScale)
 
@@ -453,28 +411,7 @@ struct SettingsView: View {
 
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack {
-                                    Text("UI Text Size")
-                                        .font(.system(size: 13.5 * tScale, weight: .semibold))
-                                        .foregroundStyle(settings.primaryText)
-                                    Spacer()
-                                    Text(String(format: "%.0f%%", settings.uiTextScale * 100))
-                                        .font(.system(size: 11.5 * tScale, weight: .bold))
-                                        .monospacedDigit()
-                                        .foregroundStyle(settings.accentForeground)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 3)
-                                        .background(settings.accentColor, in: Capsule())
-                                }
-                                Slider(value: $settings.uiTextScale, in: 0.8...1.4, step: 0.05)
-                                    .tint(settings.accentColor)
-                            }
-                            .padding(13 * uScale)
-
-                            Divider().overlay(settings.dividerColor)
-
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack {
-                                    Text("UI Scale")
+                                    Text("UI Size")
                                         .font(.system(size: 13.5 * tScale, weight: .semibold))
                                         .foregroundStyle(settings.primaryText)
                                     Spacer()
@@ -486,8 +423,18 @@ struct SettingsView: View {
                                         .padding(.vertical, 3)
                                         .background(settings.accentColor, in: Capsule())
                                 }
-                                Slider(value: $settings.uiScale, in: 0.8...1.3, step: 0.05)
-                                    .tint(settings.accentColor)
+                                Slider(
+                                    value: Binding(
+                                        get: { settings.uiScale },
+                                        set: {
+                                            settings.uiScale = $0
+                                            settings.uiTextScale = $0
+                                        }
+                                    ),
+                                    in: 0.85...1.25,
+                                    step: 0.05
+                                )
+                                .tint(settings.accentColor)
                             }
                             .padding(13 * uScale)
                         }
@@ -635,26 +582,7 @@ private struct ViewfinderHUDSettingsPage: View {
                         }
                         .padding(13 * uScale)
 
-                        Divider().overlay(settings.dividerColor)
 
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
-                                Text("Control Bar")
-                                    .font(.system(size: 13.5 * tScale, weight: .semibold))
-                                    .foregroundStyle(settings.primaryText)
-                                Spacer()
-                                Text(String(format: "%.1f×", settings.controlBarScale))
-                                    .font(.system(size: 11.5 * tScale, weight: .bold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(settings.accentForeground)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 3)
-                                    .background(settings.accentColor, in: Capsule())
-                            }
-                            Slider(value: $settings.controlBarScale, in: 0.8...2.0, step: 0.1)
-                                .tint(settings.accentColor)
-                        }
-                        .padding(13 * uScale)
                     }
                     .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
@@ -722,19 +650,7 @@ private struct ProcessingStorageSettingsPage: View {
                             }
                             .tint(settings.toggleTintColor)
 
-                            if settings.dynamicIslandEnabled {
-                                Button {
-                                    jobManager.runDynamicIslandTest()
-                                } label: {
-                                    Label("Test Island", systemImage: "waveform.path.ecg")
-                                        .font(.system(size: 11.5 * tScale, weight: .bold))
-                                        .foregroundStyle(settings.accentForeground)
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 8)
-                                        .background(settings.accentColor, in: Capsule())
-                                }
-                                .buttonStyle(.plain)
-                            }
+
                         }
                         .padding(13 * uScale)
 
@@ -806,12 +722,7 @@ private struct ProcessingStorageSettingsPage: View {
                         }
                         .padding(13 * uScale)
 
-                        Divider().overlay(settings.dividerColor)
 
-                        ColorPicker("Custom Accent Color", selection: customColorBinding, supportsOpacity: false)
-                            .font(.system(size: 13.5 * tScale, weight: .semibold))
-                            .foregroundStyle(settings.primaryText)
-                            .padding(13 * uScale)
                     }
                     .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))

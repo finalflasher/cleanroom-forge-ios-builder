@@ -341,8 +341,8 @@ struct CaptureView: View {
             HStack(spacing: 5) {
                 Image(systemName: liveBrainDecision.sceneIcon)
                     .font(.system(size: 11.5 * tScale, weight: .semibold))
-                Text(liveBrainDecision.badgeText)
-                    .font(.system(size: 11.5 * tScale, weight: .bold).monospacedDigit())
+                Text(settings.cameraBrainMode == .manual ? "MANUAL" : (settings.cameraBrainMode == .hybrid ? "SMART AUTO" : "AUTO"))
+                    .font(.system(size: 11.5 * tScale, weight: .bold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
@@ -723,32 +723,13 @@ struct CaptureView: View {
                         Divider().frame(height: textSize + 6).overlay(settings.dividerColor)
 
                         Button {
-                            let all = FPSMode.allCases
-                            if let idx = all.firstIndex(of: camera.fpsMode) {
-                                let next = all[(idx + 1) % all.count]
-                                camera.setFPSMode(next)
-                                if settings.cameraBrainMode == .autonomous && next != .auto { promoteToHybridIfAutonomous(next.label) } else { showToast("Preview · \(next.label)") }
-                            }
-                        } label: {
-                            Text(camera.fpsMode == .auto ? "AUTO" : "\(camera.fpsMode.rawValue)p")
-                                .font(.system(size: textSize, weight: .bold).monospacedDigit())
-                                .foregroundStyle(camera.fpsMode == .fps60 ? accentGold : settings.primaryText)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, padV)
-                        }
-                    }
-
-                    Divider().overlay(settings.dividerColor)
-
-                    HStack(spacing: 0) {
-                        Button {
                             autoLockExposure.toggle()
                             if !autoLockExposure {
                                 camera.setExposureAndWBLock(false)
                             } else if !shots.isEmpty {
                                 camera.setExposureAndWBLock(true)
                             }
-                            if settings.cameraBrainMode == .autonomous { promoteToHybridIfAutonomous("AE Lock") } else { showToast(autoLockExposure ? "AE/AWB Lock On" : "AE/AWB Lock Off") }
+                            if settings.cameraBrainMode == .autonomous { promoteToHybridIfAutonomous("Lock Light") } else { showToast(autoLockExposure ? "Light Locked" : "Auto Light") }
                         } label: {
                             HStack(spacing: 5) {
                                 Image(systemName: autoLockExposure ? "lock.fill" : "lock.open")
@@ -758,10 +739,13 @@ struct CaptureView: View {
                             }
                             .foregroundStyle(autoLockExposure ? accentGold : settings.secondaryText)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, max(7, padV - 2))
+                            .padding(.vertical, padV)
                         }
+                    }
 
-                        Divider().frame(height: iconSize + 4).overlay(settings.dividerColor)
+                    Divider().overlay(settings.dividerColor)
+
+                    HStack(spacing: 0) {
 
                         Button {
                             resetSession()
@@ -830,22 +814,7 @@ struct CaptureView: View {
                             .padding(.vertical, padV)
                     }
 
-                    Divider().frame(height: 13 * s).overlay(settings.dividerColor)
-
-                    Button {
-                        let all = FPSMode.allCases
-                        if let idx = all.firstIndex(of: camera.fpsMode) {
-                            let next = all[(idx + 1) % all.count]
-                            camera.setFPSMode(next)
-                            if settings.cameraBrainMode == .autonomous && next != .auto { promoteToHybridIfAutonomous(next.label) } else { showToast("Preview · \(next.label)") }
-                        }
-                    } label: {
-                        Text(camera.fpsMode == .auto ? "AUTO" : "\(camera.fpsMode.rawValue)p")
-                            .font(.system(size: textSize, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(camera.fpsMode == .fps60 ? accentGold : settings.primaryText)
-                            .padding(.horizontal, 9 * s)
-                            .padding(.vertical, padV)
-                    }
+                    // FPS is managed automatically for sharpest preview without duplicating AUTO on HUD
 
                     Spacer()
 
