@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "12.2.1",
+          "buildVersion": "29",
+          "date": "2026-12-17T12:17:51Z",
+          "localizedDescription": "SphereHDR v12.2.1 (Build 29) \u2014 Critical Stitching Math & Ceiling Cap Fixes:\n\u2022 Fixed 50.17\u00b0 false rotation error in homographyToRotation by using centered principal point (cx=0, cy=0) matching OpenCV BestOf2NearestMatcher coordinates, stopping valid SIFT matches from being discarded by the gyro outlier filter.\n\u2022 Fixed VisionAIAligner homography coordinate centering (Hcentered = Tinv * Hwork * T) so Apple Vision AI homographies align properly with OpenCV MatchesInfo::H and bundle adjustment.\n\u2022 Upgraded autoCapUnfilledPoles to sample 6px inside the valid mask with 2-pass circular horizontal blur and 6px interior feathering, eliminating jagged dark cracks and vertical stripes on unfilled ceiling/floor caps.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.2.1/SphereHDR_v12.2.1.ipa",
+          "size": 4131389,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "12.2.0",
           "buildVersion": "28",
           "date": "2026-12-17T11:53:26Z",
@@ -200,11 +209,11 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "12.2.0",
-      "versionDate": "2026-12-17T11:53:26Z",
-      "versionDescription": "SphereHDR v12.2.0 (Build 28):\n- Fixed 90\u00b0 North-Pole Vertical Horizon Bug: Restores 100% of full floor-to-ceiling vertical height, centers the equator cleanly in 360\u00b0 mode, and removes top-edge polar curve distortion.\n- Apple Vision AI + OpenCV Hybrid Engine (Default): Re-introduces on-device Apple Vision Neural Homography (VNHomographicImageRegistrationRequest) validated by 16\u00b0 3D SO(3) gyro filtering to lock smooth indoor walls, ceilings, and doors alongside SIFT. Switchable in Settings -> Stitch Engine.\n- Removed Border-Distorting DISOpticalFlow Warp: Eliminates fake black-cliff edge steps on ceiling moldings and reflected top-border artifacts.\n- Camera HUD Polish: Removed unnecessary 1st-shot toast, fixed status text clearance above bottom pills, and auto-dismisses the completed 100% Dynamic Island pill after 2.5s.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.2.0/SphereHDR_v12.2.0.ipa",
-      "size": 4129978
+      "version": "12.2.1",
+      "versionDate": "2026-12-17T12:17:51Z",
+      "versionDescription": "SphereHDR v12.2.1 (Build 29) \u2014 Critical Stitching Math & Ceiling Cap Fixes:\n\u2022 Fixed 50.17\u00b0 false rotation error in homographyToRotation by using centered principal point (cx=0, cy=0) matching OpenCV BestOf2NearestMatcher coordinates, stopping valid SIFT matches from being discarded by the gyro outlier filter.\n\u2022 Fixed VisionAIAligner homography coordinate centering (Hcentered = Tinv * Hwork * T) so Apple Vision AI homographies align properly with OpenCV MatchesInfo::H and bundle adjustment.\n\u2022 Upgraded autoCapUnfilledPoles to sample 6px inside the valid mask with 2-pass circular horizontal blur and 6px interior feathering, eliminating jagged dark cracks and vertical stripes on unfilled ceiling/floor caps.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.2.1/SphereHDR_v12.2.1.ipa",
+      "size": 4131389
     }
   ],
   "news": [
