@@ -2,7 +2,7 @@
   "name": "SphereHDR Official Repo",
   "subtitle": "360\u00b0 True EDR PhotoSphere Camera for iPhone",
   "description": "Official SideStore & AltStore update source for SphereHDR by finalflasher.",
-  "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png",
+  "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=125",
   "website": "https://github.com/finalflasher/cleanroom-forge-ios-builder",
   "tintColor": "#FFD60A",
   "featuredApps": [
@@ -15,7 +15,7 @@
       "developerName": "finalflasher",
       "subtitle": "360\u00b0 True EDR PhotoSphere Camera",
       "localizedDescription": "Google Camera PhotoSphere-style 360\u00b0 HDR camera built for iPhone 16 Pro. Features 1:1 world-locked 100Hz gyroscope guidance, pure auto-capture, Adaptive Night-Mode Multi-Frame Burst Fusion, OpenCV 5.1 C++ AutoStitch, non-blocking background stitching, Raw EDR Sequence Lab, and true Apple ISO HDR Gain-Map + GPano 360\u00b0 export.",
-      "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png",
+      "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=125",
       "tintColor": "#FFD60A",
       "category": "photo-video",
       "versions": [
@@ -253,6 +253,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SphereHDR v12.5.0 \u2014 Depth AI & Minimalist UI",
+      "identifier": "spherehdr-v12-5-0-release",
+      "caption": "Depth Anything V2 CoreML AI seam guard, zero-wobble Edge-Barrier GraphCut, 8K\u201316K resolution, bold app icon, and SF Rounded UI revamp.",
+      "date": "2026-12-17T17:31:17Z",
+      "tintColor": "#FFD60A",
+      "appID": "com.finalflasher.spherehdr",
+      "notify": true
+    },
     {
       "title": "SphereHDR v9.0.0 \u2014 Dynamic Island & Themes",
       "identifier": "spherehdr-v9-0-0",
