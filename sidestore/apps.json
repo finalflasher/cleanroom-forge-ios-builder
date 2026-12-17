@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "12.4.1",
+          "buildVersion": "32",
+          "date": "2026-12-17T16:30:06Z",
+          "localizedDescription": "\u2022 Fixed Stitch Failed across all engines (OpenCV DISOpticalFlow contiguous buffer fix + defensive try/catch guards)\n\u2022 Removed duplicate controls across Camera HUD & Settings (no duplicate AUTO/8K, Camera Mode, True HDR, or overlapping size sliders)\n\u2022 Moved Custom Color inline under Theme and cleaned up Processing & Storage",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.4.1/SphereHDR.ipa",
+          "size": 4265103,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "12.4.0",
           "buildVersion": "31",
           "date": "2026-12-17T16:20:29Z",
@@ -227,11 +236,11 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "12.4.0",
-      "versionDate": "2026-12-17T16:20:29Z",
-      "versionDescription": "\u2022 8K minimum & default (8K\u201316K range; 4K/6K removed)\n\u2022 Bold, thicker-lined app icon\n\u2022 Optional Overlap Dots in Settings: Standard (22) / Dense (34) / Ultra (46)\n\u2022 Larger Processing pill under Dynamic Island with live percentage bar\n\u2022 Center-biased 0.22 MP GraphCut + interior parallax micro-snap for cleaner indoor seams\n\u2022 1-tap Engine + Resolution picker in Raw Re-Stitch Library\n\u2022 Simpler, easy-to-understand Settings & camera labels",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.4.0/SphereHDR.ipa",
-      "size": 4282287
+      "version": "12.4.1",
+      "versionDate": "2026-12-17T16:30:06Z",
+      "versionDescription": "\u2022 Fixed Stitch Failed across all engines (OpenCV DISOpticalFlow contiguous buffer fix + defensive try/catch guards)\n\u2022 Removed duplicate controls across Camera HUD & Settings (no duplicate AUTO/8K, Camera Mode, True HDR, or overlapping size sliders)\n\u2022 Moved Custom Color inline under Theme and cleaned up Processing & Storage",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.4.1/SphereHDR.ipa",
+      "size": 4265103
     }
   ],
   "news": [
