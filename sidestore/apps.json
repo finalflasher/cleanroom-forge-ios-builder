@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "12.4.0",
+          "buildVersion": "31",
+          "date": "2026-12-17T16:20:29Z",
+          "localizedDescription": "\u2022 8K minimum & default (8K\u201316K range; 4K/6K removed)\n\u2022 Bold, thicker-lined app icon\n\u2022 Optional Overlap Dots in Settings: Standard (22) / Dense (34) / Ultra (46)\n\u2022 Larger Processing pill under Dynamic Island with live percentage bar\n\u2022 Center-biased 0.22 MP GraphCut + interior parallax micro-snap for cleaner indoor seams\n\u2022 1-tap Engine + Resolution picker in Raw Re-Stitch Library\n\u2022 Simpler, easy-to-understand Settings & camera labels",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.4.0/SphereHDR.ipa",
+          "size": 4282287,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "12.3.0",
           "buildVersion": "30",
           "date": "2026-12-17T15:55:43Z",
@@ -218,11 +227,11 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "12.3.0",
-      "versionDate": "2026-12-17T15:55:43Z",
-      "versionDescription": "SphereHDR v12.3.0 (Build 30) \u2014 True 8K\u201316K Optical Pipeline, Auto Daylight 10K\u201316K & SuperPoint + LightGlue CoreML AI:\n\u2022 True Optical 8K\u201316K Detail: Removed the old 1400px\u20132100px per-shot decode bottleneck and raised OpenCV compositing ceiling to 14.3K (outputting 4K / 6K / 8K / 10K / 12K / 16K) with zero-copy Float16 RGBAh HDR export (4x lower RAM, 0.94 JPEG quality) and 8K 360\u00b0 viewer.\n\u2022 8K Default + Hardware 48MP\u219212MP Pixel Binning: Default output is now 8K (3072px/shot decode). Removed raw 24MP/48MP capture modes in favor of native 12MP (4032\u00d73024) 4-in-1 Quad-Bayer hardware pixel binning at silky 60fps.\n\u2022 Smart Auto-Resolution Camera Brain: Automatically unlocks 10K\u201316K in bright daylight / fast shutter (12K on 0.5x, 16K on 1x) and smoothly steps to 4K\u20138K with multi-frame noise fusion during long-shutter low light.\n\u2022 SuperPoint + LightGlue CoreML AI Option: Selectable in Settings \u2192 Stitch Engine with 1-tap in-app download (22.3 MB FP16 CoreML bundle) + on-device Apple Neural Engine compilation + OpenCV USAC_MAGSAC homography estimation.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.3.0/SphereHDR_v12.3.0.ipa",
-      "size": 4123676
+      "version": "12.4.0",
+      "versionDate": "2026-12-17T16:20:29Z",
+      "versionDescription": "\u2022 8K minimum & default (8K\u201316K range; 4K/6K removed)\n\u2022 Bold, thicker-lined app icon\n\u2022 Optional Overlap Dots in Settings: Standard (22) / Dense (34) / Ultra (46)\n\u2022 Larger Processing pill under Dynamic Island with live percentage bar\n\u2022 Center-biased 0.22 MP GraphCut + interior parallax micro-snap for cleaner indoor seams\n\u2022 1-tap Engine + Resolution picker in Raw Re-Stitch Library\n\u2022 Simpler, easy-to-understand Settings & camera labels",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.4.0/SphereHDR.ipa",
+      "size": 4282287
     }
   ],
   "news": [
