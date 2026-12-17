@@ -19,6 +19,82 @@ struct SettingsView: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18 * uScale) {
+                        coreCaptureCard
+
+                        appearanceCard
+
+                        // 3. Secondary Sub-Panels (Viewfinder & Processing)
+                        VStack(spacing: 0) {
+                            NavigationLink {
+                                ViewfinderHUDSettingsPage()
+                            } label: {
+                                subPanelRow(
+                                    icon: "viewfinder",
+                                    title: "Viewfinder & HUD",
+                                    value: String(format: "%.1f×", settings.overlayScale)
+                                )
+                            }
+                            .buttonStyle(.plain)
+
+                            Divider().overlay(settings.dividerColor)
+
+                            NavigationLink {
+                                ProcessingStorageSettingsPage(
+                                    rawCount: $rawCount,
+                                    rawTotalMB: $rawTotalMB,
+                                    showClearConfirm: $showClearConfirm
+                                )
+                            } label: {
+                                subPanelRow(
+                                    icon: "cpu",
+                                    title: "Processing & Storage",
+                                    value: rawCount > 0 ? "\(rawCount) Raw" : "Clean"
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
+
+                        Text("SphereHDR v12.2.0")
+                            .font(.system(size: 11 * tScale, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(settings.secondaryText.opacity(0.55))
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 4)
+                    }
+                    .padding(16)
+                }
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                        .font(.system(size: 13.5 * tScale, weight: .semibold))
+                        .foregroundStyle(settings.accentColor)
+                }
+            }
+            .onAppear {
+                refreshRawStats()
+                if settings.backgroundProcessing {
+                    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+                }
+            }
+            .confirmationDialog("Delete all raw sequences?", isPresented: $showClearConfirm, titleVisibility: .visible) {
+                Button("Delete All", role: .destructive) {
+                    RawSessionStore.listSessions().forEach { RawSessionStore.deleteSession($0) }
+                    refreshRawStats()
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+        }
+        .tint(settings.accentColor)
+        .preferredColorScheme(.dark)
+        .animation(.easeInOut(duration: 0.22), value: settings.accentHex)
+    }
+
+    private var coreCaptureCard: some View {
                         // 1. Core Capture Controls (Right on main screen — zero digging)
                         VStack(spacing: 0) {
                             VStack(alignment: .leading, spacing: 11) {
@@ -47,6 +123,42 @@ struct SettingsView: View {
                                         }
                                         .buttonStyle(.plain)
                                     }
+                                }
+                            }
+                            .padding(13 * uScale)
+
+                            Divider().overlay(settings.dividerColor)
+
+                            HStack {
+                                Text("Stitch Engine")
+                                    .font(.system(size: 13.5 * tScale, weight: .semibold))
+                                    .foregroundStyle(settings.primaryText)
+                                Spacer()
+                                Menu {
+                                    ForEach(StitchingEngine.allCases) { eng in
+                                        Button {
+                                            settings.engine = eng
+                                        } label: {
+                                            HStack {
+                                                Text(eng.title)
+                                                if settings.engine == eng {
+                                                    Image(systemName: "checkmark")
+                                                }
+                                            }
+                                        }
+                                    }
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Text(settings.engine.title)
+                                            .font(.system(size: 12 * tScale, weight: .semibold))
+                                        Image(systemName: "chevron.up.chevron.down")
+                                            .font(.system(size: 9.5 * tScale, weight: .bold))
+                                    }
+                                    .foregroundStyle(settings.primaryText)
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 5)
+                                    .background(settings.elevatedSurface, in: Capsule())
+                                    .overlay(Capsule().stroke(settings.tonalBorder, lineWidth: 0.7))
                                 }
                             }
                             .padding(13 * uScale)
@@ -118,77 +230,6 @@ struct SettingsView: View {
                         .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
 
-                        appearanceCard
-
-                        // 3. Secondary Sub-Panels (Viewfinder & Processing)
-                        VStack(spacing: 0) {
-                            NavigationLink {
-                                ViewfinderHUDSettingsPage()
-                            } label: {
-                                subPanelRow(
-                                    icon: "viewfinder",
-                                    title: "Viewfinder & HUD",
-                                    value: String(format: "%.1f×", settings.overlayScale)
-                                )
-                            }
-                            .buttonStyle(.plain)
-
-                            Divider().overlay(settings.dividerColor)
-
-                            NavigationLink {
-                                ProcessingStorageSettingsPage(
-                                    rawCount: $rawCount,
-                                    rawTotalMB: $rawTotalMB,
-                                    showClearConfirm: $showClearConfirm
-                                )
-                            } label: {
-                                subPanelRow(
-                                    icon: "cpu",
-                                    title: "Processing & Storage",
-                                    value: rawCount > 0 ? "\(rawCount) Raw" : "Clean"
-                                )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
-
-                        Text("SphereHDR v12.1.0")
-                            .font(.system(size: 11 * tScale, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(settings.secondaryText.opacity(0.55))
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 4)
-                    }
-                    .padding(16)
-                }
-            }
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                        .font(.system(size: 13.5 * tScale, weight: .semibold))
-                        .foregroundStyle(settings.accentColor)
-                }
-            }
-            .onAppear {
-                refreshRawStats()
-                if settings.backgroundProcessing {
-                    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
-                }
-            }
-            .confirmationDialog("Delete all raw sequences?", isPresented: $showClearConfirm, titleVisibility: .visible) {
-                Button("Delete All", role: .destructive) {
-                    RawSessionStore.listSessions().forEach { RawSessionStore.deleteSession($0) }
-                    refreshRawStats()
-                }
-                Button("Cancel", role: .cancel) {}
-            }
-        }
-        .tint(settings.accentColor)
-        .preferredColorScheme(.dark)
-        .animation(.easeInOut(duration: 0.22), value: settings.accentHex)
     }
 
     private var appearanceCard: some View {

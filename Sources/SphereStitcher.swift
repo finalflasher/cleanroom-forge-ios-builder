@@ -16,7 +16,7 @@ enum SphereStitcher {
         shots: [CapturedShot],
         outputWidth: Int,
         outputHeight: Int,
-        engine: StitchingEngine = .opencvAutoStitch,
+        engine: StitchingEngine = .visionAIHybrid,
         saveToPhotos: Bool = true,
         location: CLLocation? = nil,
         progress: @escaping (Double, String) -> Void
@@ -85,6 +85,19 @@ enum SphereStitcher {
 
             let gyroData = gyroFloats.withUnsafeBufferPointer { Data(buffer: $0) }
 
+            var visionData: Data? = nil
+            let visionW: Int32 = 480
+            let visionH: Int32 = 640
+            if engine == .visionAIHybrid {
+                await MainActor.run { progress(0.10, "Vision AI neural alignment…") }
+                let computed = VisionAIAligner.computePairwiseHomographies(
+                    shots: shots,
+                    workWidth: Int(visionW),
+                    workHeight: Int(visionH)
+                )
+                if !computed.isEmpty { visionData = computed }
+            }
+
             var panoW: Int32 = 0
             var panoH: Int32 = 0
             var warpedScale: Float = 0
@@ -98,6 +111,9 @@ enum SphereStitcher {
                 heights: heights,
                 gyroBasisFloats: gyroData,
                 hFovRadians: hFovs,
+                visionHomographiesData: visionData,
+                visionWorkWidth: visionW,
+                visionWorkHeight: visionH,
                 outWidth: &panoW,
                 outHeight: &panoH,
                 outWarpedScale: &warpedScale,
@@ -170,7 +186,7 @@ enum SphereStitcher {
                     }
 
                     for oy in 0..<outH {
-                        let v = ((Float(oy) + 0.5) / Float(outH) - 0.5) * fullH
+                        let v = ((Float(oy) + 0.5) / Float(outH)) * fullH
                         let sy = v - fRoiY
                         if sy < 0 || sy > Float(ph - 1) { continue }
                         let dstRow = oy * outW

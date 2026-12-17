@@ -214,7 +214,7 @@ struct CaptureView: View {
                     .font(.system(size: 12 * min(1.3, tScale), weight: .semibold))
                     .foregroundStyle(isTooShakyWarning ? warnAmber : settings.primaryText.opacity(0.92))
                     .shadow(color: .black.opacity(0.75), radius: 4, y: 1)
-                    .padding(.bottom, 10)
+                    .padding(.bottom, 14 * uScale + max(0, (uScale - 1.0) * 26))
 
                 if showEVSlider {
                     evSliderBar
@@ -1174,7 +1174,6 @@ struct CaptureView: View {
             burstFrames: resPlan.burstFrames,
             isShaky: resPlan.isShaky
         )
-        showToast("1st shot captured · Auto-capture active")
     }
 
     private func captureCurrentFrame(targetID: Int, burstFrames: Int, isShaky: Bool) {

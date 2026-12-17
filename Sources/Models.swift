@@ -257,17 +257,47 @@ enum ThemeColorHelper {
 }
 
 enum StitchingEngine: String, CaseIterable, Identifiable, Codable {
+    case visionAIHybrid = "vision_ai_hybrid"
     case opencvAutoStitch = "autostitch"
 
     var id: String { rawValue }
 
-    var title: String { "OpenCV AutoStitch" }
-    var shortTag: String { "AutoStitch" }
-    var badge: String { "BUILT-IN · C++" }
-    var subtitle: String {
-        "OpenCV 5.1 SIFT(2200) + Two-Pass Confidence + GraphCut Ghost Removal + Multi-Band & Sky Auto-Cap"
+    var title: String {
+        switch self {
+        case .visionAIHybrid: return "Vision AI + OpenCV"
+        case .opencvAutoStitch: return "OpenCV Pure"
+        }
     }
-    var iconName: String { "pano.fill" }
+
+    var shortTag: String {
+        switch self {
+        case .visionAIHybrid: return "VisionAI"
+        case .opencvAutoStitch: return "OpenCV"
+        }
+    }
+
+    var badge: String {
+        switch self {
+        case .visionAIHybrid: return "NEURAL + C++"
+        case .opencvAutoStitch: return "BUILT-IN · C++"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .visionAIHybrid:
+            return "Apple Vision Neural Homography + OpenCV SIFT + Locked Shared Focal + GraphCut"
+        case .opencvAutoStitch:
+            return "Pure OpenCV 5.1 SIFT + Locked Shared Focal + GraphCut + Multi-Band"
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .visionAIHybrid: return "sparkles"
+        case .opencvAutoStitch: return "pano.fill"
+        }
+    }
 }
 
 
@@ -379,7 +409,14 @@ final class AppSettings: ObservableObject {
         willSet { objectWillChange.send() }
     }
 
-    var engine: StitchingEngine { .opencvAutoStitch }
+    @AppStorage("spherehdr_stitch_engine") var engineRaw: String = StitchingEngine.visionAIHybrid.rawValue {
+        willSet { objectWillChange.send() }
+    }
+
+    var engine: StitchingEngine {
+        get { StitchingEngine(rawValue: engineRaw) ?? .visionAIHybrid }
+        set { engineRaw = newValue.rawValue }
+    }
 
     var themePreset: ThemePreset {
         get { ThemePreset(rawValue: themePresetRaw) ?? .gold }

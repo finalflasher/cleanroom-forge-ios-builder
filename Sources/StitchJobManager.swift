@@ -519,6 +519,14 @@ final class StitchJobManager: ObservableObject {
                         if !wasMinimized {
                             self.currentJob = nil
                             self.completedResultToOpen = finished
+                        } else {
+                            let finishedID = jobID
+                            Task { @MainActor [weak self] in
+                                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                                if self?.currentJob?.id == finishedID && self?.currentJob?.isCompleted == true {
+                                    self?.currentJob = nil
+                                }
+                            }
                         }
                     }
                 } else {
