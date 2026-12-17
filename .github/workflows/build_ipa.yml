@@ -1,6 +1,10 @@
 name: Build Unsigned iOS IPA
 on:
   push:
+    paths-ignore:
+      - 'scripts/**'
+      - '.github/workflows/export_superpoint_lightglue.yml'
+      - 'sidestore/**'
   workflow_dispatch:
 
 concurrency:

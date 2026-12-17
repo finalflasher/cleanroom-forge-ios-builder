@@ -1,5 +1,11 @@
 name: Export SuperPoint + LightGlue CoreML
 on:
+  push:
+    branches:
+      - photosphere-hdr-pro
+    paths:
+      - 'scripts/export_superpoint_lightglue_coreml.py'
+      - '.github/workflows/export_superpoint_lightglue.yml'
   workflow_dispatch:
 
 jobs:
