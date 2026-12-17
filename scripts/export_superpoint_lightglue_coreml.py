@@ -5,11 +5,23 @@ import torch.nn as nn
 import torch.nn.functional as F
 import coremltools as ct
 from lightglue import SuperPoint, LightGlue
-from lightglue.superpoint import simple_nms
 
 IMG_H = 640
 IMG_W = 480
 NUM_KPTS = 512
+
+
+def simple_nms_4d(scores_4d: torch.Tensor, nms_radius: int = 4) -> torch.Tensor:
+    """CoreML-safe 4D (N, 1, H, W) Non-Maximum Suppression."""
+    k = nms_radius * 2 + 1
+    zeros = torch.zeros_like(scores_4d)
+    max_mask = scores_4d == F.max_pool2d(scores_4d, kernel_size=k, stride=1, padding=nms_radius)
+    for _ in range(2):
+        supp_mask = F.max_pool2d(max_mask.float(), kernel_size=k, stride=1, padding=nms_radius) > 0
+        supp_scores = torch.where(supp_mask, zeros, scores_4d)
+        new_max_mask = supp_scores == F.max_pool2d(supp_scores, kernel_size=k, stride=1, padding=nms_radius)
+        max_mask = max_mask | (new_max_mask & (~supp_mask))
+    return torch.where(max_mask, scores_4d, zeros)
 
 
 class SuperPointFixedTopK(nn.Module):
@@ -17,8 +29,8 @@ class SuperPointFixedTopK(nn.Module):
         super().__init__()
         self.sp = sp
         self.num_kpts = num_kpts
-        mask = torch.zeros(1, IMG_H, IMG_W, dtype=torch.float32)
-        mask[:, 4:-4, 4:-4] = 1.0
+        mask = torch.zeros(1, 1, IMG_H, IMG_W, dtype=torch.float32)
+        mask[:, :, 4:-4, 4:-4] = 1.0
         self.register_buffer("border_mask", mask)
         h_grid = IMG_H // 8
         w_grid = IMG_W // 8
@@ -40,16 +52,16 @@ class SuperPointFixedTopK(nn.Module):
         x = self.sp.relu(self.sp.conv4a(x))
         x = self.sp.relu(self.sp.conv4b(x))
 
-        # Detector head
+        # Detector head (strictly 4D for CoreML max_pool2d)
         cPa = self.sp.relu(self.sp.convPa(x))
         scores = self.sp.convPb(cPa)
         scores = F.softmax(scores, 1)[:, :-1]
         scores = scores.permute(0, 2, 3, 1).reshape(1, IMG_H // 8, IMG_W // 8, 8, 8)
-        scores = scores.permute(0, 1, 3, 2, 4).reshape(1, IMG_H, IMG_W)
-        scores = simple_nms(scores, 4)
+        scores = scores.permute(0, 1, 3, 2, 4).reshape(1, 1, IMG_H, IMG_W)
+        scores = simple_nms_4d(scores, 4)
         scores = scores * self.border_mask
 
-        # Fixed Top-K keypoints using pure float arithmetic (avoids CoreML int floor_divide bug)
+        # Fixed Top-K keypoints using pure float arithmetic
         flat = scores.reshape(1, IMG_H * IMG_W)
         top_scores, top_idx = torch.topk(flat, k=self.num_kpts, dim=1, sorted=True)
         idx_f = top_idx.to(torch.float32)

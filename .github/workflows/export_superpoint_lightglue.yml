@@ -20,7 +20,7 @@ jobs:
         run: |
           pip install --upgrade pip
           pip install torch==2.4.1 torchvision==0.19.1 coremltools==8.1 numpy==1.26.4
-          pip install git+https://github.com/cvg/LightGlue.git
+          pip install --no-deps git+https://github.com/cvg/LightGlue.git
       - name: Export FP16 CoreML Packages
         run: |
           python3 scripts/export_superpoint_lightglue_coreml.py coreml_out
