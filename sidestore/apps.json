@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "12.6.2",
+          "buildVersion": "36",
+          "date": "2026-12-17T19:31:22Z",
+          "localizedDescription": "\u2022 Transparent Lock Screen Live Activity banner: switched from solid dark tint to native translucent clear glass so your wallpaper shines through.\n\u2022 Optically centered Lock Screen 360\u00b0 circular widget: balanced the trailing degree symbol so '360' sits dead-center directly under the camera icon.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.6.2/SphereHDR.ipa",
+          "size": 4228537,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "12.6.1",
           "buildVersion": "35",
           "date": "2026-12-17T19:25:16Z",
@@ -263,14 +272,24 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "12.6.1",
-      "versionDate": "2026-12-17T19:25:16Z",
-      "versionDescription": "\u2022 Fixed full-sphere 92% freeze: switched >14-frame full spheres to fast DpSeamFinder(COLOR_GRAD) (~50x faster than GraphCut on 22\u201346 frame polar wraparound) and guarded cv::inpaint against huge hole masks.\n\u2022 Fixed Cancel button: tapping Cancel now immediately aborts the active C++ OpenCV stitch, removes the job from disk queue (never restarts on relaunch), and clears Dynamic Island.\n\u2022 Fixed Copy Last Stitch Log: now logs every stage live and persists to disk so it never shows 'No stitch run recorded yet.' mid-run or after restart.\n\u2022 Fixed queued stitches to respect the selected Vision AI + OpenCV engine.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.6.1/SphereHDR.ipa",
-      "size": 4228505
+      "version": "12.6.2",
+      "versionDate": "2026-12-17T19:31:22Z",
+      "versionDescription": "\u2022 Transparent Lock Screen Live Activity banner: switched from solid dark tint to native translucent clear glass so your wallpaper shines through.\n\u2022 Optically centered Lock Screen 360\u00b0 circular widget: balanced the trailing degree symbol so '360' sits dead-center directly under the camera icon.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.6.2/SphereHDR.ipa",
+      "size": 4228537
     }
   ],
   "news": [
+    {
+      "title": "SphereHDR v12.6.2 \u2014 Glass Live Activity & Centered 360\u00b0",
+      "identifier": "spherehdr-v12-6-2",
+      "caption": "Transparent glass Lock Screen Live Activity banner + optically centered '360' on the Lock Screen circular widget.",
+      "date": "2026-12-17T19:31:22Z",
+      "tintColor": "#F4D35E",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=125",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "SphereHDR v12.6.1 \u2014 92% Freeze & Cancel Fixed",
       "identifier": "spherehdr-v12-6-1",
