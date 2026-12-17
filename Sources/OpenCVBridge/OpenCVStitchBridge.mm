@@ -163,13 +163,13 @@ bool runGyroStabilizedDetailStitch(
         }
     };
 
-    const double workMegapix = 0.72;
-    const double seamMegapix = 0.22;
+    const double workMegapix = 0.90;
+    const double seamMegapix = 0.09;
 
-    // 1. High-density rotation-invariant SIFT (2200 keypoints, 0.03 contrast) for tilted & low-contrast walls/ceilings
+    // 1. High-density rotation-invariant SIFT (3000 keypoints, 0.025 contrast) + CLAHE for indoor low-contrast tiles & walls
     report(0.14, @"1/6 Extracting SIFT features…");
 
-    cv::Ptr<cv::Feature2D> finder = cv::SIFT::create(2200, 3, 0.03, 12.0, 1.6);
+    cv::Ptr<cv::Feature2D> finder = cv::SIFT::create(3000, 3, 0.025, 12.0, 1.6);
     std::vector<cv::detail::ImageFeatures> features(numImages);
     std::vector<cv::Size> fullSizes(numImages);
     std::vector<cv::Mat> seamImgs(numImages);
@@ -259,7 +259,7 @@ bool runGyroStabilizedDetailStitch(
         for (int i = 0; i < numImages; i++) {
             gyroCam2World[i] = gyroToCam2World(gyros[i]);
         }
-        const double maxDiscrepancy3DRad = 20.0 * M_PI / 180.0;
+        const double maxDiscrepancy3DRad = 16.0 * M_PI / 180.0;
 
         for (auto &m : pairwiseMatches) {
             if (m.src_img_idx < 0 || m.dst_img_idx < 0 || m.src_img_idx == m.dst_img_idx) continue;
@@ -280,16 +280,23 @@ bool runGyroStabilizedDetailStitch(
         }
     }
 
-    // 3. Stricter Two-Pass Confidence Cascade (0.82 -> 0.62) so weak repetitive-tile matches cannot hijack BA
+    // 3. 3-Pass Confidence Cascade (0.78 -> 0.54 -> 0.36) protected by strict 16-deg 3D SO(3) Gyro Filter:
+    // Keeps low-texture floor & door-bottom shots optically aligned instead of dropping to raw gyro!
     report(0.42, @"3/6 3D Bundle Adjustment & Gyro Fusion…");
 
-    double highConf = (numImages >= 10) ? 0.82 : 0.68;
+    double highConf = (numImages >= 10) ? 0.78 : 0.65;
     BundleAttemptResult best = tryBundleAdjustPass(features, pairwiseMatches, highConf);
 
-    if (!best.ok || (int)best.indices.size() < (int)std::ceil(numImages * 0.75)) {
-        BundleAttemptResult second = tryBundleAdjustPass(features, pairwiseMatches, 0.62);
+    if (!best.ok || (int)best.indices.size() < numImages) {
+        BundleAttemptResult second = tryBundleAdjustPass(features, pairwiseMatches, 0.54);
         if (second.ok && (!best.ok || second.indices.size() > best.indices.size())) {
             best = std::move(second);
+        }
+    }
+    if (!best.ok || (int)best.indices.size() < numImages) {
+        BundleAttemptResult third = tryBundleAdjustPass(features, pairwiseMatches, 0.36);
+        if (third.ok && (!best.ok || third.indices.size() > best.indices.size())) {
+            best = std::move(third);
         }
     }
 
@@ -461,16 +468,16 @@ bool runGyroStabilizedDetailStitch(
         imagesWarped[i].convertTo(imagesWarpedF[i], CV_32F);
     }
 
-    // 5. Smooth Global Exposure Compensation (zero bulb halos) + Fast Deterministic DP Seam Finder
-    // (Prevents exponential Max-Flow GraphCut hangs on dense 22-shot spheres while keeping ghost-free seams!)
-    report(0.70, @"5/6 Exposure & smart seam finding…");
+    // 5. Block-Wise Exposure Compensation (removes indoor shadow/vignette blotches) + Safe Fast GraphCut Seam Finder
+    // (At 0.09 MP, GraphCut completes in ~1-2s with zero hang and routes seams cleanly AROUND doors & wall corners!)
+    report(0.70, @"5/6 Exposure & GraphCut seam routing…");
 
     cv::Ptr<cv::detail::ExposureCompensator> compensator =
-        cv::detail::ExposureCompensator::createDefault(cv::detail::ExposureCompensator::GAIN);
+        cv::makePtr<cv::detail::BlocksGainCompensator>(32, 32, 1);
     compensator->feed(corners, imagesWarped, masksWarped);
 
     cv::Ptr<cv::detail::SeamFinder> seamFinder =
-        cv::makePtr<cv::detail::DpSeamFinder>(cv::detail::DpSeamFinder::COLOR_GRAD);
+        cv::makePtr<cv::detail::GraphCutSeamFinder>(cv::detail::GraphCutSeamFinderBase::COST_COLOR_GRAD);
     seamFinder->find(imagesWarpedF, corners, masksWarped);
 
     imagesWarped.clear();
@@ -518,8 +525,8 @@ bool runGyroStabilizedDetailStitch(
 
     cv::Ptr<cv::detail::Blender> blender = cv::detail::Blender::createDefault(cv::detail::Blender::MULTI_BAND, false);
     if (auto *mb = dynamic_cast<cv::detail::MultiBandBlender *>(blender.get())) {
-        float blendWidth = std::sqrt((float)dstRoi.size().area()) * 2.0f / 100.0f;
-        int bands = std::max(1, std::min(3, (int)(std::ceil(std::log(std::max(2.0f, blendWidth)) / std::log(2.0)) - 1.0)));
+        float blendWidth = std::sqrt((float)dstRoi.size().area()) * 3.2f / 100.0f;
+        int bands = std::max(2, std::min(4, (int)(std::ceil(std::log(std::max(2.0f, blendWidth)) / std::log(2.0)) - 1.0)));
         mb->setNumBands(bands);
     }
     blender->prepare(composeCorners, composeSizes);

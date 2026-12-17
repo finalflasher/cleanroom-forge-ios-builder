@@ -164,8 +164,8 @@ struct CaptureView: View {
                 .allowsHitTesting(false)
 
             // Pro Material You Camera HUD (Top = read-only telemetry; Bottom = 100% thumb-reachable controls)
-            let uScale = CGFloat(max(0.8, min(1.4, settings.uiScale)))
-            let tScale = CGFloat(max(0.9, min(1.8, settings.uiTextScale)))
+            let uScale = CGFloat(max(0.8, min(1.3, settings.uiScale)))
+            let tScale = CGFloat(max(0.8, min(1.4, settings.uiTextScale)))
             VStack(spacing: 0) {
                 // Ultra-minimal progress pill directly under the Dynamic Island
                 if let job = jobManager.currentJob, job.isMinimized {
@@ -327,12 +327,12 @@ struct CaptureView: View {
                 showToast("Autonomous Mode · Live Light + Gyro AI active")
             }
         } label: {
-            let tScale = CGFloat(max(0.9, min(1.35, settings.uiTextScale)))
+            let tScale = CGFloat(max(0.8, min(1.4, settings.uiTextScale)))
             HStack(spacing: 5) {
                 Image(systemName: liveBrainDecision.sceneIcon)
-                    .font(.system(size: 10.5 * tScale, weight: .semibold))
+                    .font(.system(size: 11.5 * tScale, weight: .semibold))
                 Text(liveBrainDecision.badgeText)
-                    .font(.system(size: 10 * tScale, weight: .bold).monospacedDigit())
+                    .font(.system(size: 11.5 * tScale, weight: .bold).monospacedDigit())
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
@@ -362,12 +362,12 @@ struct CaptureView: View {
                 showEVSlider.toggle()
             }
         } label: {
-            let tScale = CGFloat(max(0.9, min(1.35, settings.uiTextScale)))
+            let tScale = CGFloat(max(0.8, min(1.4, settings.uiTextScale)))
             HStack(spacing: 4) {
                 Image(systemName: "plusminus")
-                    .font(.system(size: 10 * tScale, weight: .bold))
+                    .font(.system(size: 11.5 * tScale, weight: .bold))
                 Text(String(format: "%+.1f", camera.evBias))
-                    .font(.system(size: 10 * tScale, weight: .bold).monospacedDigit())
+                    .font(.system(size: 11.5 * tScale, weight: .bold).monospacedDigit())
             }
             .foregroundStyle(abs(camera.evBias) > 0.05 || showEVSlider ? settings.accentForeground : settings.primaryText)
             .padding(.horizontal, 10)
@@ -646,10 +646,10 @@ struct CaptureView: View {
 
     private var topGlassBar: some View {
         let s = CGFloat(max(0.8, min(2.0, settings.controlBarScale * settings.uiScale)))
-        let ts = CGFloat(max(0.9, min(1.35, settings.uiTextScale)))
+        let ts = CGFloat(max(0.8, min(1.4, settings.uiTextScale)))
         let isTwoRow = s > 1.35
-        let textSize = (isTwoRow ? (12.0 + (s - 1.35) * 5.5) : (11.0 * s)) * ts
-        let iconSize = (isTwoRow ? (13.0 + (s - 1.35) * 5.5) : (11.5 * s)) * ts
+        let textSize = (isTwoRow ? (13.0 + (s - 1.35) * 2.5) : (11.5 * s)) * ts
+        let iconSize = (isTwoRow ? (13.5 + (s - 1.35) * 2.5) : (12.0 * s)) * ts
         let padV = isTwoRow ? (8.0 + (s - 1.35) * 4.5) : (7.0 * s)
 
         return Group {

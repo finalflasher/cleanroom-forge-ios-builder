@@ -9,8 +9,8 @@ struct SettingsView: View {
     @State private var rawTotalMB: Double = 0
     @State private var showClearConfirm = false
 
-    private var tScale: CGFloat { CGFloat(max(0.9, min(1.8, settings.uiTextScale))) }
-    private var uScale: CGFloat { CGFloat(max(0.8, min(1.4, settings.uiScale))) }
+    private var tScale: CGFloat { CGFloat(max(0.8, min(1.4, settings.uiTextScale))) }
+    private var uScale: CGFloat { CGFloat(max(0.8, min(1.3, settings.uiScale))) }
 
     var body: some View {
         NavigationStack {
@@ -23,7 +23,7 @@ struct SettingsView: View {
                         VStack(spacing: 0) {
                             VStack(alignment: .leading, spacing: 11) {
                                 Text("Camera Mode")
-                                    .font(.system(size: 16 * tScale, weight: .semibold))
+                                    .font(.system(size: 13.5 * tScale, weight: .semibold))
                                     .foregroundStyle(settings.primaryText)
 
                                 HStack(spacing: 8) {
@@ -35,7 +35,7 @@ struct SettingsView: View {
                                             }
                                         } label: {
                                             Text(mode.rawValue)
-                                                .font(.system(size: 13 * tScale, weight: .bold))
+                                                .font(.system(size: 11.5 * tScale, weight: .bold))
                                                 .tracking(0.3)
                                                 .foregroundStyle(selected ? settings.accentForeground : settings.primaryText.opacity(0.85))
                                                 .frame(maxWidth: .infinity)
@@ -49,28 +49,28 @@ struct SettingsView: View {
                                     }
                                 }
                             }
-                            .padding(16 * uScale)
+                            .padding(13 * uScale)
 
                             Divider().overlay(settings.dividerColor)
 
                             Toggle(isOn: $settings.enableHDR) {
                                 Text("True HDR / EDR")
-                                    .font(.system(size: 16 * tScale, weight: .semibold))
+                                    .font(.system(size: 13.5 * tScale, weight: .semibold))
                                     .foregroundStyle(settings.primaryText)
                             }
                             .tint(settings.toggleTintColor)
-                            .padding(16 * uScale)
+                            .padding(13 * uScale)
 
                             Divider().overlay(settings.dividerColor)
 
                             VStack(alignment: .leading, spacing: 11) {
                                 HStack {
                                     Text("Dot Lock")
-                                        .font(.system(size: 16 * tScale, weight: .semibold))
+                                        .font(.system(size: 13.5 * tScale, weight: .semibold))
                                         .foregroundStyle(settings.primaryText)
                                     Spacer()
                                     Text(String(format: "%.1fs", settings.dotLockDuration))
-                                        .font(.system(size: 13 * tScale, weight: .bold))
+                                        .font(.system(size: 11.5 * tScale, weight: .bold))
                                         .monospacedDigit()
                                         .foregroundStyle(settings.accentForeground)
                                         .padding(.horizontal, 10)
@@ -87,7 +87,7 @@ struct SettingsView: View {
                                             }
                                         } label: {
                                             Text(mode.rawValue)
-                                                .font(.system(size: 13 * tScale, weight: .bold))
+                                                .font(.system(size: 11.5 * tScale, weight: .bold))
                                                 .foregroundStyle(selected ? settings.accentForeground : settings.primaryText.opacity(0.85))
                                                 .frame(maxWidth: .infinity)
                                                 .padding(.vertical, 9 * uScale)
@@ -103,17 +103,17 @@ struct SettingsView: View {
                                 Slider(value: $settings.dotLockDuration, in: 0.5...2.5, step: 0.1)
                                     .tint(settings.accentColor)
                             }
-                            .padding(16 * uScale)
+                            .padding(13 * uScale)
 
                             Divider().overlay(settings.dividerColor)
 
                             Toggle(isOn: $settings.silentShutter) {
                                 Text("Silent Shutter")
-                                    .font(.system(size: 16 * tScale, weight: .semibold))
+                                    .font(.system(size: 13.5 * tScale, weight: .semibold))
                                     .foregroundStyle(settings.primaryText)
                             }
                             .tint(settings.toggleTintColor)
-                            .padding(16 * uScale)
+                            .padding(13 * uScale)
                         }
                         .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
@@ -122,7 +122,7 @@ struct SettingsView: View {
                         VStack(spacing: 0) {
                             VStack(alignment: .leading, spacing: 12) {
                                 Text("Theme")
-                                    .font(.system(size: 16 * tScale, weight: .semibold))
+                                    .font(.system(size: 13.5 * tScale, weight: .semibold))
                                     .foregroundStyle(settings.primaryText)
 
                                 ScrollView(.horizontal, showsIndicators: false) {
@@ -164,49 +164,49 @@ struct SettingsView: View {
                                     }
                                 }
                             }
-                            .padding(16 * uScale)
+                            .padding(13 * uScale)
 
                             Divider().overlay(settings.dividerColor)
 
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack {
                                     Text("UI Text Size")
-                                        .font(.system(size: 16 * tScale, weight: .semibold))
+                                        .font(.system(size: 13.5 * tScale, weight: .semibold))
                                         .foregroundStyle(settings.primaryText)
                                     Spacer()
                                     Text(String(format: "%.0f%%", settings.uiTextScale * 100))
-                                        .font(.system(size: 13 * tScale, weight: .bold))
+                                        .font(.system(size: 11.5 * tScale, weight: .bold))
                                         .monospacedDigit()
                                         .foregroundStyle(settings.accentForeground)
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 3)
                                         .background(settings.accentColor, in: Capsule())
                                 }
-                                Slider(value: $settings.uiTextScale, in: 0.9...1.8, step: 0.05)
+                                Slider(value: $settings.uiTextScale, in: 0.8...1.4, step: 0.05)
                                     .tint(settings.accentColor)
                             }
-                            .padding(16 * uScale)
+                            .padding(13 * uScale)
 
                             Divider().overlay(settings.dividerColor)
 
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack {
                                     Text("UI Scale")
-                                        .font(.system(size: 16 * tScale, weight: .semibold))
+                                        .font(.system(size: 13.5 * tScale, weight: .semibold))
                                         .foregroundStyle(settings.primaryText)
                                     Spacer()
                                     Text(String(format: "%.0f%%", settings.uiScale * 100))
-                                        .font(.system(size: 13 * tScale, weight: .bold))
+                                        .font(.system(size: 11.5 * tScale, weight: .bold))
                                         .monospacedDigit()
                                         .foregroundStyle(settings.accentForeground)
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 3)
                                         .background(settings.accentColor, in: Capsule())
                                 }
-                                Slider(value: $settings.uiScale, in: 0.8...1.4, step: 0.05)
+                                Slider(value: $settings.uiScale, in: 0.8...1.3, step: 0.05)
                                     .tint(settings.accentColor)
                             }
-                            .padding(16 * uScale)
+                            .padding(13 * uScale)
                         }
                         .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
@@ -244,8 +244,8 @@ struct SettingsView: View {
                         .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
 
-                        Text("SphereHDR v11.9.0")
-                            .font(.system(size: 12 * tScale, weight: .medium))
+                        Text("SphereHDR v12.0.0")
+                            .font(.system(size: 11 * tScale, weight: .medium))
                             .monospacedDigit()
                             .foregroundStyle(settings.secondaryText.opacity(0.55))
                             .frame(maxWidth: .infinity)
@@ -291,13 +291,13 @@ struct SettingsView: View {
                 .background(settings.accentColor, in: RoundedRectangle(cornerRadius: 10 * uScale, style: .continuous))
 
             Text(title)
-                .font(.system(size: 16 * tScale, weight: .semibold))
+                .font(.system(size: 13.5 * tScale, weight: .semibold))
                 .foregroundStyle(settings.primaryText)
 
             Spacer()
 
             Text(value)
-                .font(.system(size: 13 * tScale, weight: .medium))
+                .font(.system(size: 11.5 * tScale, weight: .medium))
                 .monospacedDigit()
                 .foregroundStyle(settings.secondaryText)
 
@@ -322,8 +322,8 @@ struct SettingsView: View {
 private struct ViewfinderHUDSettingsPage: View {
     @ObservedObject private var settings = AppSettings.shared
 
-    private var tScale: CGFloat { CGFloat(max(0.9, min(1.8, settings.uiTextScale))) }
-    private var uScale: CGFloat { CGFloat(max(0.8, min(1.4, settings.uiScale))) }
+    private var tScale: CGFloat { CGFloat(max(0.8, min(1.4, settings.uiTextScale))) }
+    private var uScale: CGFloat { CGFloat(max(0.8, min(1.3, settings.uiScale))) }
 
     var body: some View {
         ZStack {
@@ -333,42 +333,42 @@ private struct ViewfinderHUDSettingsPage: View {
                     VStack(spacing: 0) {
                         Toggle(isOn: $settings.showMiniRadar) {
                             Text("Mini Radar")
-                                .font(.system(size: 16 * tScale, weight: .semibold))
+                                .font(.system(size: 13.5 * tScale, weight: .semibold))
                                 .foregroundStyle(settings.primaryText)
                         }
                         .tint(settings.toggleTintColor)
-                        .padding(16 * uScale)
+                        .padding(13 * uScale)
 
                         Divider().overlay(settings.dividerColor)
 
                         Toggle(isOn: $settings.showGhostPreview) {
                             Text("Ghost Frames")
-                                .font(.system(size: 16 * tScale, weight: .semibold))
+                                .font(.system(size: 13.5 * tScale, weight: .semibold))
                                 .foregroundStyle(settings.primaryText)
                         }
                         .tint(settings.toggleTintColor)
-                        .padding(16 * uScale)
+                        .padding(13 * uScale)
 
                         Divider().overlay(settings.dividerColor)
 
                         Toggle(isOn: $settings.showTelemetryPill) {
                             Text("Telemetry")
-                                .font(.system(size: 16 * tScale, weight: .semibold))
+                                .font(.system(size: 13.5 * tScale, weight: .semibold))
                                 .foregroundStyle(settings.primaryText)
                         }
                         .tint(settings.toggleTintColor)
-                        .padding(16 * uScale)
+                        .padding(13 * uScale)
 
                         if settings.showTelemetryPill {
                             Divider().overlay(settings.dividerColor)
 
                             Toggle(isOn: $settings.showStabilityGraph) {
                                 Text("Stability Graph")
-                                    .font(.system(size: 16 * tScale, weight: .semibold))
+                                    .font(.system(size: 13.5 * tScale, weight: .semibold))
                                     .foregroundStyle(settings.primaryText)
                             }
                             .tint(settings.toggleTintColor)
-                            .padding(16 * uScale)
+                            .padding(13 * uScale)
 
                             if settings.showStabilityGraph {
                                 Divider().overlay(settings.dividerColor)
@@ -381,7 +381,7 @@ private struct ViewfinderHUDSettingsPage: View {
                                             }
                                         } label: {
                                             Text(st.rawValue)
-                                                .font(.system(size: 13 * tScale, weight: .bold))
+                                                .font(.system(size: 11.5 * tScale, weight: .bold))
                                                 .foregroundStyle(selected ? settings.accentForeground : settings.primaryText.opacity(0.85))
                                                 .frame(maxWidth: .infinity)
                                                 .padding(.vertical, 9 * uScale)
@@ -393,7 +393,7 @@ private struct ViewfinderHUDSettingsPage: View {
                                         .buttonStyle(.plain)
                                     }
                                 }
-                                .padding(16 * uScale)
+                                .padding(13 * uScale)
                             }
                         }
                     }
@@ -404,11 +404,11 @@ private struct ViewfinderHUDSettingsPage: View {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
                                 Text("Reticle & Dots")
-                                    .font(.system(size: 16 * tScale, weight: .semibold))
+                                    .font(.system(size: 13.5 * tScale, weight: .semibold))
                                     .foregroundStyle(settings.primaryText)
                                 Spacer()
                                 Text(String(format: "%.1f×", settings.overlayScale))
-                                    .font(.system(size: 13 * tScale, weight: .bold))
+                                    .font(.system(size: 11.5 * tScale, weight: .bold))
                                     .monospacedDigit()
                                     .foregroundStyle(settings.accentForeground)
                                     .padding(.horizontal, 10)
@@ -418,18 +418,18 @@ private struct ViewfinderHUDSettingsPage: View {
                             Slider(value: $settings.overlayScale, in: 0.6...2.5, step: 0.1)
                                 .tint(settings.accentColor)
                         }
-                        .padding(16 * uScale)
+                        .padding(13 * uScale)
 
                         Divider().overlay(settings.dividerColor)
 
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
                                 Text("Control Bar")
-                                    .font(.system(size: 16 * tScale, weight: .semibold))
+                                    .font(.system(size: 13.5 * tScale, weight: .semibold))
                                     .foregroundStyle(settings.primaryText)
                                 Spacer()
                                 Text(String(format: "%.1f×", settings.controlBarScale))
-                                    .font(.system(size: 13 * tScale, weight: .bold))
+                                    .font(.system(size: 11.5 * tScale, weight: .bold))
                                     .monospacedDigit()
                                     .foregroundStyle(settings.accentForeground)
                                     .padding(.horizontal, 10)
@@ -439,7 +439,7 @@ private struct ViewfinderHUDSettingsPage: View {
                             Slider(value: $settings.controlBarScale, in: 0.8...2.0, step: 0.1)
                                 .tint(settings.accentColor)
                         }
-                        .padding(16 * uScale)
+                        .padding(13 * uScale)
                     }
                     .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
@@ -460,8 +460,8 @@ private struct ProcessingStorageSettingsPage: View {
     @Binding var rawTotalMB: Double
     @Binding var showClearConfirm: Bool
 
-    private var tScale: CGFloat { CGFloat(max(0.9, min(1.8, settings.uiTextScale))) }
-    private var uScale: CGFloat { CGFloat(max(0.8, min(1.4, settings.uiScale))) }
+    private var tScale: CGFloat { CGFloat(max(0.8, min(1.4, settings.uiTextScale))) }
+    private var uScale: CGFloat { CGFloat(max(0.8, min(1.3, settings.uiScale))) }
 
     private var customColorBinding: Binding<Color> {
         Binding(
@@ -482,11 +482,11 @@ private struct ProcessingStorageSettingsPage: View {
                     VStack(spacing: 0) {
                         Toggle(isOn: $settings.backgroundProcessing) {
                             Text("Background Stitch")
-                                .font(.system(size: 16 * tScale, weight: .semibold))
+                                .font(.system(size: 13.5 * tScale, weight: .semibold))
                                 .foregroundStyle(settings.primaryText)
                         }
                         .tint(settings.toggleTintColor)
-                        .padding(16 * uScale)
+                        .padding(13 * uScale)
 
                         Divider().overlay(settings.dividerColor)
 
@@ -494,7 +494,7 @@ private struct ProcessingStorageSettingsPage: View {
                             Toggle(isOn: $settings.dynamicIslandEnabled) {
                                 HStack(spacing: 8) {
                                     Text("Dynamic Island")
-                                        .font(.system(size: 16 * tScale, weight: .semibold))
+                                        .font(.system(size: 13.5 * tScale, weight: .semibold))
                                         .foregroundStyle(settings.primaryText)
                                     Text(liveSupported ? "ON" : "OFF")
                                         .font(.system(size: 10 * tScale, weight: .bold))
@@ -511,7 +511,7 @@ private struct ProcessingStorageSettingsPage: View {
                                     jobManager.runDynamicIslandTest()
                                 } label: {
                                     Label("Test Island", systemImage: "waveform.path.ecg")
-                                        .font(.system(size: 13 * tScale, weight: .bold))
+                                        .font(.system(size: 11.5 * tScale, weight: .bold))
                                         .foregroundStyle(settings.accentForeground)
                                         .padding(.horizontal, 14)
                                         .padding(.vertical, 8)
@@ -520,27 +520,27 @@ private struct ProcessingStorageSettingsPage: View {
                                 .buttonStyle(.plain)
                             }
                         }
-                        .padding(16 * uScale)
+                        .padding(13 * uScale)
 
                         Divider().overlay(settings.dividerColor)
 
                         Toggle(isOn: $settings.tagGPSLocation) {
                             Text("GPS Location")
-                                .font(.system(size: 16 * tScale, weight: .semibold))
+                                .font(.system(size: 13.5 * tScale, weight: .semibold))
                                 .foregroundStyle(settings.primaryText)
                         }
                         .tint(settings.toggleTintColor)
-                        .padding(16 * uScale)
+                        .padding(13 * uScale)
 
                         Divider().overlay(settings.dividerColor)
 
                         Toggle(isOn: $settings.autoCapPoles) {
                             Text("Pole Auto-Cap")
-                                .font(.system(size: 16 * tScale, weight: .semibold))
+                                .font(.system(size: 13.5 * tScale, weight: .semibold))
                                 .foregroundStyle(settings.primaryText)
                         }
                         .tint(settings.toggleTintColor)
-                        .padding(16 * uScale)
+                        .padding(13 * uScale)
                     }
                     .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
@@ -548,21 +548,21 @@ private struct ProcessingStorageSettingsPage: View {
                     VStack(spacing: 0) {
                         Toggle(isOn: $settings.saveRawSessions) {
                             Text("Keep Raw EDR")
-                                .font(.system(size: 16 * tScale, weight: .semibold))
+                                .font(.system(size: 13.5 * tScale, weight: .semibold))
                                 .foregroundStyle(settings.primaryText)
                         }
                         .tint(settings.toggleTintColor)
-                        .padding(16 * uScale)
+                        .padding(13 * uScale)
 
                         Divider().overlay(settings.dividerColor)
 
                         HStack {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("Raw Storage")
-                                    .font(.system(size: 16 * tScale, weight: .semibold))
+                                    .font(.system(size: 13.5 * tScale, weight: .semibold))
                                     .foregroundStyle(settings.primaryText)
                                 Text("\(rawCount) · \(String(format: "%.1f MB", rawTotalMB))")
-                                    .font(.system(size: 13 * tScale, weight: .medium))
+                                    .font(.system(size: 11.5 * tScale, weight: .medium))
                                     .monospacedDigit()
                                     .foregroundStyle(settings.secondaryText)
                             }
@@ -571,21 +571,21 @@ private struct ProcessingStorageSettingsPage: View {
                                 Button("Clear") {
                                     showClearConfirm = true
                                 }
-                                .font(.system(size: 14 * tScale, weight: .bold))
+                                .font(.system(size: 11 * tScale, weight: .bold))
                                 .foregroundStyle(.red)
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 7)
                                 .background(Color.red.opacity(0.16), in: Capsule())
                             }
                         }
-                        .padding(16 * uScale)
+                        .padding(13 * uScale)
 
                         Divider().overlay(settings.dividerColor)
 
                         ColorPicker("Custom Theme Seed", selection: customColorBinding, supportsOpacity: false)
-                            .font(.system(size: 16 * tScale, weight: .semibold))
+                            .font(.system(size: 13.5 * tScale, weight: .semibold))
                             .foregroundStyle(settings.primaryText)
-                            .padding(16 * uScale)
+                            .padding(13 * uScale)
                     }
                     .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))

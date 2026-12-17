@@ -309,7 +309,7 @@ final class AppSettings: ObservableObject {
     @AppStorage("spherehdr_control_bar_scale") var controlBarScale: Double = 2.0 {
         willSet { objectWillChange.send() }
     }
-    @AppStorage("spherehdr_ui_text_scale") var uiTextScale: Double = 1.20 {
+    @AppStorage("spherehdr_ui_text_scale_v2") var uiTextScale: Double = 1.0 {
         willSet { objectWillChange.send() }
     }
     @AppStorage("spherehdr_ui_scale") var uiScale: Double = 1.0 {
