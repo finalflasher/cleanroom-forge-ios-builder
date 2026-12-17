@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "12.0.0",
+          "buildVersion": "26",
+          "date": "2026-12-17T09:49:04Z",
+          "localizedDescription": "SphereHDR v12.0.0 (Build 26):\n- Deep Indoor Stitching & Blending Upgrade: 3-pass SIFT confidence cascade (0.78 -> 0.54 -> 0.36) with 16 deg 3D SO(3) gyro filtering keeps low-texture indoor floor/door shots optically solved instead of snapping to raw gyro.\n- GraphCut Seam Finder (0.09 MP fast mode): Routes seams cleanly around doors and wall corners without hanging.\n- BlocksGainCompensator (32x32) + Balanced MultiBandBlender: Eliminates diagonal indoor shadow blotches on tiles and walls.\n- Unified 1:1 Settings & Camera HUD Typography/Scale: Matching base font metrics (13.5pt primary / 11.5pt pills) and clean 100% default scale across both Settings and on-screen Camera controls.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.0.0/SphereHDR_v12.0.0.ipa",
+          "size": 4094943,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "11.9.0",
           "buildVersion": "25",
           "date": "2026-12-17T09:17:03Z",
@@ -173,11 +182,11 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "11.9.0",
-      "versionDate": "2026-12-17T09:17:03Z",
-      "versionDescription": "\u2022 Fixed black TV & dark object stripe corruption via true OpenCV alpha validity mask.\n\u2022 Minimal percentage-only progress pill tucked directly under Dynamic Island + removed background toast.\n\u2022 Hybrid Settings (core controls up front) + unified SF Pro typography across the app.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v11.9.0/SphereHDR_v11.9.0.ipa",
-      "size": 4145482
+      "version": "12.0.0",
+      "versionDate": "2026-12-17T09:49:04Z",
+      "versionDescription": "SphereHDR v12.0.0 (Build 26):\n- Deep Indoor Stitching & Blending Upgrade: 3-pass SIFT confidence cascade (0.78 -> 0.54 -> 0.36) with 16 deg 3D SO(3) gyro filtering keeps low-texture indoor floor/door shots optically solved instead of snapping to raw gyro.\n- GraphCut Seam Finder (0.09 MP fast mode): Routes seams cleanly around doors and wall corners without hanging.\n- BlocksGainCompensator (32x32) + Balanced MultiBandBlender: Eliminates diagonal indoor shadow blotches on tiles and walls.\n- Unified 1:1 Settings & Camera HUD Typography/Scale: Matching base font metrics (13.5pt primary / 11.5pt pills) and clean 100% default scale across both Settings and on-screen Camera controls.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.0.0/SphereHDR_v12.0.0.ipa",
+      "size": 4094943
     }
   ],
   "news": [
