@@ -219,7 +219,7 @@ enum SphereStitcher {
                 let fRoiX = Float(roiX)
                 let fRoiY = Float(roiY)
 
-                panoRGBA.withUnsafeBytes { rawPtr in
+                panoRGBA.withUnsafeBytes { (rawPtr: UnsafeRawBufferPointer) -> Void in
                     let bytes = rawPtr.bindMemory(to: UInt8.self)
                     @inline(__always)
                     func sampleBilinear(_ sx: Float, _ sy: Float) -> (Float, Float, Float, Float) {
@@ -302,7 +302,7 @@ enum SphereStitcher {
                 minValidX = offX; maxValidX = min(outW - 1, offX + dstW - 1)
                 minValidY = offY; maxValidY = min(outH - 1, offY + dstH - 1)
 
-                panoRGBA.withUnsafeBytes { rawPtr in
+                panoRGBA.withUnsafeBytes { (rawPtr: UnsafeRawBufferPointer) -> Void in
                     let bytes = rawPtr.bindMemory(to: UInt8.self)
                     for dy in 0..<dstH {
                         let sy = (Float(dy) + 0.5) * Float(ph) / Float(dstH) - 0.5
@@ -322,12 +322,22 @@ enum SphereStitcher {
                             let w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty)
                             let w01 = (1 - tx) * ty,       w11 = tx * ty
 
-                            let sa = (Float(bytes[i00 + 3]) * w00 + Float(bytes[i10 + 3]) * w10 + Float(bytes[i01 + 3]) * w01 + Float(bytes[i11 + 3]) * w11) / 255.0
+                            let aTop: Float = Float(bytes[i00 + 3]) * w00 + Float(bytes[i10 + 3]) * w10
+                            let aBot: Float = Float(bytes[i01 + 3]) * w01 + Float(bytes[i11 + 3]) * w11
+                            let sa: Float = (aTop + aBot) / 255.0
                             if sa < 0.5 { continue }
 
-                            let sr = (Float(bytes[i00]) * w00 + Float(bytes[i10]) * w10 + Float(bytes[i01]) * w01 + Float(bytes[i11]) * w11) / 255.0
-                            let sg = (Float(bytes[i00 + 1]) * w00 + Float(bytes[i10 + 1]) * w10 + Float(bytes[i01 + 1]) * w01 + Float(bytes[i11 + 1]) * w11) / 255.0
-                            let sb = (Float(bytes[i00 + 2]) * w00 + Float(bytes[i10 + 2]) * w10 + Float(bytes[i01 + 2]) * w01 + Float(bytes[i11 + 2]) * w11) / 255.0
+                            let rTop: Float = Float(bytes[i00]) * w00 + Float(bytes[i10]) * w10
+                            let rBot: Float = Float(bytes[i01]) * w01 + Float(bytes[i11]) * w11
+                            let sr: Float = (rTop + rBot) / 255.0
+
+                            let gTop: Float = Float(bytes[i00 + 1]) * w00 + Float(bytes[i10 + 1]) * w10
+                            let gBot: Float = Float(bytes[i01 + 1]) * w01 + Float(bytes[i11 + 1]) * w11
+                            let sg: Float = (gTop + gBot) / 255.0
+
+                            let bTop: Float = Float(bytes[i00 + 2]) * w00 + Float(bytes[i10 + 2]) * w10
+                            let bBot: Float = Float(bytes[i01 + 2]) * w01 + Float(bytes[i11 + 2]) * w11
+                            let sb: Float = (bTop + bBot) / 255.0
 
                             var lr = (expf(sr * logDenom) - 1.0) / 5.0
                             var lg = (expf(sg * logDenom) - 1.0) / 5.0
