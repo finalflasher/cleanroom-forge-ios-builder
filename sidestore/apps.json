@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "12.2.0",
+          "buildVersion": "28",
+          "date": "2026-12-17T11:53:26Z",
+          "localizedDescription": "SphereHDR v12.2.0 (Build 28):\n- Fixed 90\u00b0 North-Pole Vertical Horizon Bug: Restores 100% of full floor-to-ceiling vertical height, centers the equator cleanly in 360\u00b0 mode, and removes top-edge polar curve distortion.\n- Apple Vision AI + OpenCV Hybrid Engine (Default): Re-introduces on-device Apple Vision Neural Homography (VNHomographicImageRegistrationRequest) validated by 16\u00b0 3D SO(3) gyro filtering to lock smooth indoor walls, ceilings, and doors alongside SIFT. Switchable in Settings -> Stitch Engine.\n- Removed Border-Distorting DISOpticalFlow Warp: Eliminates fake black-cliff edge steps on ceiling moldings and reflected top-border artifacts.\n- Camera HUD Polish: Removed unnecessary 1st-shot toast, fixed status text clearance above bottom pills, and auto-dismisses the completed 100% Dynamic Island pill after 2.5s.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.2.0/SphereHDR_v12.2.0.ipa",
+          "size": 4129978,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "12.1.0",
           "buildVersion": "27",
           "date": "2026-12-17T11:30:24Z",
@@ -191,11 +200,11 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "12.1.0",
-      "versionDate": "2026-12-17T11:30:24Z",
-      "versionDescription": "SphereHDR v12.1.0 (Build 27):\n- Exact 360\u00b0 Angular Equirectangular Projection + Seamless \u00b1180\u00b0 Wraparound: Eliminates the 4% vertical grey seam pillar and preserves true horizontal/vertical proportions.\n- Single Locked Shared Focal Length + Rotation-Only Refinement: Stops per-shot zoom drift so TVs, AC units, and door frames stay exact 1:1 scale across rows.\n- Local Parallax Snapping (DISOpticalFlow) + Crisp 2-Band Blending: Compensates handheld wrist parallax at overlap edges without blurry double-ghosting.\n- Smooth Global Gain Compensation: Removes dark smoky halos around wooden doors and dark furniture.\n- Unified App-Wide Typography + Settings Font Picker: Consistent minimalist fonts across Camera HUD, Settings, Stitch Queue, Gallery, and 360\u00b0 Viewer with live SF Pro / SF Rounded / New York / SF Mono selector.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.1.0/SphereHDR_v12.1.0.ipa",
-      "size": 4163136
+      "version": "12.2.0",
+      "versionDate": "2026-12-17T11:53:26Z",
+      "versionDescription": "SphereHDR v12.2.0 (Build 28):\n- Fixed 90\u00b0 North-Pole Vertical Horizon Bug: Restores 100% of full floor-to-ceiling vertical height, centers the equator cleanly in 360\u00b0 mode, and removes top-edge polar curve distortion.\n- Apple Vision AI + OpenCV Hybrid Engine (Default): Re-introduces on-device Apple Vision Neural Homography (VNHomographicImageRegistrationRequest) validated by 16\u00b0 3D SO(3) gyro filtering to lock smooth indoor walls, ceilings, and doors alongside SIFT. Switchable in Settings -> Stitch Engine.\n- Removed Border-Distorting DISOpticalFlow Warp: Eliminates fake black-cliff edge steps on ceiling moldings and reflected top-border artifacts.\n- Camera HUD Polish: Removed unnecessary 1st-shot toast, fixed status text clearance above bottom pills, and auto-dismisses the completed 100% Dynamic Island pill after 2.5s.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.2.0/SphereHDR_v12.2.0.ipa",
+      "size": 4129978
     }
   ],
   "news": [
