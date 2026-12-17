@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "12.6.1",
+          "buildVersion": "35",
+          "date": "2026-12-17T19:25:16Z",
+          "localizedDescription": "\u2022 Fixed full-sphere 92% freeze: switched >14-frame full spheres to fast DpSeamFinder(COLOR_GRAD) (~50x faster than GraphCut on 22\u201346 frame polar wraparound) and guarded cv::inpaint against huge hole masks.\n\u2022 Fixed Cancel button: tapping Cancel now immediately aborts the active C++ OpenCV stitch, removes the job from disk queue (never restarts on relaunch), and clears Dynamic Island.\n\u2022 Fixed Copy Last Stitch Log: now logs every stage live and persists to disk so it never shows 'No stitch run recorded yet.' mid-run or after restart.\n\u2022 Fixed queued stitches to respect the selected Vision AI + OpenCV engine.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.6.1/SphereHDR.ipa",
+          "size": 4228505,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "12.6.0",
           "buildVersion": "34",
           "date": "2026-12-17T18:26:42Z",
@@ -254,14 +263,24 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "12.6.0",
-      "versionDate": "2026-12-17T18:26:42Z",
-      "versionDescription": "\u2022 Fixed random 94% processing crash (~1 in 3 runs): cut peak EDR export RAM by >70% (16-bit RGBAh CoreImage working format, .cacheIntermediates=false, RGBA8 SDR base, 4K preview cap while JPEG stays full 8K\u201316K, immediate buffer release & lightweight queue history).\n\u2022 Removed downloadable CoreML AI models (SuperPoint + LightGlue & Depth Anything V2) \u2014 SphereHDR now runs lean out-of-the-box on its built-in Vision AI + OpenCV + Zero-Wobble Edge-Barrier GraphCut engine.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.6.0/SphereHDR.ipa",
-      "size": 4178591
+      "version": "12.6.1",
+      "versionDate": "2026-12-17T19:25:16Z",
+      "versionDescription": "\u2022 Fixed full-sphere 92% freeze: switched >14-frame full spheres to fast DpSeamFinder(COLOR_GRAD) (~50x faster than GraphCut on 22\u201346 frame polar wraparound) and guarded cv::inpaint against huge hole masks.\n\u2022 Fixed Cancel button: tapping Cancel now immediately aborts the active C++ OpenCV stitch, removes the job from disk queue (never restarts on relaunch), and clears Dynamic Island.\n\u2022 Fixed Copy Last Stitch Log: now logs every stage live and persists to disk so it never shows 'No stitch run recorded yet.' mid-run or after restart.\n\u2022 Fixed queued stitches to respect the selected Vision AI + OpenCV engine.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.6.1/SphereHDR.ipa",
+      "size": 4228505
     }
   ],
   "news": [
+    {
+      "title": "SphereHDR v12.6.1 \u2014 92% Freeze & Cancel Fixed",
+      "identifier": "spherehdr-v12-6-1",
+      "caption": "Fixed full-sphere 92% seam hang (50x faster DpSeamFinder for 22\u201346 frames), instant C++ task Cancel with disk cleanup, and live persistent Stitch Debug Logs.",
+      "date": "2026-12-17T19:25:16Z",
+      "tintColor": "#F4D35E",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=125",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "SphereHDR v12.6.0 \u2014 94% Crash Fixed & Lean Engine",
       "identifier": "spherehdr-v12-6-0",
