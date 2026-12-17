@@ -56,6 +56,46 @@ enum SphereStitcher {
         }
 
         let result: StitchedResult? = await Task.detached(priority: .userInitiated) {
+            await performStitch(
+                shots: shots,
+                outputWidth: outputWidth,
+                outputHeight: outputHeight,
+                engine: engine,
+                saveToPhotos: saveToPhotos,
+                enableAutoCap: enableAutoCap,
+                effectiveLocation: effectiveLocation,
+                progress: progress
+            )
+        }.value
+
+        if allowBG, let res = result {
+            await MainActor.run {
+                if UIApplication.shared.applicationState != .active {
+                    let content = UNMutableNotificationContent()
+                    content.title = "SphereHDR Ready"
+                    content.body = res.diagnosticSummary
+                    content.sound = .default
+                    let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+                    UNUserNotificationCenter.current().add(req)
+                }
+            }
+        }
+
+        return result
+    }
+
+    /// Synthesizes buttery-smooth, stripe-free sky/ceiling (top) & ground/floor (bottom) gradients
+    /// with circular horizontal smoothing and 6px interior feathering (zero dark crack lines or vertical streaks!).
+    private static func performStitch(
+        shots: [CapturedShot],
+        outputWidth: Int,
+        outputHeight: Int,
+        engine: StitchingEngine,
+        saveToPhotos: Bool,
+        enableAutoCap: Bool,
+        effectiveLocation: CLLocation?,
+        progress: @escaping (Double, String) -> Void
+    ) async -> StitchedResult? {
             let startTime = Date()
             let isEDR = shots.contains(where: { $0.hdrBuffer.isEDR })
 
@@ -386,26 +426,8 @@ enum SphereStitcher {
                 elapsedSeconds: elapsed,
                 diagnosticSummary: diag
             )
-        }.value
-
-        if allowBG, let res = result {
-            await MainActor.run {
-                if UIApplication.shared.applicationState != .active {
-                    let content = UNMutableNotificationContent()
-                    content.title = "SphereHDR Ready"
-                    content.body = res.diagnosticSummary
-                    content.sound = .default
-                    let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
-                    UNUserNotificationCenter.current().add(req)
-                }
-            }
-        }
-
-        return result
     }
 
-    /// Synthesizes buttery-smooth, stripe-free sky/ceiling (top) & ground/floor (bottom) gradients
-    /// with circular horizontal smoothing and 6px interior feathering (zero dark crack lines or vertical streaks!).
     private static func autoCapUnfilledPoles(rgb: inout [Float], mask: [UInt8], width: Int, height: Int) {
         var topY = [Int](repeating: -1, count: width)
         var botY = [Int](repeating: -1, count: width)
