@@ -270,7 +270,7 @@ struct SettingsView: View {
                                     .foregroundStyle(settings.primaryText)
                                     .padding(.horizontal, 11)
                                     .padding(.vertical, 5)
-                                    .background(settings.subtleFill, in: Capsule())
+                                    .background(settings.elevatedSurface, in: Capsule())
                                     .overlay(Capsule().stroke(settings.tonalBorder, lineWidth: 0.7))
                                 }
                             }
