@@ -19,8 +19,10 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var activeFPS: Int = 60
     @Published var isExposureLocked = false
     @Published var evBias: Float = 0.0
-    private var lastAppliedDetailMode: CaptureDetailMode?
+    private var desiredDetailMode: CaptureDetailMode = AppSettings.shared.captureDetailMode
     private var lastAppliedMaxShutter: Double = -1
+    private var lastAppliedTargetFPS: Int = 60
+    private var fpsSwitchStreak: Int = 0
     @Published var hFovRad: Float = 72.0 * .pi / 180.0
     @Published var vFovRad: Float = 92.0 * .pi / 180.0
     @Published var exposureDurationSeconds: Double = 1.0 / 60.0
@@ -99,88 +101,60 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
-    /// Updates hardware maxPhotoDimensions for 12MP / 24MP / 48MP capture on iPhone 16 Pro
+    /// Updates target per-shot MP (12MP / 24MP / 48MP) without reconfiguring the live preview session.
     func applyCaptureDetailMode(_ mode: CaptureDetailMode) {
         sessionQueue.async { [weak self] in
-            guard let self = self, let cam = self.currentDevice else { return }
-            self.session.beginConfiguration()
-            self.applyMaxPhotoDimensionsLocked(cam: cam, mode: mode)
-            self.session.commitConfiguration()
+            self?.desiredDetailMode = mode
         }
     }
 
-    /// Unified 4K / 6K / 8K profile: automatically configures sensor MP (12/24/48MP), shutter speed cap & photo quality prioritization.
+    /// Unified 4K / 6K / 8K profile: updates target per-shot MP cleanly without dark-frame preview glitches.
     func applyResolutionProfile(_ res: OutputResolution) {
         sessionQueue.async { [weak self] in
             guard let self = self, let cam = self.currentDevice else { return }
-            self.session.beginConfiguration()
-            self.applyMaxPhotoDimensionsLocked(cam: cam, mode: res.linkedDetailMode)
-            switch res {
-            case .res4K:
-                self.photoOutput.maxPhotoQualityPrioritization = .speed
-            case .res6K:
-                self.photoOutput.maxPhotoQualityPrioritization = .balanced
-            case .res8K:
-                self.photoOutput.maxPhotoQualityPrioritization = .quality
-            }
-            self.session.commitConfiguration()
-
-            do {
-                try cam.lockForConfiguration()
-                let targetMax = CMTime(seconds: res.maxShutterDurationSeconds, preferredTimescale: 1000)
-                let minDur = cam.activeFormat.minExposureDuration
-                let maxDur = cam.activeFormat.maxExposureDuration
-                if CMTimeCompare(targetMax, minDur) >= 0 && CMTimeCompare(targetMax, maxDur) <= 0 {
-                    cam.activeMaxExposureDuration = targetMax
-                } else {
-                    cam.activeMaxExposureDuration = .invalid
-                }
-                cam.unlockForConfiguration()
-            } catch { }
-        }
-    }
-
-    /// Lightweight autonomous hardware tuner: only updates sensor MP / shutter cap when the tier actually changes.
-    func applyAutonomousDecision(_ decision: AutonomousDecision) {
-        sessionQueue.async { [weak self] in
-            guard let self = self, let cam = self.currentDevice else { return }
-            let mpChanged = (self.lastAppliedDetailMode != decision.detailMode)
-            let shutterChanged = abs(self.lastAppliedMaxShutter - decision.maxShutterSeconds) > 0.002
-            guard mpChanged || shutterChanged else { return }
-
-            if mpChanged {
-                self.lastAppliedDetailMode = decision.detailMode
-                self.session.beginConfiguration()
-                self.applyMaxPhotoDimensionsLocked(cam: cam, mode: decision.detailMode)
-                self.photoOutput.maxPhotoQualityPrioritization = decision.burstFrames >= 3 ? .quality : (decision.isShaky ? .speed : .balanced)
-                self.session.commitConfiguration()
-            }
-            if shutterChanged {
-                self.lastAppliedMaxShutter = decision.maxShutterSeconds
+            self.desiredDetailMode = res.linkedDetailMode
+            // Release any stale exposure cap so Apple's continuous AE stays completely smooth in preview
+            if self.lastAppliedMaxShutter > 0 {
+                self.lastAppliedMaxShutter = -1
                 do {
                     try cam.lockForConfiguration()
-                    let targetMax = CMTime(seconds: decision.maxShutterSeconds, preferredTimescale: 1000)
-                    let minDur = cam.activeFormat.minExposureDuration
-                    let maxDur = cam.activeFormat.maxExposureDuration
-                    if CMTimeCompare(targetMax, minDur) >= 0 && CMTimeCompare(targetMax, maxDur) <= 0 {
-                        cam.activeMaxExposureDuration = targetMax
-                    } else {
-                        cam.activeMaxExposureDuration = .invalid
-                    }
+                    cam.activeMaxExposureDuration = .invalid
                     cam.unlockForConfiguration()
                 } catch { }
             }
         }
     }
 
-    private func applyMaxPhotoDimensionsLocked(cam: AVCaptureDevice, mode: CaptureDetailMode) {
+    /// Zero-flicker autonomous tuner: stores per-shot detail mode without touching live AVCaptureSession or clamping preview AE.
+    func applyAutonomousDecision(_ decision: AutonomousDecision) {
+        sessionQueue.async { [weak self] in
+            guard let self = self else { return }
+            self.desiredDetailMode = decision.detailMode
+            // Ensure preview AE is never clamped during handheld motion (prevents 1-frame dark flashes)
+            if self.lastAppliedMaxShutter > 0, let cam = self.currentDevice {
+                self.lastAppliedMaxShutter = -1
+                do {
+                    try cam.lockForConfiguration()
+                    cam.activeMaxExposureDuration = .invalid
+                    cam.unlockForConfiguration()
+                } catch { }
+            }
+        }
+    }
+
+    private func bestPhotoDimensions(cam: AVCaptureDevice, mode: CaptureDetailMode) -> CMVideoDimensions? {
         let supported = cam.activeFormat.supportedMaxPhotoDimensions
-        guard !supported.isEmpty else { return }
+        guard !supported.isEmpty else { return nil }
         let targetW = mode.targetWidth
-        let best = supported.min { a, b in
+        return supported.min { a, b in
             abs(Int(a.width) - Int(targetW)) < abs(Int(b.width) - Int(targetW))
-        } ?? supported.last!
-        self.photoOutput.maxPhotoDimensions = best
+        } ?? supported.last
+    }
+
+    private func configureMaxSupportedPhotoDimensionsLocked(cam: AVCaptureDevice) {
+        let supported = cam.activeFormat.supportedMaxPhotoDimensions
+        guard let highest = supported.max(by: { Int($0.width) * Int($0.height) < Int($1.width) * Int($1.height) }) else { return }
+        self.photoOutput.maxPhotoDimensions = highest
     }
 
     func setExposureAndWBLock(_ locked: Bool) {
@@ -223,9 +197,21 @@ final class CameraManager: NSObject, ObservableObject {
             let measuredFPS = min(maxFPSFromMin, max(15, shutterCapFPS))
 
             if self.fpsMode == .auto {
-                let desiredFPS = (validDur > (1.0 / 40.0) || iso > 650) ? 30 : 60
-                if desiredFPS != maxFPSFromMin {
-                    self.applyTargetFPS(cam: cam, targetFPS: desiredFPS, hardLock: false)
+                let currentTarget = self.lastAppliedTargetFPS
+                let wantsSwitch: Int?
+                if currentTarget >= 60 {
+                    wantsSwitch = (validDur > (1.0 / 34.0) || iso > 700) ? 30 : nil
+                } else {
+                    wantsSwitch = (validDur < (1.0 / 70.0) && iso < 350) ? 60 : nil
+                }
+                if let nextFPS = wantsSwitch {
+                    self.fpsSwitchStreak += 1
+                    if self.fpsSwitchStreak >= 6 { // 1.5s steady debounce prevents 30<->60fps flicker
+                        self.fpsSwitchStreak = 0
+                        self.applyTargetFPS(cam: cam, targetFPS: nextFPS, hardLock: false)
+                    }
+                } else {
+                    self.fpsSwitchStreak = 0
                 }
             }
 
@@ -268,6 +254,7 @@ final class CameraManager: NSObject, ObservableObject {
                 cam.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: 24)
             }
             cam.unlockForConfiguration()
+            self.lastAppliedTargetFPS = clampedFPS
             DispatchQueue.main.async { self.activeFPS = clampedFPS }
         } catch { }
     }
@@ -338,7 +325,7 @@ final class CameraManager: NSObject, ObservableObject {
                 cam.setExposureTargetBias(clampedEV, completionHandler: nil)
                 cam.unlockForConfiguration()
 
-                self.applyMaxPhotoDimensionsLocked(cam: cam, mode: AppSettings.shared.captureDetailMode)
+                self.configureMaxSupportedPhotoDimensionsLocked(cam: cam)
                 self.applyFrameRateLocked(mode: self.fpsMode)
 
                 let rawDeg: Float = cam.activeFormat.geometricDistortionCorrectedVideoFieldOfView > 10
@@ -444,9 +431,18 @@ final class CameraManager: NSObject, ObservableObject {
                 return
             }
 
-            // Case 3: Fast Single-Frame Capture (respects 12MP / 24MP / 48MP maxPhotoDimensions!)
+            // Case 3: Fast Single-Frame Capture (per-shot 12MP / 24MP / 48MP without session reconfigure!)
             let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: codec])
-            settings.maxPhotoDimensions = self.photoOutput.maxPhotoDimensions
+            if let cam = self.currentDevice, let bestDim = self.bestPhotoDimensions(cam: cam, mode: self.desiredDetailMode) {
+                let cap = self.photoOutput.maxPhotoDimensions
+                if bestDim.width <= cap.width && bestDim.height <= cap.height {
+                    settings.maxPhotoDimensions = bestDim
+                } else {
+                    settings.maxPhotoDimensions = cap
+                }
+            } else {
+                settings.maxPhotoDimensions = self.photoOutput.maxPhotoDimensions
+            }
             if isShaky {
                 settings.photoQualityPrioritization = .speed
             } else {
@@ -477,7 +473,7 @@ extension CameraManager: AVCapturePhotoCaptureDelegate {
         let mode = activeHDRMode
         let isBurstFusion = activeIsBurstFusion
         let completion = activeCompletion
-        let maxDim = CGFloat(AppSettings.shared.captureDetailMode.decodeMaxDimension)
+        let maxDim = CGFloat(self.desiredDetailMode.decodeMaxDimension)
         collectedPhotoData = []
         activeCompletion = nil
         activeIsBurstFusion = false
