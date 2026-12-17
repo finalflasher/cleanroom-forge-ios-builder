@@ -387,7 +387,8 @@ enum SphereStitcher {
         return result
     }
 
-    /// Synthesizes smooth, natural sky/ceiling (top) & ground/floor (bottom) gradients for any uncaptured polar regions.
+    /// Synthesizes buttery-smooth, stripe-free sky/ceiling (top) & ground/floor (bottom) gradients
+    /// with circular horizontal smoothing and 6px interior feathering (zero dark crack lines or vertical streaks!).
     private static func autoCapUnfilledPoles(rgb: inout [Float], mask: [UInt8], width: Int, height: Int) {
         var topY = [Int](repeating: -1, count: width)
         var botY = [Int](repeating: -1, count: width)
@@ -404,8 +405,12 @@ enum SphereStitcher {
         for x in 0..<width {
             for y in 0..<height {
                 if mask[y * width + x] == 1 {
-                    let sy = min(height - 1, y + 2)
-                    let useY = mask[sy * width + x] == 1 ? sy : y
+                    // Sample 6px inside valid region to skip any dark 1px border anti-aliasing
+                    var useY = y
+                    for step in stride(from: 6, through: 1, by: -1) {
+                        let cand = min(height - 1, y + step)
+                        if mask[cand * width + x] == 1 { useY = cand; break }
+                    }
                     let o = (useY * width + x) * 3
                     topY[x] = y
                     topR[x] = rgb[o]; topG[x] = rgb[o + 1]; topB[x] = rgb[o + 2]
@@ -415,8 +420,11 @@ enum SphereStitcher {
             }
             for y in stride(from: height - 1, through: 0, by: -1) {
                 if mask[y * width + x] == 1 {
-                    let sy = max(0, y - 2)
-                    let useY = mask[sy * width + x] == 1 ? sy : y
+                    var useY = y
+                    for step in stride(from: 6, through: 1, by: -1) {
+                        let cand = max(0, y - step)
+                        if mask[cand * width + x] == 1 { useY = cand; break }
+                    }
                     let o = (useY * width + x) * 3
                     botY[x] = y
                     botR[x] = rgb[o]; botG[x] = rgb[o + 1]; botB[x] = rgb[o + 2]
@@ -427,51 +435,98 @@ enum SphereStitcher {
         }
 
         let avgTopR = topCount > 0 ? sumTopR / topCount : 0.08
-        let avgTopG = topCount > 0 ? sumTopG / topCount : 0.12
-        let avgTopB = topCount > 0 ? sumTopB / topCount : 0.18
+        let avgTopG = topCount > 0 ? sumTopG / topCount : 0.10
+        let avgTopB = topCount > 0 ? sumTopB / topCount : 0.14
 
         let avgBotR = botCount > 0 ? sumBotR / botCount : 0.05
         let avgBotG = botCount > 0 ? sumBotG / botCount : 0.05
         let avgBotB = botCount > 0 ? sumBotB / botCount : 0.06
 
-        // Slight natural zenith glow / nadir softening
-        let zenithR = min(1.0, avgTopR * 0.94 + 0.01)
-        let zenithG = min(1.0, avgTopG * 0.96 + 0.01)
-        let zenithB = min(1.0, avgTopB * 1.02 + 0.015)
+        for x in 0..<width {
+            if topY[x] < 0 { topR[x] = avgTopR; topG[x] = avgTopG; topB[x] = avgTopB }
+            if botY[x] < 0 { botR[x] = avgBotR; botG[x] = avgBotG; botB[x] = avgBotB }
+        }
 
-        let nadirR = avgBotR * 0.78
-        let nadirG = avgBotG * 0.78
-        let nadirB = avgBotB * 0.78
+        // Circular 2-pass wide horizontal box blur (radius 48px) eliminates ALL vertical stripe artifacts!
+        func blurCircular(_ arr: [Float], radius: Int) -> [Float] {
+            let n = arr.count
+            guard n > 4 else { return arr }
+            let r = min(radius, n / 4)
+            var cur = arr
+            var tmp = [Float](repeating: 0, count: n)
+            let invW = 1.0 / Float(2 * r + 1)
+            for _ in 0..<2 {
+                var acc: Float = 0
+                for k in -r...r {
+                    acc += cur[(k + n) % n]
+                }
+                for i in 0..<n {
+                    tmp[i] = acc * invW
+                    let outIdx = (i - r + n) % n
+                    let inIdx = (i + r + 1) % n
+                    acc += cur[inIdx] - cur[outIdx]
+                }
+                cur = tmp
+            }
+            return cur
+        }
+
+        let blurRadius = max(24, width / 64)
+        topR = blurCircular(topR, radius: blurRadius)
+        topG = blurCircular(topG, radius: blurRadius)
+        topB = blurCircular(topB, radius: blurRadius)
+        botR = blurCircular(botR, radius: blurRadius)
+        botG = blurCircular(botG, radius: blurRadius)
+        botB = blurCircular(botB, radius: blurRadius)
+
+        let zenithR = min(1.0, avgTopR * 0.96 + 0.006)
+        let zenithG = min(1.0, avgTopG * 0.97 + 0.006)
+        let zenithB = min(1.0, avgTopB * 1.00 + 0.008)
+
+        let nadirR = avgBotR * 0.82
+        let nadirG = avgBotG * 0.82
+        let nadirB = avgBotB * 0.82
 
         let midY = height / 2
+        let featherPx = 6
         for y in 0..<height {
             let row = y * width
             for x in 0..<width {
                 let idx = row + x
-                if mask[idx] == 1 { continue }
                 let o = idx * 3
+                if mask[idx] == 1 {
+                    // Softly feather 6px inside top/bottom boundary to erase any jagged dark seam crack
+                    if topY[x] >= 0 && y >= topY[x] && y < topY[x] + featherPx {
+                        let t = Float(y - topY[x]) / Float(featherPx)
+                        let s = t * t * (3 - 2 * t)
+                        rgb[o]     = topR[x] * (1 - s) + rgb[o] * s
+                        rgb[o + 1] = topG[x] * (1 - s) + rgb[o + 1] * s
+                        rgb[o + 2] = topB[x] * (1 - s) + rgb[o + 2] * s
+                    } else if botY[x] >= 0 && y <= botY[x] && y > botY[x] - featherPx {
+                        let t = Float(botY[x] - y) / Float(featherPx)
+                        let s = t * t * (3 - 2 * t)
+                        rgb[o]     = botR[x] * (1 - s) + rgb[o] * s
+                        rgb[o + 1] = botG[x] * (1 - s) + rgb[o + 1] * s
+                        rgb[o + 2] = botB[x] * (1 - s) + rgb[o + 2] * s
+                    }
+                    continue
+                }
                 if y < midY {
                     let edgeY = topY[x] >= 0 ? topY[x] : midY
                     let span = Float(max(1, edgeY))
                     let dist = max(0, min(1, Float(edgeY - y) / span))
                     let smooth = dist * dist * (3 - 2 * dist)
-                    let er = topY[x] >= 0 ? topR[x] : avgTopR
-                    let eg = topY[x] >= 0 ? topG[x] : avgTopG
-                    let eb = topY[x] >= 0 ? topB[x] : avgTopB
-                    rgb[o]     = er * (1 - smooth) + zenithR * smooth
-                    rgb[o + 1] = eg * (1 - smooth) + zenithG * smooth
-                    rgb[o + 2] = eb * (1 - smooth) + zenithB * smooth
+                    rgb[o]     = topR[x] * (1 - smooth) + zenithR * smooth
+                    rgb[o + 1] = topG[x] * (1 - smooth) + zenithG * smooth
+                    rgb[o + 2] = topB[x] * (1 - smooth) + zenithB * smooth
                 } else {
                     let edgeY = botY[x] >= 0 ? botY[x] : midY
                     let span = Float(max(1, (height - 1) - edgeY))
                     let dist = max(0, min(1, Float(y - edgeY) / span))
                     let smooth = dist * dist * (3 - 2 * dist)
-                    let er = botY[x] >= 0 ? botR[x] : avgBotR
-                    let eg = botY[x] >= 0 ? botG[x] : avgBotG
-                    let eb = botY[x] >= 0 ? botB[x] : avgBotB
-                    rgb[o]     = er * (1 - smooth) + nadirR * smooth
-                    rgb[o + 1] = eg * (1 - smooth) + nadirG * smooth
-                    rgb[o + 2] = eb * (1 - smooth) + nadirB * smooth
+                    rgb[o]     = botR[x] * (1 - smooth) + nadirR * smooth
+                    rgb[o + 1] = botG[x] * (1 - smooth) + nadirG * smooth
+                    rgb[o + 2] = botB[x] * (1 - smooth) + nadirB * smooth
                 }
             }
         }

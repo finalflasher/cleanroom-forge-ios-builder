@@ -139,11 +139,23 @@ void injectVisionAIHomographies(
         if (!std::isfinite(h22) || std::abs(h22) < 1e-7) continue;
         Hwork /= h22;
 
-        // Strictly validate Vision AI homography against 3D SO(3) hardware gyro
+        // Convert top-left Hwork -> image-centered Hcentered (OpenCV MatchesInfo::H convention: cx=0, cy=0)
+        cv::Mat T = cv::Mat::eye(3, 3, CV_64F);
+        T.at<double>(0, 2) = workW * 0.5;
+        T.at<double>(1, 2) = workH * 0.5;
+        cv::Mat Tinv = cv::Mat::eye(3, 3, CV_64F);
+        Tinv.at<double>(0, 2) = -workW * 0.5;
+        Tinv.at<double>(1, 2) = -workH * 0.5;
+        cv::Mat Hcentered = Tinv * Hwork * T;
+        double hc22 = Hcentered.at<double>(2, 2);
+        if (!std::isfinite(hc22) || std::abs(hc22) < 1e-7) continue;
+        Hcentered /= hc22;
+
+        // Strictly validate Vision AI homography against 3D SO(3) hardware gyro (using centered cx=0, cy=0)
         if (hasValidGyros) {
             cv::Mat R_gyro_rel = gyroCam2World[vp.dstIdx].t() * gyroCam2World[vp.srcIdx];
             cv::Mat R_vis;
-            if (!homographyToRotation(Hwork, expectedWorkFocal, workW * 0.5, workH * 0.5, R_vis)) continue;
+            if (!homographyToRotation(Hcentered, expectedWorkFocal, 0.0, 0.0, R_vis)) continue;
             if (rotationGeodesicAngleRad(R_vis, R_gyro_rel) > maxDiscrepancy3DRad) continue;
         }
 
@@ -184,9 +196,9 @@ void injectVisionAIHomographies(
             revMatches.emplace_back(baseDst + (int)k, baseSrc + (int)k, 0.0f);
         }
 
-        cv::Mat Hinv = Hwork.inv();
-        if (!std::isfinite(Hinv.at<double>(2, 2)) || std::abs(Hinv.at<double>(2, 2)) < 1e-7) continue;
-        Hinv /= Hinv.at<double>(2, 2);
+        cv::Mat HcenteredInv = Hcentered.inv();
+        if (!std::isfinite(HcenteredInv.at<double>(2, 2)) || std::abs(HcenteredInv.at<double>(2, 2)) < 1e-7) continue;
+        HcenteredInv /= HcenteredInv.at<double>(2, 2);
 
         auto &mf = pairwiseMatches[fwdIdx];
         mf.src_img_idx = vp.srcIdx;
@@ -194,7 +206,7 @@ void injectVisionAIHomographies(
         mf.matches = fwdMatches;
         mf.inliers_mask = inliers;
         mf.num_inliers = (int)srcPts.size();
-        mf.H = Hwork.clone();
+        mf.H = Hcentered.clone();
         mf.confidence = 1.15;
 
         auto &mr = pairwiseMatches[revIdx];
@@ -203,7 +215,7 @@ void injectVisionAIHomographies(
         mr.matches = revMatches;
         mr.inliers_mask = inliers;
         mr.num_inliers = (int)srcPts.size();
-        mr.H = Hinv.clone();
+        mr.H = HcenteredInv.clone();
         mr.confidence = 1.15;
     }
 }
@@ -422,7 +434,7 @@ bool runGyroStabilizedDetailStitch(
 
             cv::Mat R_gyro_rel = gyroCam2World[m.dst_img_idx].t() * gyroCam2World[m.src_img_idx];
             cv::Mat R_cv;
-            if (homographyToRotation(m.H, expectedWorkFocal, workW * 0.5, workH * 0.5, R_cv)) {
+            if (homographyToRotation(m.H, expectedWorkFocal, 0.0, 0.0, R_cv)) {
                 double err3D = rotationGeodesicAngleRad(R_cv, R_gyro_rel);
                 if (err3D > maxDiscrepancy3DRad) {
                     m.confidence = 0.0;
