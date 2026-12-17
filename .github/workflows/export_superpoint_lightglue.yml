@@ -1,0 +1,38 @@
+name: Export SuperPoint + LightGlue CoreML
+on:
+  workflow_dispatch:
+
+jobs:
+  export-coreml:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install PyTorch, CoreMLTools, and LightGlue
+        run: |
+          pip install --upgrade pip
+          pip install torch==2.4.1 torchvision==0.19.1 coremltools==8.1 numpy==1.26.4
+          pip install git+https://github.com/cvg/LightGlue.git
+      - name: Export FP16 CoreML Packages
+        run: |
+          python3 scripts/export_superpoint_lightglue_coreml.py coreml_out
+          ls -lh coreml_out/
+      - name: Validate with Xcode coremlcompiler
+        run: |
+          mkdir -p compiled_test
+          xcrun coremlcompiler compile coreml_out/SuperPoint.mlpackage compiled_test
+          xcrun coremlcompiler compile coreml_out/LightGlue.mlpackage compiled_test
+          ls -lh compiled_test/
+      - name: Zip CoreML Bundle
+        run: |
+          cd coreml_out
+          zip -r ../SuperPointLightGlue_CoreML.zip SuperPoint.mlpackage LightGlue.mlpackage
+          cd ..
+          ls -lh SuperPointLightGlue_CoreML.zip
+      - name: Upload CoreML Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: superpoint-lightglue-coreml
+          path: SuperPointLightGlue_CoreML.zip
