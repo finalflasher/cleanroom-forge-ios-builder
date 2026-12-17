@@ -87,6 +87,9 @@ enum SphereStitcher {
 
             var panoW: Int32 = 0
             var panoH: Int32 = 0
+            var warpedScale: Float = 0
+            var roiX: Int32 = 0
+            var roiY: Int32 = 0
             var statusCode: Int32 = -1
 
             guard let panoRGBA = OpenCVStitchBridge.stitchAutoPanorama(
@@ -97,6 +100,9 @@ enum SphereStitcher {
                 hFovRadians: hFovs,
                 outWidth: &panoW,
                 outHeight: &panoH,
+                outWarpedScale: &warpedScale,
+                outRoiX: &roiX,
+                outRoiY: &roiY,
                 outStatusCode: &statusCode,
                 progressBlock: { pct, stage in
                     let mapped = 0.08 + pct * 0.76
@@ -126,58 +132,144 @@ enum SphereStitcher {
 
             let pw = Int(panoW)
             let ph = Int(panoH)
-            let maxDrawW = Int(Float(outW) * 0.96)
-            let maxDrawH = Int(Float(outH) * 0.92)
-            let scale = min(Float(maxDrawW) / Float(pw), Float(maxDrawH) / Float(ph))
-            let dstW = max(16, min(outW, Int(round(Float(pw) * scale))))
-            let dstH = max(16, min(outH, Int(round(Float(ph) * scale))))
-            let offX = (outW - dstW) / 2
-            let offY = (outH - dstH) / 2
+            let logDenom: Float = logf(1.0 + 5.0 * 6.0)
+            var minValidX = outW - 1
+            var maxValidX = 0
+            var minValidY = outH - 1
+            var maxValidY = 0
 
-            panoRGBA.withUnsafeBytes { rawPtr in
-                let bytes = rawPtr.bindMemory(to: UInt8.self)
-                for dy in 0..<dstH {
-                    let sy = (Float(dy) + 0.5) * Float(ph) / Float(dstH) - 0.5
-                    let y0 = max(0, min(ph - 1, Int(floor(sy))))
-                    let y1 = min(ph - 1, y0 + 1)
-                    let ty = max(0, min(1, sy - Float(y0)))
-                    let dstRow = (offY + dy) * outW
+            if warpedScale > 10.0 {
+                // Exact 360° x 180° Spherical Angular Equirectangular Projection with true ±180° modulo wraparound!
+                // Eliminates the 4% grey vertical seam pillar and preserves 100% accurate horizontal & vertical proportions.
+                let fullW = 2.0 * Float.pi * warpedScale
+                let fullH = Float.pi * warpedScale
+                let fRoiX = Float(roiX)
+                let fRoiY = Float(roiY)
 
-                    for dx in 0..<dstW {
-                        let sx = (Float(dx) + 0.5) * Float(pw) / Float(dstW) - 0.5
+                panoRGBA.withUnsafeBytes { rawPtr in
+                    let bytes = rawPtr.bindMemory(to: UInt8.self)
+                    @inline(__always)
+                    func sampleBilinear(_ sx: Float, _ sy: Float) -> (Float, Float, Float, Float) {
                         let x0 = max(0, min(pw - 1, Int(floor(sx))))
                         let x1 = min(pw - 1, x0 + 1)
                         let tx = max(0, min(1, sx - Float(x0)))
+                        let y0 = max(0, min(ph - 1, Int(floor(sy))))
+                        let y1 = min(ph - 1, y0 + 1)
+                        let ty = max(0, min(1, sy - Float(y0)))
 
                         let i00 = (y0 * pw + x0) * 4, i10 = (y0 * pw + x1) * 4
                         let i01 = (y1 * pw + x0) * 4, i11 = (y1 * pw + x1) * 4
                         let w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty)
                         let w01 = (1 - tx) * ty,       w11 = tx * ty
 
-                        let sa = (Float(bytes[i00 + 3]) * w00 + Float(bytes[i10 + 3]) * w10 + Float(bytes[i01 + 3]) * w01 + Float(bytes[i11 + 3]) * w11) / 255.0
-                        if sa < 0.5 { continue }
+                        let a = (Float(bytes[i00 + 3]) * w00 + Float(bytes[i10 + 3]) * w10 + Float(bytes[i01 + 3]) * w01 + Float(bytes[i11 + 3]) * w11) / 255.0
+                        let r = (Float(bytes[i00]) * w00 + Float(bytes[i10]) * w10 + Float(bytes[i01]) * w01 + Float(bytes[i11]) * w11) / 255.0
+                        let g = (Float(bytes[i00 + 1]) * w00 + Float(bytes[i10 + 1]) * w10 + Float(bytes[i01 + 1]) * w01 + Float(bytes[i11 + 1]) * w11) / 255.0
+                        let b = (Float(bytes[i00 + 2]) * w00 + Float(bytes[i10 + 2]) * w10 + Float(bytes[i01 + 2]) * w01 + Float(bytes[i11 + 2]) * w11) / 255.0
+                        return (r, g, b, a)
+                    }
 
-                        let sr = (Float(bytes[i00]) * w00 + Float(bytes[i10]) * w10 + Float(bytes[i01]) * w01 + Float(bytes[i11]) * w11) / 255.0
-                        let sg = (Float(bytes[i00 + 1]) * w00 + Float(bytes[i10 + 1]) * w10 + Float(bytes[i01 + 1]) * w01 + Float(bytes[i11 + 1]) * w11) / 255.0
-                        let sb = (Float(bytes[i00 + 2]) * w00 + Float(bytes[i10 + 2]) * w10 + Float(bytes[i01 + 2]) * w01 + Float(bytes[i11 + 2]) * w11) / 255.0
+                    for oy in 0..<outH {
+                        let v = ((Float(oy) + 0.5) / Float(outH) - 0.5) * fullH
+                        let sy = v - fRoiY
+                        if sy < 0 || sy > Float(ph - 1) { continue }
+                        let dstRow = oy * outW
 
-                        // Exact inverse of Indigo Log-HDR (k=5.0, maxHDR=6.0):
-                        // Restores 100% of real >1.0..6.0 linear Display P3 specular highlights!
-                        let logDenom: Float = logf(1.0 + 5.0 * 6.0)
-                        var lr = (expf(sr * logDenom) - 1.0) / 5.0
-                        var lg = (expf(sg * logDenom) - 1.0) / 5.0
-                        var lb = (expf(sb * logDenom) - 1.0) / 5.0
+                        for ox in 0..<outW {
+                            let u = ((Float(ox) + 0.5) / Float(outW) - 0.5) * fullW
+                            let baseSx = u - fRoiX
 
-                        if !isEDR {
-                            lr = min(1.0, lr); lg = min(1.0, lg); lb = min(1.0, lb)
+                            var sumR: Float = 0, sumG: Float = 0, sumB: Float = 0, sumW: Float = 0
+                            let candidates = (baseSx, baseSx + fullW, baseSx - fullW)
+
+                            for cand in [candidates.0, candidates.1, candidates.2] {
+                                if cand >= 0 && cand <= Float(pw - 1) {
+                                    let (r, g, b, a) = sampleBilinear(cand, sy)
+                                    if a >= 0.5 {
+                                        let edgeDist = min(cand, Float(pw - 1) - cand)
+                                        let w = max(0.05, min(1.0, edgeDist / 16.0))
+                                        sumR += r * w; sumG += g * w; sumB += b * w; sumW += w
+                                    }
+                                }
+                            }
+                            if sumW <= 0 { continue }
+
+                            let sr = sumR / sumW
+                            let sg = sumG / sumW
+                            let sb = sumB / sumW
+
+                            var lr = (expf(sr * logDenom) - 1.0) / 5.0
+                            var lg = (expf(sg * logDenom) - 1.0) / 5.0
+                            var lb = (expf(sb * logDenom) - 1.0) / 5.0
+                            if !isEDR {
+                                lr = min(1.0, lr); lg = min(1.0, lg); lb = min(1.0, lb)
+                            }
+
+                            let px = dstRow + ox
+                            let o = px * 3
+                            linearRGB[o] = lr
+                            linearRGB[o + 1] = lg
+                            linearRGB[o + 2] = lb
+                            validMask[px] = 1
+
+                            if ox < minValidX { minValidX = ox }
+                            if ox > maxValidX { maxValidX = ox }
+                            if oy < minValidY { minValidY = oy }
+                            if oy > maxValidY { maxValidY = oy }
                         }
+                    }
+                }
+            } else {
+                // Fallback centered fit (when cv::Stitcher fallback runs without spherical scale)
+                let scale = min(Float(outW) / Float(pw), Float(outH) / Float(ph))
+                let dstW = max(16, min(outW, Int(round(Float(pw) * scale))))
+                let dstH = max(16, min(outH, Int(round(Float(ph) * scale))))
+                let offX = (outW - dstW) / 2
+                let offY = (outH - dstH) / 2
+                minValidX = offX; maxValidX = min(outW - 1, offX + dstW - 1)
+                minValidY = offY; maxValidY = min(outH - 1, offY + dstH - 1)
 
-                        let px = dstRow + offX + dx
-                        let o = px * 3
-                        linearRGB[o] = lr
-                        linearRGB[o + 1] = lg
-                        linearRGB[o + 2] = lb
-                        validMask[px] = 1
+                panoRGBA.withUnsafeBytes { rawPtr in
+                    let bytes = rawPtr.bindMemory(to: UInt8.self)
+                    for dy in 0..<dstH {
+                        let sy = (Float(dy) + 0.5) * Float(ph) / Float(dstH) - 0.5
+                        let y0 = max(0, min(ph - 1, Int(floor(sy))))
+                        let y1 = min(ph - 1, y0 + 1)
+                        let ty = max(0, min(1, sy - Float(y0)))
+                        let dstRow = (offY + dy) * outW
+
+                        for dx in 0..<dstW {
+                            let sx = (Float(dx) + 0.5) * Float(pw) / Float(dstW) - 0.5
+                            let x0 = max(0, min(pw - 1, Int(floor(sx))))
+                            let x1 = min(pw - 1, x0 + 1)
+                            let tx = max(0, min(1, sx - Float(x0)))
+
+                            let i00 = (y0 * pw + x0) * 4, i10 = (y0 * pw + x1) * 4
+                            let i01 = (y1 * pw + x0) * 4, i11 = (y1 * pw + x1) * 4
+                            let w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty)
+                            let w01 = (1 - tx) * ty,       w11 = tx * ty
+
+                            let sa = (Float(bytes[i00 + 3]) * w00 + Float(bytes[i10 + 3]) * w10 + Float(bytes[i01 + 3]) * w01 + Float(bytes[i11 + 3]) * w11) / 255.0
+                            if sa < 0.5 { continue }
+
+                            let sr = (Float(bytes[i00]) * w00 + Float(bytes[i10]) * w10 + Float(bytes[i01]) * w01 + Float(bytes[i11]) * w11) / 255.0
+                            let sg = (Float(bytes[i00 + 1]) * w00 + Float(bytes[i10 + 1]) * w10 + Float(bytes[i01 + 1]) * w01 + Float(bytes[i11 + 1]) * w11) / 255.0
+                            let sb = (Float(bytes[i00 + 2]) * w00 + Float(bytes[i10 + 2]) * w10 + Float(bytes[i01 + 2]) * w01 + Float(bytes[i11 + 2]) * w11) / 255.0
+
+                            var lr = (expf(sr * logDenom) - 1.0) / 5.0
+                            var lg = (expf(sg * logDenom) - 1.0) / 5.0
+                            var lb = (expf(sb * logDenom) - 1.0) / 5.0
+                            if !isEDR {
+                                lr = min(1.0, lr); lg = min(1.0, lg); lb = min(1.0, lb)
+                            }
+
+                            let px = dstRow + offX + dx
+                            let o = px * 3
+                            linearRGB[o] = lr
+                            linearRGB[o + 1] = lg
+                            linearRGB[o + 2] = lb
+                            validMask[px] = 1
+                        }
                     }
                 }
             }
@@ -198,10 +290,10 @@ enum SphereStitcher {
             }
 
             let bounds = CaptureBounds(
-                minX: offX,
-                maxX: min(outW - 1, offX + dstW - 1),
-                minY: offY,
-                maxY: min(outH - 1, offY + dstH - 1)
+                minX: minValidX <= maxValidX ? minValidX : 0,
+                maxX: minValidX <= maxValidX ? maxValidX : outW - 1,
+                minY: minValidY <= maxValidY ? minValidY : 0,
+                maxY: minValidY <= maxValidY ? maxValidY : outH - 1
             )
 
             var centroid = SIMD3<Float>(0, 0, 0)

@@ -270,6 +270,34 @@ enum StitchingEngine: String, CaseIterable, Identifiable, Codable {
     var iconName: String { "pano.fill" }
 }
 
+
+enum AppFontStyle: String, CaseIterable, Identifiable {
+    case sfPro = "sfPro"
+    case sfRounded = "sfRounded"
+    case newYork = "newYork"
+    case sfMono = "sfMono"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .sfPro: return "SF Pro"
+        case .sfRounded: return "SF Rounded"
+        case .newYork: return "New York"
+        case .sfMono: return "SF Mono"
+        }
+    }
+
+    var design: Font.Design {
+        switch self {
+        case .sfPro: return .default
+        case .sfRounded: return .rounded
+        case .newYork: return .serif
+        case .sfMono: return .monospaced
+        }
+    }
+}
+
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
 
@@ -315,6 +343,9 @@ final class AppSettings: ObservableObject {
     @AppStorage("spherehdr_ui_scale") var uiScale: Double = 1.0 {
         willSet { objectWillChange.send() }
     }
+    @AppStorage("spherehdr_font_style") var fontStyleRaw: String = AppFontStyle.sfPro.rawValue {
+        willSet { objectWillChange.send() }
+    }
     @AppStorage("spherehdr_graph_style") var stabilityGraphStyleRaw: String = StabilityGraphStyle.mirrored.rawValue {
         willSet { objectWillChange.send() }
     }
@@ -353,6 +384,11 @@ final class AppSettings: ObservableObject {
     var themePreset: ThemePreset {
         get { ThemePreset(rawValue: themePresetRaw) ?? .gold }
         set { themePresetRaw = newValue.rawValue }
+    }
+
+    var fontStyle: AppFontStyle {
+        get { AppFontStyle(rawValue: fontStyleRaw) ?? .sfPro }
+        set { fontStyleRaw = newValue.rawValue }
     }
 
     var stabilityGraphStyle: StabilityGraphStyle {

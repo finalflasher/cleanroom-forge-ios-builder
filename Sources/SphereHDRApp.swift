@@ -9,6 +9,7 @@ struct SphereHDRApp: App {
         WindowGroup {
             CaptureView()
                 .tint(settings.accentColor)
+                .fontDesign(settings.fontStyle.design)
                 .preferredColorScheme(settings.preferredColorScheme)
                 .onOpenURL { url in
                     if url.host == "resume" {

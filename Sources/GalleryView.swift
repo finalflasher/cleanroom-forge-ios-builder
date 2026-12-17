@@ -123,6 +123,7 @@ struct GalleryView: View {
             }
         }
         .tint(settings.accentColor)
+        .fontDesign(settings.fontStyle.design)
         .preferredColorScheme(.dark)
     }
 
@@ -278,7 +279,7 @@ private struct SphereThumbnailCard: View {
                     .overlay(alignment: .topLeading) {
                         if let tag = item.engineTag {
                             Text(tag.uppercased())
-                                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                .font(.system(size: 8.5, weight: .bold).monospacedDigit())
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2.5)
@@ -288,7 +289,7 @@ private struct SphereThumbnailCard: View {
                     }
                     .overlay(alignment: .topTrailing) {
                         Text("EDR 360°")
-                            .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                            .font(.system(size: 8.5, weight: .bold).monospacedDigit())
                             .foregroundStyle(settings.accentForeground)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2.5)
@@ -356,7 +357,7 @@ private struct RawSessionCard: View {
                     .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                     .overlay(alignment: .topLeading) {
                         Text("\(session.frames.count) RAW")
-                            .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                            .font(.system(size: 8.5, weight: .bold).monospacedDigit())
                             .foregroundStyle(settings.accentForeground)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2.5)

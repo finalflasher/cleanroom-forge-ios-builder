@@ -223,7 +223,7 @@ struct SphereViewer360Sheet: View {
         VStack(spacing: 10) {
             HStack {
                 Text("STRAIGHTEN & FRONT VIEW")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .font(.system(size: 10, weight: .bold).monospacedDigit())
                     .foregroundStyle(settings.secondaryText)
                 Spacer()
                 Button("Reset") {
@@ -270,7 +270,7 @@ struct SphereViewer360Sheet: View {
             Slider(value: value, in: range)
                 .tint(accentGold)
             Text(String(format: "%.1f%@", value.wrappedValue, suffix))
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .font(.system(size: 10, weight: .bold).monospacedDigit())
                 .foregroundStyle(accentGold)
                 .frame(width: 48, alignment: .trailing)
         }

@@ -168,6 +168,42 @@ struct SettingsView: View {
 
                             Divider().overlay(settings.dividerColor)
 
+                            HStack {
+                                Text("Font")
+                                    .font(.system(size: 13.5 * tScale, weight: .semibold))
+                                    .foregroundStyle(settings.primaryText)
+                                Spacer()
+                                Menu {
+                                    ForEach(AppFontStyle.allCases) { style in
+                                        Button {
+                                            settings.fontStyle = style
+                                        } label: {
+                                            HStack {
+                                                Text(style.title)
+                                                if settings.fontStyle == style {
+                                                    Image(systemName: "checkmark")
+                                                }
+                                            }
+                                        }
+                                    }
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Text(settings.fontStyle.title)
+                                            .font(.system(size: 12 * tScale, weight: .semibold, design: settings.fontStyle.design))
+                                        Image(systemName: "chevron.up.chevron.down")
+                                            .font(.system(size: 9.5 * tScale, weight: .bold))
+                                    }
+                                    .foregroundStyle(settings.primaryText)
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 5)
+                                    .background(settings.subtleFill, in: Capsule())
+                                    .overlay(Capsule().stroke(settings.tonalBorder, lineWidth: 0.7))
+                                }
+                            }
+                            .padding(13 * uScale)
+
+                            Divider().overlay(settings.dividerColor)
+
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack {
                                     Text("UI Text Size")

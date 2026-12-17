@@ -6,6 +6,7 @@
 #import <opencv2/photo.hpp>
 #import <opencv2/features2d.hpp>
 #import <opencv2/calib3d.hpp>
+#import <opencv2/video/tracking.hpp>
 #import <opencv2/stitching.hpp>
 #import <opencv2/stitching/detail/matchers.hpp>
 #import <opencv2/stitching/detail/motion_estimators.hpp>
@@ -99,14 +100,17 @@ struct BundleAttemptResult {
     bool ok = false;
     std::vector<int> indices;
     std::vector<cv::detail::CameraParams> cameras;
+    double sharedFocal = 0.0;
     int statusCode = (int)cv::Stitcher::ERR_NEED_MORE_IMGS;
 };
 
-/// Runs connected-component filtering + HomographyBasedEstimator + BundleAdjusterRay at a given confidence threshold.
+/// Runs connected-component filtering + HomographyBasedEstimator + BundleAdjusterRay,
+/// then locks ONE shared median focal length across all shots and runs a final rotation-only refinement!
 BundleAttemptResult tryBundleAdjustPass(
     std::vector<cv::detail::ImageFeatures> featuresCopy,
     std::vector<cv::detail::MatchesInfo> matchesCopy,
-    double confThresh
+    double confThresh,
+    double expectedWorkFocal
 ) {
     BundleAttemptResult res;
     res.indices = cv::detail::leaveBiggestComponent(featuresCopy, matchesCopy, (float)confThresh);
@@ -125,13 +129,14 @@ BundleAttemptResult tryBundleAdjustPass(
         cv::Mat R32;
         cam.R.convertTo(R32, CV_32F);
         cam.R = R32;
-        cam.aspect = 1.0; // Lock square iPhone pixels to prevent tilted stretch distortion
+        cam.aspect = 1.0; // Lock square iPhone pixels
     }
 
+    // Pass A: Estimate rotations + focal lengths
     cv::Ptr<cv::detail::BundleAdjusterBase> adjuster = cv::makePtr<cv::detail::BundleAdjusterRay>();
     adjuster->setConfThresh(confThresh);
     cv::Mat_<uchar> refineMask = cv::Mat::zeros(3, 3, CV_8U);
-    refineMask(0, 0) = 1; // focal only (aspect=1, skew=0, principal point fixed -> zero tilted shear/stretch!)
+    refineMask(0, 0) = 1; // focal only
     adjuster->setRefinementMask(refineMask);
 
     if (!(*adjuster)(featuresCopy, matchesCopy, res.cameras)) {
@@ -139,21 +144,178 @@ BundleAttemptResult tryBundleAdjustPass(
         return res;
     }
 
+    // Lock ONE single shared median focal length across all shots (same fixed iPhone lens -> zero scale mismatch on TVs/doors!)
+    std::vector<double> focals;
+    focals.reserve(res.cameras.size());
+    for (const auto &cam : res.cameras) {
+        double f = cam.focal;
+        if (std::isfinite(f) && f >= expectedWorkFocal * 0.80 && f <= expectedWorkFocal * 1.24) {
+            focals.push_back(f);
+        }
+    }
+    double sharedF = expectedWorkFocal;
+    if (!focals.empty()) {
+        std::sort(focals.begin(), focals.end());
+        sharedF = (focals.size() % 2 == 1)
+            ? focals[focals.size() / 2]
+            : (focals[focals.size() / 2 - 1] + focals[focals.size() / 2]) * 0.5;
+    }
+    res.sharedFocal = sharedF;
+
+    for (auto &cam : res.cameras) {
+        cam.focal = sharedF;
+        cam.aspect = 1.0;
+    }
+
+    // Pass B: Rotation-only refinement with locked shared focal length (sub-pixel rotation lock!)
+    cv::Ptr<cv::detail::BundleAdjusterBase> rotOnlyAdjuster = cv::makePtr<cv::detail::BundleAdjusterRay>();
+    rotOnlyAdjuster->setConfThresh(confThresh);
+    cv::Mat_<uchar> rotOnlyMask = cv::Mat::zeros(3, 3, CV_8U); // 0 -> refine rotations ONLY, keep focal locked
+    rotOnlyAdjuster->setRefinementMask(rotOnlyMask);
+    (*rotOnlyAdjuster)(featuresCopy, matchesCopy, res.cameras);
+
     res.ok = true;
     res.statusCode = (int)cv::Stitcher::OK;
     return res;
 }
 
-/// Runs the v10.0 Arbitrary-Tilt Gyro-Stabilized OpenCV 5.1 Spherical Stitcher.
+/// Applies smooth local DISOpticalFlow micro-warp in overlap regions to eliminate handheld indoor parallax
+/// (snaps sharp door frames, TV edges, and wall paintings pixel-to-pixel before blending without bending interiors).
+void alignFrameOverlapWithDISFlow(
+    cv::Mat &imgWarped,
+    cv::Mat &maskWarped,
+    const cv::Point &corner,
+    const cv::Rect &dstRoi,
+    cv::Mat &flowCanvasGray,
+    cv::Mat &flowCanvasMask,
+    float flowScale,
+    cv::Ptr<cv::DISOpticalFlow> &disFlow
+) {
+    try {
+        if (imgWarped.empty() || maskWarped.empty() || !disFlow) return;
+
+        int sx0 = (int)std::floor((corner.x - dstRoi.x) * flowScale);
+        int sy0 = (int)std::floor((corner.y - dstRoi.y) * flowScale);
+        int sw = std::max(8, (int)std::round(imgWarped.cols * flowScale));
+        int sh = std::max(8, (int)std::round(imgWarped.rows * flowScale));
+
+        cv::Rect fullRect(0, 0, flowCanvasGray.cols, flowCanvasGray.rows);
+        cv::Rect targetRect(sx0, sy0, sw, sh);
+        cv::Rect validRect = targetRect & fullRect;
+        if (validRect.width < 16 || validRect.height < 16) return;
+
+        cv::Mat curSmallBGR, curSmallGray, curSmallMask;
+        cv::resize(imgWarped, curSmallBGR, cv::Size(sw, sh), 0, 0, cv::INTER_AREA);
+        cv::cvtColor(curSmallBGR, curSmallGray, cv::COLOR_BGR2GRAY);
+        cv::resize(maskWarped, curSmallMask, cv::Size(sw, sh), 0, 0, cv::INTER_NEAREST);
+
+        cv::Rect srcCrop(validRect.x - sx0, validRect.y - sy0, validRect.width, validRect.height);
+        cv::Mat refGrayROI = flowCanvasGray(validRect);
+        cv::Mat refMaskROI = flowCanvasMask(validRect);
+        cv::Mat curGrayROI = curSmallGray(srcCrop);
+        cv::Mat curMaskROI = curSmallMask(srcCrop);
+
+        cv::Mat overlapMask;
+        cv::bitwise_and(refMaskROI, curMaskROI, overlapMask);
+        int overlapPixels = cv::countNonZero(overlapMask);
+
+        if (overlapPixels >= 256) {
+            // Compute dense optical flow from current frame -> already-placed reference canvas
+            cv::Mat flow;
+            disFlow->calc(curGrayROI, refGrayROI, flow); // flow(y,x) = (dx, dy) such that ref(y+dy, x+dx) ≈ cur(y,x)
+
+            std::vector<cv::Mat> flowCh(2);
+            cv::split(flow, flowCh);
+
+            // Clamp displacement to ±22px at full compose scale (prevents any tearing while fixing indoor wrist parallax)
+            float maxDisp = 22.0f * flowScale;
+            cv::threshold(flowCh[0], flowCh[0], maxDisp, maxDisp, cv::THRESH_TRUNC);
+            cv::threshold(flowCh[0], flowCh[0], -maxDisp, -maxDisp, cv::THRESH_TOZERO);
+            cv::threshold(flowCh[1], flowCh[1], maxDisp, maxDisp, cv::THRESH_TRUNC);
+            cv::threshold(flowCh[1], flowCh[1], -maxDisp, -maxDisp, cv::THRESH_TOZERO);
+
+            // Zero out flow outside overlap region, then smoothly diffuse/taper with Gaussian blur
+            cv::Mat overlapF;
+            overlapMask.convertTo(overlapF, CV_32F, 1.0 / 255.0);
+
+            cv::Mat fullDx = cv::Mat::zeros(sh, sw, CV_32F);
+            cv::Mat fullDy = cv::Mat::zeros(sh, sw, CV_32F);
+            cv::Mat fullW  = cv::Mat::zeros(sh, sw, CV_32F);
+
+            cv::multiply(flowCh[0], overlapF, fullDx(srcCrop));
+            cv::multiply(flowCh[1], overlapF, fullDy(srcCrop));
+            overlapF.copyTo(fullW(srcCrop));
+
+            // Normalized Gaussian smoothing makes warp rock-solid & C∞ smooth across the frame boundary
+            cv::GaussianBlur(fullDx, fullDx, cv::Size(0, 0), 10.0);
+            cv::GaussianBlur(fullDy, fullDy, cv::Size(0, 0), 10.0);
+            cv::GaussianBlur(fullW,  fullW,  cv::Size(0, 0), 10.0);
+
+            // Softly taper to 0 far from overlap so straight interiors never bend
+            cv::Mat denom = fullW + 0.35f;
+            cv::divide(fullDx, denom, fullDx);
+            cv::divide(fullDy, denom, fullDy);
+
+            // Upscale displacement field to full compose resolution (remap pulls from source: src = dst - flow)
+            cv::Mat dxFull, dyFull;
+            cv::resize(fullDx, dxFull, imgWarped.size(), 0, 0, cv::INTER_LINEAR);
+            cv::resize(fullDy, dyFull, imgWarped.size(), 0, 0, cv::INTER_LINEAR);
+            float invScale = 1.0f / flowScale;
+            dxFull *= invScale;
+            dyFull *= invScale;
+
+            cv::Mat mapX(imgWarped.rows, imgWarped.cols, CV_32F);
+            cv::Mat mapY(imgWarped.rows, imgWarped.cols, CV_32F);
+            for (int r = 0; r < imgWarped.rows; r++) {
+                float *mx = mapX.ptr<float>(r);
+                float *my = mapY.ptr<float>(r);
+                const float *dx = dxFull.ptr<float>(r);
+                const float *dy = dyFull.ptr<float>(r);
+                for (int c = 0; c < imgWarped.cols; c++) {
+                    mx[c] = (float)c - dx[c];
+                    my[c] = (float)r - dy[c];
+                }
+            }
+
+            cv::Mat remappedImg, remappedMask;
+            cv::remap(imgWarped, remappedImg, mapX, mapY, cv::INTER_LINEAR, cv::BORDER_REFLECT);
+            cv::remap(maskWarped, remappedMask, mapX, mapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, cv::Scalar(0));
+            imgWarped = remappedImg;
+            maskWarped = remappedMask;
+
+            // Refresh downscaled gray/mask for updating reference canvas
+            cv::resize(imgWarped, curSmallBGR, cv::Size(sw, sh), 0, 0, cv::INTER_AREA);
+            cv::cvtColor(curSmallBGR, curSmallGray, cv::COLOR_BGR2GRAY);
+            cv::resize(maskWarped, curSmallMask, cv::Size(sw, sh), 0, 0, cv::INTER_NEAREST);
+        }
+
+        // Paint newly aligned pixels into the running reference canvas where not yet covered
+        cv::Mat newPixelsMask;
+        cv::bitwise_and(curSmallMask(srcCrop), (refMaskROI == 0), newPixelsMask);
+        curSmallGray(srcCrop).copyTo(refGrayROI, newPixelsMask);
+        cv::bitwise_or(refMaskROI, curSmallMask(srcCrop), refMaskROI);
+    } catch (...) {
+        // Safe no-op fallback if optical flow encounters an edge case
+    }
+}
+
+/// Runs the v12.1 Gyro-Stabilized + Parallax-Compensated OpenCV 5.1 Spherical Stitcher.
 bool runGyroStabilizedDetailStitch(
     const std::vector<cv::Mat> &fullImgs,
     const std::vector<GyroBasis> &gyros,
     const std::vector<double> &hFovs,
     cv::Mat &outPanoBGR,
     cv::Mat &outValidMask,
+    float &outWarpedScale,
+    int &outRoiX,
+    int &outRoiY,
     int &outStatusCode,
     StitchProgressBlock progressBlock
 ) {
+    outWarpedScale = 0.0f;
+    outRoiX = 0;
+    outRoiY = 0;
+
     const int numImages = (int)fullImgs.size();
     if (numImages < 2) return false;
 
@@ -166,7 +328,7 @@ bool runGyroStabilizedDetailStitch(
     const double workMegapix = 0.90;
     const double seamMegapix = 0.09;
 
-    // 1. High-density rotation-invariant SIFT (3000 keypoints, 0.025 contrast) + CLAHE for indoor low-contrast tiles & walls
+    // 1. High-density rotation-invariant SIFT (3000 keypoints, 0.025 contrast) + CLAHE grayscale pre-pass
     report(0.14, @"1/6 Extracting SIFT features…");
 
     cv::Ptr<cv::Feature2D> finder = cv::SIFT::create(3000, 3, 0.025, 12.0, 1.6);
@@ -197,7 +359,6 @@ bool runGyroStabilizedDetailStitch(
         } else {
             workImg = fullImgs[i];
         }
-        // Local CLAHE contrast boost on a grayscale copy ONLY for SIFT (gives 3x more indoor low-light keypoints without altering HDR colors!)
         cv::Mat grayWork, claheWork;
         cv::cvtColor(workImg, grayWork, cv::COLOR_BGR2GRAY);
         static cv::Ptr<cv::CLAHE> clahe = cv::createCLAHE(2.5, cv::Size(8, 8));
@@ -248,8 +409,7 @@ bool runGyroStabilizedDetailStitch(
     (*matcher)(features, pairwiseMatches, matchMaskUMat);
     matcher->collectGarbage();
 
-    // 2b. Full 3D SO(3) Rotation-Matrix Gyro Consistency Filter:
-    // Rejects ANY false repetitive-tile match whose 3D rotation (axis + roll + yaw + pitch) deviates > 18 deg from hardware gyro!
+    // 2b. Full 3D SO(3) Rotation-Matrix Gyro Consistency Filter (16 deg threshold)
     double workW = !features.empty() ? (double)features[0].img_size.width : 800.0;
     double workH = !features.empty() ? (double)features[0].img_size.height : 1066.0;
     double expectedWorkFocal = 0.5 * workW / std::tan(avgHFov * 0.5);
@@ -280,21 +440,20 @@ bool runGyroStabilizedDetailStitch(
         }
     }
 
-    // 3. 3-Pass Confidence Cascade (0.78 -> 0.54 -> 0.36) protected by strict 16-deg 3D SO(3) Gyro Filter:
-    // Keeps low-texture floor & door-bottom shots optically aligned instead of dropping to raw gyro!
-    report(0.42, @"3/6 3D Bundle Adjustment & Gyro Fusion…");
+    // 3. 3-Pass Confidence Cascade (0.78 -> 0.54 -> 0.36) + Single Locked Shared Focal Length
+    report(0.42, @"3/6 Locking shared focal & 3D poses…");
 
     double highConf = (numImages >= 10) ? 0.78 : 0.65;
-    BundleAttemptResult best = tryBundleAdjustPass(features, pairwiseMatches, highConf);
+    BundleAttemptResult best = tryBundleAdjustPass(features, pairwiseMatches, highConf, expectedWorkFocal);
 
     if (!best.ok || (int)best.indices.size() < numImages) {
-        BundleAttemptResult second = tryBundleAdjustPass(features, pairwiseMatches, 0.54);
+        BundleAttemptResult second = tryBundleAdjustPass(features, pairwiseMatches, 0.54, expectedWorkFocal);
         if (second.ok && (!best.ok || second.indices.size() > best.indices.size())) {
             best = std::move(second);
         }
     }
     if (!best.ok || (int)best.indices.size() < numImages) {
-        BundleAttemptResult third = tryBundleAdjustPass(features, pairwiseMatches, 0.36);
+        BundleAttemptResult third = tryBundleAdjustPass(features, pairwiseMatches, 0.36, expectedWorkFocal);
         if (third.ok && (!best.ok || third.indices.size() > best.indices.size())) {
             best = std::move(third);
         }
@@ -309,10 +468,10 @@ bool runGyroStabilizedDetailStitch(
     std::vector<cv::Mat> usedSeamImgs;
     std::vector<cv::Size> usedFullSizes;
     std::vector<cv::detail::CameraParams> cameras;
-    float warpedImageScale = (float)expectedWorkFocal;
+    float warpedImageScale = (float)((best.ok && best.sharedFocal > 10.0) ? best.sharedFocal : expectedWorkFocal);
 
     if (hasValidGyros) {
-        // Precompute exact gravity-leveled OpenCV world rotations from hardware CoreMotion gyro
+        // Gravity-leveled OpenCV world rotations from hardware CoreMotion gyro
         cv::Vec3d sumHorizFwd(0, 0, 0);
         for (int i = 0; i < numImages; i++) {
             sumHorizFwd += cv::Vec3d(gyros[i].fwd[0], gyros[i].fwd[1], 0.0);
@@ -338,23 +497,10 @@ bool runGyroStabilizedDetailStitch(
         bool hasSolved = (best.ok && best.indices.size() >= 2);
 
         if (hasSolved) {
-            std::vector<double> focals;
             for (size_t pos = 0; pos < best.indices.size(); pos++) {
-                int idx = best.indices[pos];
-                solvedPos[idx] = (int)pos;
-                double f = best.cameras[pos].focal;
-                if (!std::isfinite(f) || f < expectedWorkFocal * 0.78 || f > expectedWorkFocal * 1.28) {
-                    f = expectedWorkFocal;
-                    best.cameras[pos].focal = f;
-                }
-                focals.push_back(f);
+                solvedPos[best.indices[pos]] = (int)pos;
             }
-            std::sort(focals.begin(), focals.end());
-            warpedImageScale = (focals.size() % 2 == 1)
-                ? (float)focals[focals.size() / 2]
-                : (float)((focals[focals.size() / 2 - 1] + focals[focals.size() / 2]) * 0.5);
 
-            // Pass 1: initial Procrustes alignment
             cv::Mat M = cv::Mat::zeros(3, 3, CV_64F);
             for (size_t pos = 0; pos < best.indices.size(); pos++) {
                 int idx = best.indices[pos];
@@ -364,7 +510,6 @@ bool runGyroStabilizedDetailStitch(
             }
             R_sift2cv = projectToSO3(M);
 
-            // Pass 2: robust IRLS alignment using only cameras within 14 deg of hardware gyro
             cv::Mat M_inlier = cv::Mat::zeros(3, 3, CV_64F);
             int inlierCount = 0;
             for (size_t pos = 0; pos < best.indices.size(); pos++) {
@@ -382,7 +527,7 @@ bool runGyroStabilizedDetailStitch(
             }
         }
 
-        // Fuse ALL shots: keep sub-pixel SIFT pose when within 12 deg of gyro, snap outliers & reinsert dropped plain-wall shots at exact gyro pose!
+        // Fuse ALL shots using the SINGLE LOCKED shared focal length!
         const double maxPoseDeviationRad = 18.0 * M_PI / 180.0;
         usedFullImgs.reserve(numImages);
         usedSeamImgs.reserve(numImages);
@@ -395,7 +540,7 @@ bool runGyroStabilizedDetailStitch(
             usedFullSizes.push_back(fullSizes[i]);
 
             cv::detail::CameraParams cam;
-            cam.focal = warpedImageScale;
+            cam.focal = warpedImageScale; // Single shared locked focal across all shots!
             cam.aspect = 1.0;
             cam.ppx = features[i].img_size.width * 0.5;
             cam.ppy = features[i].img_size.height * 0.5;
@@ -409,7 +554,6 @@ bool runGyroStabilizedDetailStitch(
                 cv::Mat R_aligned = R_sift2cv * R64;
                 if (rotationGeodesicAngleRad(R_aligned, R_gyro_cv[i]) <= maxPoseDeviationRad) {
                     finalR64 = R_aligned;
-                    cam.focal = best.cameras[pos].focal;
                 }
             }
             finalR64.convertTo(cam.R, CV_32F);
@@ -418,21 +562,13 @@ bool runGyroStabilizedDetailStitch(
     } else {
         const std::vector<int> &indices = best.indices;
         cameras = std::move(best.cameras);
-        std::vector<double> focals;
         for (size_t i = 0; i < indices.size(); i++) {
             int idx = indices[i];
             usedFullImgs.push_back(fullImgs[idx]);
             usedSeamImgs.push_back(seamImgs[idx]);
             usedFullSizes.push_back(fullSizes[idx]);
-            if (!std::isfinite(cameras[i].focal) || cameras[i].focal < expectedWorkFocal * 0.72 || cameras[i].focal > expectedWorkFocal * 1.38) {
-                cameras[i].focal = expectedWorkFocal;
-            }
-            focals.push_back(cameras[i].focal);
+            cameras[i].focal = warpedImageScale; // Lock single shared focal!
         }
-        std::sort(focals.begin(), focals.end());
-        warpedImageScale = (focals.size() % 2 == 1)
-            ? (float)focals[focals.size() / 2]
-            : (float)((focals[focals.size() / 2 - 1] + focals[focals.size() / 2]) * 0.5);
 
         std::vector<cv::Mat> rmats;
         for (const auto &cam : cameras) rmats.push_back(cam.R.clone());
@@ -443,7 +579,7 @@ bool runGyroStabilizedDetailStitch(
     const int nUsed = (int)usedFullImgs.size();
 
     // 4. Warp seam-scale images onto true Spherical projection
-    report(0.56, @"4/6 Spherical warping frames…");
+    report(0.54, @"4/6 Spherical warping frames…");
 
     const float seamWorkAspect = (float)(seamScale / workScale);
     cv::Ptr<cv::WarperCreator> warperCreator = cv::makePtr<cv::SphericalWarper>();
@@ -468,12 +604,11 @@ bool runGyroStabilizedDetailStitch(
         imagesWarped[i].convertTo(imagesWarpedF[i], CV_32F);
     }
 
-    // 5. Block-Wise Exposure Compensation (removes indoor shadow/vignette blotches) + Safe Fast GraphCut Seam Finder
-    // (At 0.09 MP, GraphCut completes in ~1-2s with zero hang and routes seams cleanly AROUND doors & wall corners!)
-    report(0.70, @"5/6 Exposure & GraphCut seam routing…");
+    // 5. Smooth Global Gain Compensation (zero dark smoky halos!) + Fast GraphCut Seam Finder (0.09 MP)
+    report(0.68, @"5/6 Exposure & GraphCut seam routing…");
 
     cv::Ptr<cv::detail::ExposureCompensator> compensator =
-        cv::makePtr<cv::detail::BlocksGainCompensator>(32, 32, 1);
+        cv::makePtr<cv::detail::GainCompensator>(1);
     compensator->feed(corners, imagesWarped, masksWarped);
 
     cv::Ptr<cv::detail::SeamFinder> seamFinder =
@@ -483,8 +618,8 @@ bool runGyroStabilizedDetailStitch(
     imagesWarped.clear();
     imagesWarpedF.clear();
 
-    // 6. Full-Resolution Spherical Compositing + Multi-Band Blending + Seam-Hole Inpainting
-    report(0.84, @"6/6 Multi-band seamless blending…");
+    // 6. Full-Resolution Spherical Compositing + DISOpticalFlow Parallax Alignment + Crisp 2-Band Blending
+    report(0.80, @"6/6 Parallax alignment & crisp blending…");
 
     composeScale = 1.0;
     double composeWorkAspect = composeScale / workScale;
@@ -523,13 +658,22 @@ bool runGyroStabilizedDetailStitch(
         return false;
     }
 
+    // Crisp 2-band MultiBandBlender (eliminates blurry 60px double-ghosting while keeping seams invisible!)
     cv::Ptr<cv::detail::Blender> blender = cv::detail::Blender::createDefault(cv::detail::Blender::MULTI_BAND, false);
     if (auto *mb = dynamic_cast<cv::detail::MultiBandBlender *>(blender.get())) {
-        float blendWidth = std::sqrt((float)dstRoi.size().area()) * 3.2f / 100.0f;
-        int bands = std::max(2, std::min(4, (int)(std::ceil(std::log(std::max(2.0f, blendWidth)) / std::log(2.0)) - 1.0)));
-        mb->setNumBands(bands);
+        mb->setNumBands(2);
     }
     blender->prepare(composeCorners, composeSizes);
+
+    // Prepare fast 0.25x running reference canvas for DISOpticalFlow overlap parallax snapping
+    const float flowScale = 0.25f;
+    int flowCanvasW = std::max(16, (int)std::round(dstRoi.width * flowScale));
+    int flowCanvasH = std::max(16, (int)std::round(dstRoi.height * flowScale));
+    cv::Mat flowCanvasGray = cv::Mat::zeros(flowCanvasH, flowCanvasW, CV_8U);
+    cv::Mat flowCanvasMask = cv::Mat::zeros(flowCanvasH, flowCanvasW, CV_8U);
+    cv::Ptr<cv::DISOpticalFlow> disFlow = cv::DISOpticalFlow::create(cv::DISOpticalFlow::PRESET_FAST);
+    disFlow->setFinestScale(1);
+    disFlow->setGradientDescentIterations(16);
 
     cv::Mat dilateKernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(3, 3));
     cv::Mat unionCoverage = cv::Mat::zeros(dstRoi.size(), CV_8U);
@@ -550,6 +694,20 @@ bool runGyroStabilizedDetailStitch(
         cv::Mat mask(img.size(), CV_8U, cv::Scalar::all(255));
         warper->warp(mask, K, cameras[i].R, cv::INTER_NEAREST, cv::BORDER_CONSTANT, maskWarped);
 
+        compensator->apply(i, composeCorners[i], imgWarped, maskWarped);
+
+        // Local DISOpticalFlow overlap micro-warp: snaps sharp doors, TVs & frames pixel-for-pixel!
+        alignFrameOverlapWithDISFlow(
+            imgWarped,
+            maskWarped,
+            composeCorners[i],
+            dstRoi,
+            flowCanvasGray,
+            flowCanvasMask,
+            flowScale,
+            disFlow
+        );
+
         cv::Point relTL = composeCorners[i] - dstRoi.tl();
         cv::Rect targetRect(relTL.x, relTL.y, maskWarped.cols, maskWarped.rows);
         cv::Rect validRect = targetRect & cv::Rect(0, 0, unionCoverage.cols, unionCoverage.rows);
@@ -557,8 +715,6 @@ bool runGyroStabilizedDetailStitch(
             cv::Rect srcRect(validRect.x - relTL.x, validRect.y - relTL.y, validRect.width, validRect.height);
             cv::bitwise_or(unionCoverage(validRect), maskWarped(srcRect), unionCoverage(validRect));
         }
-
-        compensator->apply(i, composeCorners[i], imgWarped, maskWarped);
 
         imgWarped.convertTo(imgWarpedS, CV_16S);
         cv::dilate(masksWarped[i], dilatedMask, dilateKernel);
@@ -582,7 +738,6 @@ bool runGyroStabilizedDetailStitch(
             cv::inpaint(outPanoBGR, seamHoles, inpainted, 5.0, cv::INPAINT_TELEA);
             inpainted.copyTo(outPanoBGR, seamHoles);
         }
-        // Preserve exact pixel validity mask so pitch-black objects (TVs, dark furniture) are NEVER mistaken for empty holes!
         cv::bitwise_or(resultMask, unionCoverage, outValidMask);
     } else if (!resultMask.empty()) {
         outValidMask = resultMask.clone();
@@ -593,6 +748,9 @@ bool runGyroStabilizedDetailStitch(
         return false;
     }
 
+    outWarpedScale = composeWarpedScale;
+    outRoiX = dstRoi.x;
+    outRoiY = dstRoi.y;
     outStatusCode = (int)cv::Stitcher::OK;
     return true;
 }
@@ -608,10 +766,16 @@ bool runGyroStabilizedDetailStitch(
                                           hFovRadians:(nullable NSArray<NSNumber *> *)hFovRadians
                                              outWidth:(int *)outWidth
                                             outHeight:(int *)outHeight
-                                       outStatusCode:(int *)outStatusCode
+                                       outWarpedScale:(float *)outWarpedScale
+                                              outRoiX:(int *)outRoiX
+                                              outRoiY:(int *)outRoiY
+                                        outStatusCode:(int *)outStatusCode
                                         progressBlock:(nullable StitchProgressBlock)progressBlock {
     if (outWidth) { *outWidth = 0; }
     if (outHeight) { *outHeight = 0; }
+    if (outWarpedScale) { *outWarpedScale = 0.0f; }
+    if (outRoiX) { *outRoiX = 0; }
+    if (outRoiY) { *outRoiY = 0; }
     if (outStatusCode) { *outStatusCode = -1; }
 
     NSUInteger n = rgbaFrames.count;
@@ -657,9 +821,14 @@ bool runGyroStabilizedDetailStitch(
         if (imgs.size() < 2) { return nil; }
 
         cv::Mat panoBGR, panoMask;
+        float warpedScale = 0.0f;
+        int roiX = 0;
+        int roiY = 0;
         int statusCode = -1;
 
-        bool ok = runGyroStabilizedDetailStitch(imgs, gyros, fovs, panoBGR, panoMask, statusCode, progressBlock);
+        bool ok = runGyroStabilizedDetailStitch(
+            imgs, gyros, fovs, panoBGR, panoMask, warpedScale, roiX, roiY, statusCode, progressBlock
+        );
 
         if (!ok || panoBGR.empty()) {
             if (progressBlock) {
@@ -669,7 +838,7 @@ bool runGyroStabilizedDetailStitch(
             stitcher->setPanoConfidenceThresh(0.55);
             stitcher->setWaveCorrection(imgs.size() <= 6);
             stitcher->setRegistrationResol(0.65);
-            stitcher->setSeamEstimationResol(0.25);
+            stitcher->setSeamEstimationResol(0.09);
             stitcher->setCompositingResol(cv::Stitcher::ORIG_RESOL);
 
             cv::Stitcher::Status status = stitcher->stitch(imgs, panoBGR);
@@ -683,6 +852,9 @@ bool runGyroStabilizedDetailStitch(
                     return nil;
                 }
             }
+            warpedScale = 0.0f;
+            roiX = 0;
+            roiY = 0;
         }
 
         if (outStatusCode) { *outStatusCode = statusCode; }
@@ -701,6 +873,9 @@ bool runGyroStabilizedDetailStitch(
 
         if (outWidth) { *outWidth = panoRGBA.cols; }
         if (outHeight) { *outHeight = panoRGBA.rows; }
+        if (outWarpedScale) { *outWarpedScale = warpedScale; }
+        if (outRoiX) { *outRoiX = roiX; }
+        if (outRoiY) { *outRoiY = roiY; }
 
         size_t byteCount = (size_t)panoRGBA.cols * (size_t)panoRGBA.rows * 4;
         return [NSData dataWithBytes:panoRGBA.data length:byteCount];
