@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "12.6.0",
+          "buildVersion": "34",
+          "date": "2026-12-17T18:26:42Z",
+          "localizedDescription": "\u2022 Fixed random 94% processing crash (~1 in 3 runs): cut peak EDR export RAM by >70% (16-bit RGBAh CoreImage working format, .cacheIntermediates=false, RGBA8 SDR base, 4K preview cap while JPEG stays full 8K\u201316K, immediate buffer release & lightweight queue history).\n\u2022 Removed downloadable CoreML AI models (SuperPoint + LightGlue & Depth Anything V2) \u2014 SphereHDR now runs lean out-of-the-box on its built-in Vision AI + OpenCV + Zero-Wobble Edge-Barrier GraphCut engine.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.6.0/SphereHDR.ipa",
+          "size": 4178591,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "12.5.0",
           "buildVersion": "33",
           "date": "2026-12-17T17:12:01Z",
@@ -245,14 +254,24 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "12.5.0",
-      "versionDate": "2026-12-17T17:12:01Z",
-      "versionDescription": "\u2022 Depth Anything V2 CoreML AI (~44 MB) in Settings \u2014 protects close objects from seam splits & locks room walls\n\u2022 Zero-wobble Edge-Barrier GraphCut (removed rubbery optical flow warp so straight lines stay 100% straight)\n\u2022 Modern minimalist UI revamp with SF Rounded font & sleek single-row camera HUD\n\u2022 1-tap Copy Last Stitch Log in Settings",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.5.0/SphereHDR.ipa",
-      "size": 4248652
+      "version": "12.6.0",
+      "versionDate": "2026-12-17T18:26:42Z",
+      "versionDescription": "\u2022 Fixed random 94% processing crash (~1 in 3 runs): cut peak EDR export RAM by >70% (16-bit RGBAh CoreImage working format, .cacheIntermediates=false, RGBA8 SDR base, 4K preview cap while JPEG stays full 8K\u201316K, immediate buffer release & lightweight queue history).\n\u2022 Removed downloadable CoreML AI models (SuperPoint + LightGlue & Depth Anything V2) \u2014 SphereHDR now runs lean out-of-the-box on its built-in Vision AI + OpenCV + Zero-Wobble Edge-Barrier GraphCut engine.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.6.0/SphereHDR.ipa",
+      "size": 4178591
     }
   ],
   "news": [
+    {
+      "title": "SphereHDR v12.6.0 \u2014 94% Crash Fixed & Lean Engine",
+      "identifier": "spherehdr-v12-6-0",
+      "caption": "Fixed the random 94% OOM crash (>70% lower peak RAM during 8K\u201316K EDR export) and removed downloadable AI models for a cleaner, faster built-in Vision AI + OpenCV experience.",
+      "date": "2026-12-17T18:26:42Z",
+      "tintColor": "#F4D35E",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=125",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "SphereHDR v12.5.0 \u2014 Depth AI & Minimalist UI",
       "identifier": "spherehdr-v12-5-0-release",
