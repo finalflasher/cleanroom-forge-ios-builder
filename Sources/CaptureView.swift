@@ -422,13 +422,11 @@ struct CaptureView: View {
     @ViewBuilder
     private func backgroundStitchPill(job: StitchJob) -> some View {
         let pct = Int(round(job.progress * 100))
-        if let res = job.result {
+        if job.isCompleted && job.result != nil {
             return AnyView(
                 HStack(spacing: 6) {
                     Button {
-                        completedResult = res
-                        showViewer = true
-                        jobManager.dismissCurrentJob()
+                        jobManager.openCompletedJob()
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: "checkmark.circle.fill")
