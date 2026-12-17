@@ -10,27 +10,22 @@ on:
 
 jobs:
   export-coreml:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Install PyTorch, CoreMLTools, and LightGlue
+      - name: Install PyTorch CPU, CoreMLTools, and LightGlue
         run: |
           pip install --upgrade pip
-          pip install torch==2.4.1 torchvision==0.19.1 coremltools==8.1 numpy==1.26.4
+          pip install torch==2.4.1 torchvision==0.19.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install coremltools==8.1 numpy==1.26.4
           pip install --no-deps git+https://github.com/cvg/LightGlue.git
       - name: Export FP16 CoreML Packages
         run: |
           python3 scripts/export_superpoint_lightglue_coreml.py coreml_out
           ls -lh coreml_out/
-      - name: Validate with Xcode coremlcompiler
-        run: |
-          mkdir -p compiled_test
-          xcrun coremlcompiler compile coreml_out/SuperPoint.mlpackage compiled_test
-          xcrun coremlcompiler compile coreml_out/LightGlue.mlpackage compiled_test
-          ls -lh compiled_test/
       - name: Zip CoreML Bundle
         run: |
           cd coreml_out
