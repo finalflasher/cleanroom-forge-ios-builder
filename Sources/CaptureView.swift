@@ -36,7 +36,8 @@ struct CaptureView: View {
         burstFrames: 2,
         greenStabilityLimit: 0.080,
         isShaky: false,
-        badgeText: "AUTO · 🌆 24MP 2×",
+        badgeText: "AUTO · 24MP 2×",
+        sceneIcon: "sun.haze.fill",
         isNightScene: false
     )
     @State private var lastTickDate = Date()
@@ -108,7 +109,7 @@ struct CaptureView: View {
                                 GhostFrameFootprint(
                                     index: idx + 1,
                                     accentColor: accentGold,
-                                    rollRad: shot.basis.roll - motion.basis.roll
+                                    rollRad: motion.basis.roll - shot.basis.roll
                                 )
                                 .position(proj.point)
                             }
@@ -162,17 +163,14 @@ struct CaptureView: View {
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
 
-            // Pro Material You Camera HUD
+            // Pro Material You Camera HUD (Top = read-only telemetry; Bottom = 100% thumb-reachable controls)
+            let uScale = CGFloat(max(0.8, min(1.4, settings.uiScale)))
+            let tScale = CGFloat(max(0.9, min(1.8, settings.uiTextScale)))
             VStack(spacing: 0) {
                 HStack(alignment: .top, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        if settings.showTelemetryPill {
-                            smartTelemetryPill
-                        }
-                        HStack(spacing: 6) {
-                            brainModeBadge
-                            evQuickBadge
-                        }
+                    if settings.showTelemetryPill {
+                        smartTelemetryPill
+                            .scaleEffect(uScale, anchor: .topLeading)
                     }
                     Spacer()
                     if settings.showMiniRadar {
@@ -183,17 +181,11 @@ struct CaptureView: View {
                             glassColor: settings.hudGlassBackground,
                             borderColor: settings.tonalBorder
                         )
+                        .scaleEffect(uScale, anchor: .topTrailing)
                     }
                 }
                 .padding(.horizontal, 14)
                 .padding(.top, 10)
-
-                if showEVSlider {
-                    evSliderBar
-                        .padding(.horizontal, 16)
-                        .padding(.top, 8)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
 
                 // Non-Blocking Minimized Background Stitch Status Pill (when Dynamic Island pill is off)
                 if let job = jobManager.currentJob, job.isMinimized {
@@ -205,7 +197,7 @@ struct CaptureView: View {
 
                 if let toast = toastText {
                     Text(toast)
-                        .font(.caption.weight(.semibold))
+                        .font(.system(size: 12 * min(1.35, tScale), weight: .semibold))
                         .foregroundStyle(settings.primaryText)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 14)
@@ -220,19 +212,34 @@ struct CaptureView: View {
                 Spacer()
 
                 Text(statusLine)
-                    .font(.caption.weight(.semibold))
+                    .font(.system(size: 12 * min(1.3, tScale), weight: .semibold))
                     .foregroundStyle(isTooShakyWarning ? warnAmber : settings.primaryText.opacity(0.92))
                     .shadow(color: .black.opacity(0.75), radius: 4, y: 1)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, 10)
 
-                lensSwitcherPill
-                    .padding(.bottom, 12)
+                if showEVSlider {
+                    evSliderBar
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 10)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+
+                // Thumb-Reachable Quick Pill Row: Lens + Auto/Hybrid/Manual + EV
+                HStack(spacing: 8 * uScale) {
+                    lensSwitcherPill
+                    brainModeBadge
+                    evQuickBadge
+                }
+                .scaleEffect(min(1.18, uScale), anchor: .bottom)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 11 * uScale)
 
                 topGlassBar
                     .padding(.horizontal, 14)
-                    .padding(.bottom, 14)
+                    .padding(.bottom, 14 * uScale)
 
                 bottomDeck
+                    .scaleEffect(uScale, anchor: .bottom)
                     .padding(.horizontal, 22)
                     .padding(.bottom, 20)
             }
@@ -321,16 +328,18 @@ struct CaptureView: View {
                 showToast("Autonomous Mode · Live Light + Gyro AI active")
             }
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: isHybrid ? "sparkles.rectangle.stack.fill" : (isManual ? "slider.horizontal.3" : "brain.head.profile"))
-                    .font(.system(size: 9.5, weight: .bold))
+            let tScale = CGFloat(max(0.9, min(1.35, settings.uiTextScale)))
+            HStack(spacing: 5) {
+                Image(systemName: liveBrainDecision.sceneIcon)
+                    .font(.system(size: 10.5 * tScale, weight: .semibold))
                 Text(liveBrainDecision.badgeText)
-                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .font(.system(size: 10 * tScale, weight: .bold, design: .monospaced))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
             .foregroundStyle(isHybrid ? .black : (isManual ? settings.primaryText : settings.accentForeground))
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
             .background(
                 isHybrid ? warnAmber : (isManual ? settings.hudGlassBackground : accentGold),
                 in: Capsule()
@@ -354,20 +363,16 @@ struct CaptureView: View {
                 showEVSlider.toggle()
             }
         } label: {
+            let tScale = CGFloat(max(0.9, min(1.35, settings.uiTextScale)))
             HStack(spacing: 4) {
-                Image(systemName: "plusminus.circle.fill")
-                    .font(.system(size: 10, weight: .bold))
-                Text(String(format: "EV %+.1f", camera.evBias))
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                if settings.tagGPSLocation && locationManager.lastLocation != nil {
-                    Image(systemName: "location.fill")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(accentGold)
-                }
+                Image(systemName: "plusminus")
+                    .font(.system(size: 10 * tScale, weight: .bold))
+                Text(String(format: "%+.1f", camera.evBias))
+                    .font(.system(size: 10 * tScale, weight: .bold, design: .monospaced))
             }
             .foregroundStyle(abs(camera.evBias) > 0.05 || showEVSlider ? settings.accentForeground : settings.primaryText)
             .padding(.horizontal, 10)
-            .padding(.vertical, 5)
+            .padding(.vertical, 7)
             .background(
                 (abs(camera.evBias) > 0.05 || showEVSlider) ? accentGold : settings.hudGlassBackground,
                 in: Capsule()
@@ -651,11 +656,12 @@ struct CaptureView: View {
     }
 
     private var topGlassBar: some View {
-        let s = CGFloat(max(0.8, min(2.0, settings.controlBarScale)))
+        let s = CGFloat(max(0.8, min(2.0, settings.controlBarScale * settings.uiScale)))
+        let ts = CGFloat(max(0.9, min(1.35, settings.uiTextScale)))
         let isTwoRow = s > 1.35
-        let textSize = isTwoRow ? (12.0 + (s - 1.35) * 6.0) : (11.0 * s)
-        let iconSize = isTwoRow ? (13.0 + (s - 1.35) * 6.0) : (11.5 * s)
-        let padV = isTwoRow ? (8.0 + (s - 1.35) * 5.0) : (7.0 * s)
+        let textSize = (isTwoRow ? (12.0 + (s - 1.35) * 5.5) : (11.0 * s)) * ts
+        let iconSize = (isTwoRow ? (13.0 + (s - 1.35) * 5.5) : (11.5 * s)) * ts
+        let padV = isTwoRow ? (8.0 + (s - 1.35) * 4.5) : (7.0 * s)
 
         return Group {
             if isTwoRow {

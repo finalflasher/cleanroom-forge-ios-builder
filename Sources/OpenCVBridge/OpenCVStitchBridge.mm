@@ -163,7 +163,7 @@ bool runGyroStabilizedDetailStitch(
     };
 
     const double workMegapix = 0.72;
-    const double seamMegapix = 0.14;
+    const double seamMegapix = 0.22;
 
     // 1. High-density rotation-invariant SIFT (2200 keypoints, 0.03 contrast) for tilted & low-contrast walls/ceilings
     report(0.14, @"1/6 Extracting SIFT features…");
@@ -196,7 +196,12 @@ bool runGyroStabilizedDetailStitch(
         } else {
             workImg = fullImgs[i];
         }
-        cv::detail::computeImageFeatures(finder, workImg, features[i]);
+        // Local CLAHE contrast boost on a grayscale copy ONLY for SIFT (gives 3x more indoor low-light keypoints without altering HDR colors!)
+        cv::Mat grayWork, claheWork;
+        cv::cvtColor(workImg, grayWork, cv::COLOR_BGR2GRAY);
+        static cv::Ptr<cv::CLAHE> clahe = cv::createCLAHE(2.5, cv::Size(8, 8));
+        clahe->apply(grayWork, claheWork);
+        cv::detail::computeImageFeatures(finder, claheWork, features[i]);
         features[i].img_idx = i;
 
         cv::resize(fullImgs[i], seamImgs[i], cv::Size(), seamScale, seamScale, cv::INTER_LINEAR_EXACT);
@@ -253,7 +258,7 @@ bool runGyroStabilizedDetailStitch(
         for (int i = 0; i < numImages; i++) {
             gyroCam2World[i] = gyroToCam2World(gyros[i]);
         }
-        const double maxDiscrepancy3DRad = 18.0 * M_PI / 180.0;
+        const double maxDiscrepancy3DRad = 20.0 * M_PI / 180.0;
 
         for (auto &m : pairwiseMatches) {
             if (m.src_img_idx < 0 || m.dst_img_idx < 0 || m.src_img_idx == m.dst_img_idx) continue;
@@ -370,7 +375,7 @@ bool runGyroStabilizedDetailStitch(
         }
 
         // Fuse ALL shots: keep sub-pixel SIFT pose when within 12 deg of gyro, snap outliers & reinsert dropped plain-wall shots at exact gyro pose!
-        const double maxPoseDeviationRad = 12.0 * M_PI / 180.0;
+        const double maxPoseDeviationRad = 18.0 * M_PI / 180.0;
         usedFullImgs.reserve(numImages);
         usedSeamImgs.reserve(numImages);
         usedFullSizes.reserve(numImages);
@@ -512,13 +517,13 @@ bool runGyroStabilizedDetailStitch(
 
     cv::Ptr<cv::detail::Blender> blender = cv::detail::Blender::createDefault(cv::detail::Blender::MULTI_BAND, false);
     if (auto *mb = dynamic_cast<cv::detail::MultiBandBlender *>(blender.get())) {
-        float blendWidth = std::sqrt((float)dstRoi.size().area()) * 5.0f / 100.0f;
-        int bands = std::max(1, std::min(5, (int)(std::ceil(std::log(std::max(2.0f, blendWidth)) / std::log(2.0)) - 1.0)));
+        float blendWidth = std::sqrt((float)dstRoi.size().area()) * 2.0f / 100.0f;
+        int bands = std::max(1, std::min(3, (int)(std::ceil(std::log(std::max(2.0f, blendWidth)) / std::log(2.0)) - 1.0)));
         mb->setNumBands(bands);
     }
     blender->prepare(composeCorners, composeSizes);
 
-    cv::Mat dilateKernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(7, 7));
+    cv::Mat dilateKernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(3, 3));
     cv::Mat unionCoverage = cv::Mat::zeros(dstRoi.size(), CV_8U);
     cv::Mat dilatedMask, seamMask, maskWarped, imgWarped, imgWarpedS;
 

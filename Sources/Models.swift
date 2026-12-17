@@ -95,6 +95,7 @@ struct AutonomousDecision: Equatable {
     let greenStabilityLimit: Float
     let isShaky: Bool
     let badgeText: String
+    let sceneIcon: String
     let isNightScene: Bool
 
     static func evaluate(
@@ -105,7 +106,6 @@ struct AutonomousDecision: Equatable {
         resolution: OutputResolution,
         evBias: Float
     ) -> AutonomousDecision {
-        // Manual mode strictly follows the 4K/6K/8K tier without autonomous overrides
         if brainMode == .manual {
             let plan = resolution.capturePlan(angularSpeed: shake)
             return AutonomousDecision(
@@ -115,6 +115,7 @@ struct AutonomousDecision: Equatable {
                 greenStabilityLimit: resolution.greenStabilityThreshold,
                 isShaky: plan.isShaky,
                 badgeText: "MANUAL · \(resolution.linkedDetailMode.rawValue)",
+                sceneIcon: "slider.horizontal.3",
                 isNightScene: iso > 550
             )
         }
@@ -124,23 +125,20 @@ struct AutonomousDecision: Equatable {
         let isFastMove = (shake > 0.13)
         let isSteady = (shake <= 0.065)
         let prefix = (brainMode == .hybrid) ? "HYBRID" : "AUTO"
-
-        // Hybrid adapts extra fusion / binning when user pushes positive EV in dim light
         let hybridBrightBoost = (brainMode == .hybrid && evBias > 0.35)
 
         if isDaylight && !hybridBrightBoost {
-            // Abundant light: fast shutter already freezes motion -> full 48MP detail even handheld!
             return AutonomousDecision(
                 detailMode: .mp48,
                 maxShutterSeconds: 1.0 / 120.0,
                 burstFrames: isSteady ? 2 : 1,
                 greenStabilityLimit: 0.125,
                 isShaky: shake > 0.22,
-                badgeText: "\(prefix) · ☀️ 48MP",
+                badgeText: "\(prefix) · 48MP",
+                sceneIcon: "sun.max.fill",
                 isNightScene: false
             )
         } else if isNight {
-            // Night/Dark: iPhone 12MP Quad-Pixel Binning captures 4x more light per pixel!
             if isFastMove {
                 return AutonomousDecision(
                     detailMode: .mp12,
@@ -148,7 +146,8 @@ struct AutonomousDecision: Equatable {
                     burstFrames: 2,
                     greenStabilityLimit: 0.095,
                     isShaky: true,
-                    badgeText: "\(prefix) · 🌙 12MP 2×",
+                    badgeText: "\(prefix) · 12MP 2×",
+                    sceneIcon: "moon.fill",
                     isNightScene: true
                 )
             } else {
@@ -158,12 +157,12 @@ struct AutonomousDecision: Equatable {
                     burstFrames: 4,
                     greenStabilityLimit: 0.060,
                     isShaky: false,
-                    badgeText: "\(prefix) · 🌙 12MP 4×",
+                    badgeText: "\(prefix) · 12MP 4×",
+                    sceneIcon: "moon.stars.fill",
                     isNightScene: true
                 )
             }
         } else {
-            // Indoor / Evening / Golden Hour
             if isFastMove {
                 return AutonomousDecision(
                     detailMode: .mp12,
@@ -171,7 +170,8 @@ struct AutonomousDecision: Equatable {
                     burstFrames: hybridBrightBoost ? 2 : 1,
                     greenStabilityLimit: 0.105,
                     isShaky: true,
-                    badgeText: "\(prefix) · ⚡ 12MP",
+                    badgeText: "\(prefix) · 12MP",
+                    sceneIcon: "bolt.fill",
                     isNightScene: false
                 )
             } else {
@@ -183,7 +183,8 @@ struct AutonomousDecision: Equatable {
                     burstFrames: burst,
                     greenStabilityLimit: 0.080,
                     isShaky: false,
-                    badgeText: "\(prefix) · 🌆 \(mp.rawValue) \(burst)×",
+                    badgeText: "\(prefix) · \(mp.rawValue) \(burst)×",
+                    sceneIcon: "sun.haze.fill",
                     isNightScene: false
                 )
             }
@@ -306,6 +307,12 @@ final class AppSettings: ObservableObject {
         willSet { objectWillChange.send() }
     }
     @AppStorage("spherehdr_control_bar_scale") var controlBarScale: Double = 2.0 {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage("spherehdr_ui_text_scale") var uiTextScale: Double = 1.20 {
+        willSet { objectWillChange.send() }
+    }
+    @AppStorage("spherehdr_ui_scale") var uiScale: Double = 1.0 {
         willSet { objectWillChange.send() }
     }
     @AppStorage("spherehdr_graph_style") var stabilityGraphStyleRaw: String = StabilityGraphStyle.mirrored.rawValue {
