@@ -259,7 +259,6 @@ enum ThemeColorHelper {
 
 enum StitchingEngine: String, CaseIterable, Identifiable, Codable {
     case visionAIHybrid = "vision_ai_hybrid"
-    case superPointLightGlue = "superpoint_lightglue"
     case opencvAutoStitch = "autostitch"
 
     var id: String { rawValue }
@@ -267,7 +266,6 @@ enum StitchingEngine: String, CaseIterable, Identifiable, Codable {
     var title: String {
         switch self {
         case .visionAIHybrid: return "Vision AI + OpenCV"
-        case .superPointLightGlue: return "SuperPoint + LightGlue AI"
         case .opencvAutoStitch: return "OpenCV Pure"
         }
     }
@@ -275,16 +273,14 @@ enum StitchingEngine: String, CaseIterable, Identifiable, Codable {
     var shortTag: String {
         switch self {
         case .visionAIHybrid: return "VisionAI"
-        case .superPointLightGlue: return "LightGlue"
         case .opencvAutoStitch: return "OpenCV"
         }
     }
 
     var badge: String {
         switch self {
-        case .visionAIHybrid: return "NEURAL + C++"
-        case .superPointLightGlue: return "COREML ANE"
-        case .opencvAutoStitch: return "BUILT-IN · C++"
+        case .visionAIHybrid: return "BUILT-IN AI"
+        case .opencvAutoStitch: return "BUILT-IN C++"
         }
     }
 
@@ -292,8 +288,6 @@ enum StitchingEngine: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .visionAIHybrid:
             return "Fast & reliable default (Apple AI + OpenCV)"
-        case .superPointLightGlue:
-            return "Neural AI matcher for tricky indoor edges"
         case .opencvAutoStitch:
             return "Classic OpenCV feature matching"
         }
@@ -302,7 +296,6 @@ enum StitchingEngine: String, CaseIterable, Identifiable, Codable {
     var iconName: String {
         switch self {
         case .visionAIHybrid: return "sparkles"
-        case .superPointLightGlue: return "brain.head.profile"
         case .opencvAutoStitch: return "pano.fill"
         }
     }
@@ -453,9 +446,6 @@ final class AppSettings: ObservableObject {
         willSet { objectWillChange.send() }
     }
     @AppStorage("spherehdr_target_density") var targetDensityRaw: String = SphereTargetDensity.standard.rawValue {
-        willSet { objectWillChange.send() }
-    }
-    @AppStorage("spherehdr_depth_ai_enabled") var depthAIEnabled: Bool = true {
         willSet { objectWillChange.send() }
     }
 
@@ -759,7 +749,7 @@ struct StitchedResult: Identifiable {
     let id = UUID()
     let sdrImage: UIImage
     let edrImage: UIImage
-    let hdrBuffer: HDRBuffer
+    let hdrBuffer: HDRBuffer?
     let jpegDataWithGainMapAndGPano: Data
     let savedItem: SavedSphereItem?
     let centerPitchRad: Float
@@ -952,5 +942,49 @@ struct RawCaptureSession: Codable, Identifiable, Equatable {
     var formattedSize: String {
         let mb = Double(totalBytes) / (1024.0 * 1024.0)
         return String(format: "%.1f MB", mb)
+    }
+}
+
+
+// MARK: - In-App Stitch Debug Logger (1-Tap Copy in Settings)
+final class StitchDebugLog {
+    static let shared = StitchDebugLog()
+
+    private let lock = NSLock()
+    private var entries: [String] = []
+    private var lastRunLog: String = "No stitch run recorded yet."
+
+    private init() {}
+
+    func beginRun(engine: StitchingEngine, frameCount: Int, width: Int, height: Int, density: SphereTargetDensity) {
+        lock.lock()
+        entries.removeAll(keepingCapacity: true)
+        let ts = ISO8601DateFormatter().string(from: Date())
+        entries.append("=== SphereHDR Stitch Log (\(ts)) ===")
+        entries.append("Engine: \(engine.title) | Frames: \(frameCount) | Target: \(width)×\(height) | Dots: \(density.title)")
+        lock.unlock()
+    }
+
+    func log(_ message: String) {
+        lock.lock()
+        entries.append(message)
+        lock.unlock()
+    }
+
+    func finishRun(success: Bool, summary: String) {
+        lock.lock()
+        entries.append("Result: \(success ? "SUCCESS" : "FAILED") — \(summary)")
+        lastRunLog = entries.joined(separator: "\n")
+        lock.unlock()
+    }
+
+    var latestLog: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastRunLog
+    }
+
+    func copyToClipboard() {
+        UIPasteboard.general.string = latestLog
     }
 }

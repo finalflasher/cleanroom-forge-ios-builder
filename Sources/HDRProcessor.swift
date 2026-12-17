@@ -27,13 +27,15 @@ enum HDRProcessor {
     private static let gpuCIContext = CIContext(options: [
         .useSoftwareRenderer: false,
         .workingColorSpace: extendedLinearP3,
-        .workingFormat: CIFormat.RGBAf
+        .workingFormat: CIFormat.RGBAh,
+        .cacheIntermediates: false
     ])
 
     private static let cpuCIContext = CIContext(options: [
         .useSoftwareRenderer: true,
         .workingColorSpace: extendedLinearP3,
-        .workingFormat: CIFormat.RGBAf
+        .workingFormat: CIFormat.RGBAh,
+        .cacheIntermediates: false
     ])
 
     /// Automatically uses CPU CoreImage renderer when screen is locked/backgrounded (avoids iOS Metal background kill).
@@ -341,23 +343,33 @@ enum HDRProcessor {
     }
 
     /// Generates SDR UIImage, 10-bit HLG EDR UIImage, and iOS 18 Apple ISO HDR Gain-Map JPEG Data.
+    /// Memory-hardened for 8K–16K on iOS: uses 8-bit Display P3 RGBA8 for SDR base (half RAM),
+    /// allocates Float16 RGBAh only when EDR is active, caps on-screen previews at 4K (4096×2048)
+    /// while preserving full native 8K–16K resolution in the exported JPEG, and clears CIContext caches.
     static func exportHDRBundle(from buffer: HDRBuffer, location: CLLocation? = nil) -> (sdr: UIImage, edr: UIImage, gainMapJPEG: Data)? {
         let w = buffer.width
         let h = buffer.height
         let count = w * h
+        let isEDR = buffer.isEDR
 
-        // Zero-copy Float16 (RGBAh) layout cuts peak RAM by 4x so true 10K-16K exports stay safely under iOS memory limits!
-        let rowBytes = w * 4 * MemoryLayout<Float16>.size
-        var hdrData = Data(count: count * 4 * MemoryLayout<Float16>.size)
-        var sdrData = Data(count: count * 4 * MemoryLayout<Float16>.size)
+        @inline(__always)
+        func linearToP3Byte(_ v: Float) -> UInt8 {
+            let c = max(0.0, min(1.0, v))
+            let g: Float = (c <= 0.0031308) ? (12.92 * c) : (1.055 * powf(c, 1.0 / 2.4) - 0.055)
+            return UInt8(max(0, min(255, Int(g * 255.0 + 0.5))))
+        }
+
+        let sdrRowBytes = w * 4
+        let hdrRowBytes = w * 4 * MemoryLayout<Float16>.size
+        var sdrData = Data(count: count * 4)
+        var hdrData: Data? = isEDR ? Data(count: count * 4 * MemoryLayout<Float16>.size) : nil
 
         // Project Indigo / GCam HDR+ Natural Filmic Tone Mapping + True >1.0..6.0 Specular EDR Pop!
         buffer.rgb.withUnsafeBufferPointer { src in
-            hdrData.withUnsafeMutableBytes { hdrRaw in
-                sdrData.withUnsafeMutableBytes { sdrRaw in
-                    guard let hdrPtr = hdrRaw.baseAddress?.assumingMemoryBound(to: Float16.self),
-                          let sdrPtr = sdrRaw.baseAddress?.assumingMemoryBound(to: Float16.self) else { return }
+            sdrData.withUnsafeMutableBytes { sdrRaw in
+                guard let sdrPtr = sdrRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
 
+                let processPixels: (UnsafeMutablePointer<Float16>?) -> Void = { hdrPtr in
                     for i in 0..<count {
                         let s = i * 3
                         let d = i * 4
@@ -377,52 +389,50 @@ enum HDRProcessor {
                         var hg = g0 * contrastGain
                         var hb = b0 * contrastGain
                         let hLum = 0.2126 * hr + 0.7152 * hg + 0.0722 * hb
-                        if buffer.isEDR && hLum > 0.78 {
+                        if isEDR && hLum > 0.78 {
                             let t = min(1.0, (hLum - 0.78) / 1.4)
                             let edrLift = 1.0 + 0.85 * t * t
                             hr = min(6.0, hr * edrLift)
                             hg = min(6.0, hg * edrLift)
                             hb = min(6.0, hb * edrLift)
                         }
-                        hdrPtr[d]     = Float16(hr)
-                        hdrPtr[d + 1] = Float16(hg)
-                        hdrPtr[d + 2] = Float16(hb)
-                        hdrPtr[d + 3] = Float16(1.0)
+                        if let hp = hdrPtr {
+                            hp[d]     = Float16(hr)
+                            hp[d + 1] = Float16(hg)
+                            hp[d + 2] = Float16(hb)
+                            hp[d + 3] = Float16(1.0)
+                        }
 
                         if hLum > 0.62 {
                             let mappedLum = 0.62 + 0.36 * (1.0 - exp(-(hLum - 0.62) * 1.15))
                             let scale = mappedLum / max(0.0001, hLum)
-                            sdrPtr[d]     = Float16(min(1.0, hr * scale))
-                            sdrPtr[d + 1] = Float16(min(1.0, hg * scale))
-                            sdrPtr[d + 2] = Float16(min(1.0, hb * scale))
+                            sdrPtr[d]     = linearToP3Byte(hr * scale)
+                            sdrPtr[d + 1] = linearToP3Byte(hg * scale)
+                            sdrPtr[d + 2] = linearToP3Byte(hb * scale)
                         } else {
-                            sdrPtr[d]     = Float16(min(1.0, hr))
-                            sdrPtr[d + 1] = Float16(min(1.0, hg))
-                            sdrPtr[d + 2] = Float16(min(1.0, hb))
+                            sdrPtr[d]     = linearToP3Byte(hr)
+                            sdrPtr[d + 1] = linearToP3Byte(hg)
+                            sdrPtr[d + 2] = linearToP3Byte(hb)
                         }
-                        sdrPtr[d + 3] = Float16(1.0)
+                        sdrPtr[d + 3] = 255
                     }
+                }
+
+                if isEDR {
+                    hdrData?.withUnsafeMutableBytes { hdrRaw in
+                        let hdrPtr = hdrRaw.baseAddress?.assumingMemoryBound(to: Float16.self)
+                        processPixels(hdrPtr)
+                    }
+                } else {
+                    processPixels(nil)
                 }
             }
         }
 
-        let hdrCI = CIImage(
-            bitmapData: hdrData,
-            bytesPerRow: rowBytes,
-            size: CGSize(width: w, height: h),
-            format: .RGBAh,
-            colorSpace: extendedLinearP3
-        )
-        let sdrCI = CIImage(
-            bitmapData: sdrData,
-            bytesPerRow: rowBytes,
-            size: CGSize(width: w, height: h),
-            format: .RGBAh,
-            colorSpace: extendedLinearP3
-        )
+        let ctx = ciContext
+        defer { ctx.clearCaches() }
 
-        var finalSDRCI = sdrCI
-        var finalHDRCI = hdrCI
+        var gpsProps: [CFString: Any]? = nil
         if let loc = location {
             let lat = loc.coordinate.latitude
             let lon = loc.coordinate.longitude
@@ -443,47 +453,104 @@ enum HDRProcessor {
                 kCGImagePropertyGPSTimeStamp: timeFmt.string(from: loc.timestamp),
                 kCGImagePropertyGPSDateStamp: dateFmt.string(from: loc.timestamp)
             ]
-            let props: [CFString: Any] = [kCGImagePropertyGPSDictionary: gpsDict]
-            finalSDRCI = sdrCI.settingProperties(props)
-            finalHDRCI = hdrCI.settingProperties(props)
+            gpsProps = [kCGImagePropertyGPSDictionary: gpsDict]
         }
 
-        // Keep on-screen preview UIImages capped at 8K while JPEG saves the FULL 10K/12K/16K resolution!
-        let previewScale: CGFloat = (w > 8192) ? (8192.0 / CGFloat(w)) : 1.0
-        let previewSDRCI = (previewScale < 1.0) ? sdrCI.transformed(by: CGAffineTransform(scaleX: previewScale, y: previewScale)) : sdrCI
-        let previewHDRCI = (previewScale < 1.0) ? hdrCI.transformed(by: CGAffineTransform(scaleX: previewScale, y: previewScale)) : hdrCI
-        let previewRect = CGRect(x: 0, y: 0, width: Int(round(CGFloat(w) * previewScale)), height: Int(round(CGFloat(h) * previewScale)))
+        // Step 1: Encode full-resolution 8K–16K JPEG (+ Apple ISO HDR Gain Map) inside an autoreleasepool
+        // BEFORE allocating on-screen preview UIImages so peak RAM stays safely under iOS Jetsam limits.
+        let finalJPEG: Data? = autoreleasepool {
+            let sdrCI = CIImage(
+                bitmapData: sdrData,
+                bytesPerRow: sdrRowBytes,
+                size: CGSize(width: w, height: h),
+                format: .RGBA8,
+                colorSpace: displayP3
+            )
+            let finalSDRCI = gpsProps != nil ? sdrCI.settingProperties(gpsProps!) : sdrCI
 
-        guard let sdrCG = ciContext.createCGImage(previewSDRCI, from: previewRect, format: .RGBA8, colorSpace: displayP3) else {
-            return nil
-        }
-        let sdrUI = UIImage(cgImage: sdrCG)
-
-        let edrCG = ciContext.createCGImage(previewHDRCI, from: previewRect, format: .RGB10, colorSpace: hlg2100) ?? sdrCG
-        let edrUI = UIImage(cgImage: edrCG)
-
-        var jpegData: Data?
-        if buffer.isEDR {
-            if #available(iOS 18.0, *) {
-                jpegData = ciContext.jpegRepresentation(
+            var jpeg: Data? = nil
+            if isEDR, let hData = hdrData {
+                if #available(iOS 18.0, *) {
+                    let hdrCI = CIImage(
+                        bitmapData: hData,
+                        bytesPerRow: hdrRowBytes,
+                        size: CGSize(width: w, height: h),
+                        format: .RGBAh,
+                        colorSpace: extendedLinearP3
+                    )
+                    let finalHDRCI = gpsProps != nil ? hdrCI.settingProperties(gpsProps!) : hdrCI
+                    jpeg = ctx.jpegRepresentation(
+                        of: finalSDRCI,
+                        colorSpace: displayP3,
+                        options: [
+                            kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.94,
+                            CIImageRepresentationOption.hdrImage: finalHDRCI
+                        ]
+                    )
+                }
+            }
+            if jpeg == nil {
+                jpeg = ctx.jpegRepresentation(
                     of: finalSDRCI,
                     colorSpace: displayP3,
-                    options: [
-                        kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.94,
-                        CIImageRepresentationOption.hdrImage: finalHDRCI
-                    ]
+                    options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.94]
                 )
             }
+            return jpeg
         }
-        if jpegData == nil {
-            jpegData = ciContext.jpegRepresentation(
-                of: finalSDRCI,
-                colorSpace: displayP3,
-                options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.94]
+        guard let encodedJPEG = finalJPEG else { return nil }
+
+        // Step 2: Render crisp 4K (4096×2048) on-screen preview UIImages (4x less RAM than 8K previews)
+        // while the saved JPEG above preserves full 8K–16K native detail.
+        let previews: (UIImage, UIImage)? = autoreleasepool {
+            let maxPreviewW: CGFloat = 4096.0
+            let previewScale: CGFloat = (CGFloat(w) > maxPreviewW) ? (maxPreviewW / CGFloat(w)) : 1.0
+            let pw = max(1, Int(round(CGFloat(w) * previewScale)))
+            let ph = max(1, Int(round(CGFloat(h) * previewScale)))
+            let previewRect = CGRect(x: 0, y: 0, width: pw, height: ph)
+
+            let sdrCI = CIImage(
+                bitmapData: sdrData,
+                bytesPerRow: sdrRowBytes,
+                size: CGSize(width: w, height: h),
+                format: .RGBA8,
+                colorSpace: displayP3
             )
+            let previewSDRCI = (previewScale < 1.0)
+                ? sdrCI.transformed(by: CGAffineTransform(scaleX: previewScale, y: previewScale))
+                : sdrCI
+
+            guard let sdrCG = ctx.createCGImage(previewSDRCI, from: previewRect, format: .RGBA8, colorSpace: displayP3) else {
+                return nil
+            }
+            let sdrUI = UIImage(cgImage: sdrCG)
+
+            let edrUI: UIImage
+            if isEDR, let hData = hdrData {
+                let hdrCI = CIImage(
+                    bitmapData: hData,
+                    bytesPerRow: hdrRowBytes,
+                    size: CGSize(width: w, height: h),
+                    format: .RGBAh,
+                    colorSpace: extendedLinearP3
+                )
+                let previewHDRCI = (previewScale < 1.0)
+                    ? hdrCI.transformed(by: CGAffineTransform(scaleX: previewScale, y: previewScale))
+                    : hdrCI
+                let edrCG = ctx.createCGImage(previewHDRCI, from: previewRect, format: .RGB10, colorSpace: hlg2100) ?? sdrCG
+                edrUI = UIImage(cgImage: edrCG)
+            } else {
+                edrUI = sdrUI
+            }
+            return (sdrUI, edrUI)
         }
-        guard let finalJPEG = jpegData else { return nil }
-        return (sdrUI, edrUI, finalJPEG)
+
+        // Explicitly drop large raw buffers before returning
+        hdrData = nil
+        sdrData = Data()
+
+        guard let (sdrUI, edrUI) = previews else { return nil }
+        return (sdrUI, edrUI, encodedJPEG)
     }
 
     /// Fast SDR UIImage preview from an HDRBuffer (used for Raw Session thumbnails).

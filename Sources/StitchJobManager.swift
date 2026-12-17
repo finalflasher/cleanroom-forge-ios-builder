@@ -471,12 +471,25 @@ final class StitchJobManager: ObservableObject {
                             frameCount: item.frameCount,
                             resolutionLabel: resolution.rawValue,
                             summary: finished.diagnosticSummary,
-                            result: finished
+                            result: StitchedResult(
+                                sdrImage: finished.sdrImage,
+                                edrImage: finished.edrImage,
+                                hdrBuffer: nil,
+                                jpegDataWithGainMapAndGPano: Data(),
+                                savedItem: finished.savedItem,
+                                centerPitchRad: finished.centerPitchRad,
+                                bounds: finished.bounds,
+                                isPartialSphere: finished.isPartialSphere,
+                                isEDR: finished.isEDR,
+                                engine: finished.engine,
+                                elapsedSeconds: finished.elapsedSeconds,
+                                diagnosticSummary: finished.diagnosticSummary
+                            )
                         ),
                         at: 0
                     )
-                    if self.completedHistory.count > 12 {
-                        self.completedHistory = Array(self.completedHistory.prefix(12))
+                    if self.completedHistory.count > 3 {
+                        self.completedHistory = Array(self.completedHistory.prefix(3))
                     }
 
                     nextCallback?(finished)

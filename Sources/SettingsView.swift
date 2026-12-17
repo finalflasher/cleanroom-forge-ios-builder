@@ -4,8 +4,6 @@ import UserNotifications
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var settings = AppSettings.shared
-    @ObservedObject private var aiModels = AIModelManager.shared
-    @ObservedObject private var depthModels = DepthModelManager.shared
     @ObservedObject private var jobManager = StitchJobManager.shared
 
     @State private var rawCount: Int = 0
@@ -26,16 +24,13 @@ struct SettingsView: View {
                         sectionHeader("CAPTURE")
                         captureCard
 
-                        sectionHeader("DEPTH AI SEAM GUARD")
-                        depthAICard
-
                         sectionHeader("APPEARANCE")
                         appearanceCard
 
                         sectionHeader("MORE")
                         moreCard
 
-                        Text("SphereHDR v12.5.0")
+                        Text("SphereHDR v12.6.0")
                             .font(.system(size: 11 * tScale, weight: .medium))
                             .monospacedDigit()
                             .foregroundStyle(settings.secondaryText.opacity(0.55))
@@ -56,8 +51,6 @@ struct SettingsView: View {
             }
             .onAppear {
                 refreshRawStats()
-                depthModels.refreshInstalledState()
-                aiModels.refreshInstalledState()
                 if settings.backgroundProcessing {
                     UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
                 }
@@ -127,11 +120,6 @@ struct SettingsView: View {
                 }
             }
             .padding(14 * uScale)
-
-            if settings.engine == .superPointLightGlue {
-                Divider().overlay(settings.dividerColor)
-                lightGlueModelRow
-            }
 
             Divider().overlay(settings.dividerColor)
             overlapDotsRow
@@ -239,136 +227,7 @@ struct SettingsView: View {
         .padding(14 * uScale)
     }
 
-    private var lightGlueModelRow: some View {
-        VStack(alignment: .leading, spacing: 8 * uScale) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("SuperPoint + LightGlue AI")
-                        .font(.system(size: 13 * tScale, weight: .semibold))
-                        .foregroundStyle(settings.primaryText)
-                    Text(aiModels.errorMessage ?? aiModels.statusMessage)
-                        .font(.system(size: 11 * tScale))
-                        .foregroundStyle(aiModels.errorMessage != nil ? Color.red : settings.secondaryText)
-                }
-                Spacer()
-                if aiModels.isDownloading {
-                    Button { aiModels.cancelDownload() } label: {
-                        Text("Cancel")
-                            .font(.system(size: 11.5 * tScale, weight: .bold))
-                            .foregroundStyle(.red)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5)
-                            .background(Color.red.opacity(0.14), in: Capsule())
-                    }
-                } else if aiModels.isCompiling {
-                    ProgressView().controlSize(.small)
-                } else if aiModels.isInstalled {
-                    Button { aiModels.deleteModels() } label: {
-                        Text("Delete")
-                            .font(.system(size: 11.5 * tScale, weight: .bold))
-                            .foregroundStyle(.red)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5)
-                            .background(Color.red.opacity(0.14), in: Capsule())
-                    }
-                } else {
-                    Button { aiModels.startDownload() } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.down.circle.fill")
-                                .font(.system(size: 11 * tScale))
-                            Text("Download")
-                                .font(.system(size: 11.5 * tScale, weight: .bold))
-                        }
-                        .foregroundStyle(settings.accentForeground)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(settings.accentColor, in: Capsule())
-                    }
-                }
-            }
-            if aiModels.isDownloading {
-                ProgressView(value: aiModels.downloadProgress)
-                    .tint(settings.accentColor)
-            }
-        }
-        .padding(.horizontal, 14 * uScale)
-        .padding(.vertical, 11 * uScale)
-    }
-
-    // MARK: - 2. Depth Anything V2 CoreML AI Card
-    private var depthAICard: some View {
-        VStack(alignment: .leading, spacing: 10 * uScale) {
-            Toggle(isOn: $settings.depthAIEnabled) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Depth Anything V2 AI")
-                        .font(.system(size: 14 * tScale, weight: .semibold))
-                        .foregroundStyle(settings.primaryText)
-                    Text("Protects close objects (laptop, furniture) from seam splits without wobbling lines")
-                        .font(.system(size: 11.5 * tScale))
-                        .foregroundStyle(settings.secondaryText)
-                }
-            }
-            .tint(settings.toggleTintColor)
-
-            Divider().overlay(settings.dividerColor)
-
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(depthModels.isInstalled ? "CoreML Model Ready" : "On-Device Model (~44 MB)")
-                        .font(.system(size: 12.5 * tScale, weight: .semibold))
-                        .foregroundStyle(settings.primaryText)
-                    Text(depthModels.errorMessage ?? depthModels.statusMessage)
-                        .font(.system(size: 11 * tScale))
-                        .foregroundStyle(depthModels.errorMessage != nil ? Color.red : settings.secondaryText)
-                }
-                Spacer()
-                if depthModels.isDownloading {
-                    Button { depthModels.cancelDownload() } label: {
-                        Text("Cancel")
-                            .font(.system(size: 11.5 * tScale, weight: .bold))
-                            .foregroundStyle(.red)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5)
-                            .background(Color.red.opacity(0.14), in: Capsule())
-                    }
-                } else if depthModels.isCompiling {
-                    ProgressView().controlSize(.small)
-                } else if depthModels.isInstalled {
-                    Button { depthModels.deleteModel() } label: {
-                        Text("Delete")
-                            .font(.system(size: 11.5 * tScale, weight: .bold))
-                            .foregroundStyle(.red)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5)
-                            .background(Color.red.opacity(0.14), in: Capsule())
-                    }
-                } else {
-                    Button { depthModels.startDownload() } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.down.circle.fill")
-                                .font(.system(size: 11 * tScale))
-                            Text("Download")
-                                .font(.system(size: 11.5 * tScale, weight: .bold))
-                        }
-                        .foregroundStyle(settings.accentForeground)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(settings.accentColor, in: Capsule())
-                    }
-                }
-            }
-
-            if depthModels.isDownloading {
-                ProgressView(value: depthModels.downloadProgress)
-                    .tint(settings.accentColor)
-            }
-        }
-        .padding(14 * uScale)
-        .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.75))
-    }
-
-    // MARK: - 3. Appearance Card
+    // MARK: - 2. Appearance Card
     private var appearanceCard: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {

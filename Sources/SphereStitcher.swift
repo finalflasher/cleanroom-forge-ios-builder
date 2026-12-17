@@ -98,14 +98,12 @@ enum SphereStitcher {
     ) async -> StitchedResult? {
             let startTime = Date()
             let isEDR = shots.contains(where: { $0.hdrBuffer.isEDR })
-            let useDepthAI = AppSettings.shared.depthAIEnabled && DepthAnythingV2Runner.isReady
             StitchDebugLog.shared.beginRun(
                 engine: engine,
                 frameCount: shots.count,
                 width: outputWidth,
                 height: outputHeight,
-                density: AppSettings.shared.targetDensity,
-                depthAIActive: useDepthAI
+                density: AppSettings.shared.targetDensity
             )
 
             await MainActor.run { progress(0.06, "Preparing \(shots.count) frames…") }
@@ -137,22 +135,7 @@ enum SphereStitcher {
             var visionData: Data? = nil
             let visionW: Int32 = 480
             let visionH: Int32 = 640
-            if engine == .superPointLightGlue {
-                if SuperPointLightGlueAligner.isModelReady {
-                    await MainActor.run { progress(0.10, "SuperPoint + LightGlue CoreML…") }
-                    if let computed = SuperPointLightGlueAligner.computePairwiseHomographies(shots: shots), !computed.isEmpty {
-                        visionData = computed
-                    }
-                } else {
-                    await MainActor.run { progress(0.10, "Vision AI fallback (LightGlue not downloaded)…") }
-                    let computed = VisionAIAligner.computePairwiseHomographies(
-                        shots: shots,
-                        workWidth: Int(visionW),
-                        workHeight: Int(visionH)
-                    )
-                    if !computed.isEmpty { visionData = computed }
-                }
-            } else if engine == .visionAIHybrid {
+            if engine == .visionAIHybrid {
                 await MainActor.run { progress(0.10, "Vision AI neural alignment…") }
                 let computed = VisionAIAligner.computePairwiseHomographies(
                     shots: shots,
@@ -161,23 +144,7 @@ enum SphereStitcher {
                 )
                 if !computed.isEmpty { visionData = computed }
             }
-
-            var depthMaps: [Data]? = nil
-            let depthW: Int32 = 256
-            let depthH: Int32 = 192
-            if useDepthAI {
-                await MainActor.run { progress(0.14, "Depth Anything V2 AI seam map…") }
-                let intWidths = widths.map { $0.intValue }
-                let intHeights = heights.map { $0.intValue }
-                depthMaps = DepthAnythingV2Runner.computeDepthMaps(
-                    rgbaFrames: rgbaFrames,
-                    widths: intWidths,
-                    heights: intHeights,
-                    outDepthWidth: Int(depthW),
-                    outDepthHeight: Int(depthH)
-                )
-            }
-            StitchDebugLog.shared.log("Alignment pairs bytes: \(visionData?.count ?? 0) | Depth maps: \(depthMaps?.count ?? 0)")
+            StitchDebugLog.shared.log("Alignment pairs bytes: \(visionData?.count ?? 0)")
 
             var panoW: Int32 = 0
             var panoH: Int32 = 0
@@ -186,7 +153,7 @@ enum SphereStitcher {
             var roiY: Int32 = 0
             var statusCode: Int32 = -1
 
-            guard let panoRGBA = OpenCVStitchBridge.stitchAutoPanorama(
+            var panoRGBAOpt: Data? = OpenCVStitchBridge.stitchAutoPanorama(
                 withRGBAFrames: rgbaFrames,
                 widths: widths,
                 heights: heights,
@@ -195,9 +162,9 @@ enum SphereStitcher {
                 visionHomographiesData: visionData,
                 visionWorkWidth: visionW,
                 visionWorkHeight: visionH,
-                depthMaps: depthMaps,
-                depthWidth: depthW,
-                depthHeight: depthH,
+                depthMaps: nil,
+                depthWidth: 0,
+                depthHeight: 0,
                 targetOutputWidth: Int32(outputWidth),
                 outWidth: &panoW,
                 outHeight: &panoH,
@@ -211,7 +178,8 @@ enum SphereStitcher {
                         progress(mapped, stage)
                     }
                 }
-            ), panoW > 32, panoH > 32 else {
+            )
+            guard panoRGBAOpt != nil, panoW > 32, panoH > 32 else {
                 let reason: String
                 switch statusCode {
                 case 1: reason = "Needs more overlap between frames (OpenCV code 1)."
@@ -250,7 +218,7 @@ enum SphereStitcher {
                 let fRoiX = Float(roiX)
                 let fRoiY = Float(roiY)
 
-                panoRGBA.withUnsafeBytes { (rawPtr: UnsafeRawBufferPointer) -> Void in
+                panoRGBAOpt!.withUnsafeBytes { (rawPtr: UnsafeRawBufferPointer) -> Void in
                     let bytes = rawPtr.bindMemory(to: UInt8.self)
                     @inline(__always)
                     func sampleBilinear(_ sx: Float, _ sy: Float) -> (Float, Float, Float, Float) {
@@ -333,7 +301,7 @@ enum SphereStitcher {
                 minValidX = offX; maxValidX = min(outW - 1, offX + dstW - 1)
                 minValidY = offY; maxValidY = min(outH - 1, offY + dstH - 1)
 
-                panoRGBA.withUnsafeBytes { (rawPtr: UnsafeRawBufferPointer) -> Void in
+                panoRGBAOpt!.withUnsafeBytes { (rawPtr: UnsafeRawBufferPointer) -> Void in
                     let bytes = rawPtr.bindMemory(to: UInt8.self)
                     for dy in 0..<dstH {
                         let sy = (Float(dy) + 0.5) * Float(ph) / Float(dstH) - 0.5
@@ -388,6 +356,9 @@ enum SphereStitcher {
                 }
             }
 
+            // Free stitched OpenCV RGBA buffer immediately (~128–250 MB) BEFORE pole-capping & EDR export!
+            panoRGBAOpt = nil
+
             // On-Device Sky / Ceiling & Floor Polar Auto-Cap:
             // Smoothly synthesizes natural radial polar gradients from the valid horizon/edge pixels
             // so zenith & nadir never show harsh black holes in 360° or Tiny Planet mode!
@@ -402,6 +373,9 @@ enum SphereStitcher {
                     linearRGB[o + 2] = 0.011
                 }
             }
+
+            // Free validMask (~33–134 MB) BEFORE EDR Gain-Map export!
+            validMask.removeAll(keepingCapacity: false)
 
             let bounds = CaptureBounds(
                 minX: minValidX <= maxValidX ? minValidX : 0,
@@ -421,10 +395,18 @@ enum SphereStitcher {
             let centerPitch = simd_length(centroid) > 0.05 ? asin(max(-1.0, min(1.0, simd_normalize(centroid).z))) : 0.0
 
             await MainActor.run { progress(0.94, "Encoding Apple EDR Gain Map & GPS…") }
-            let finalHDR = HDRBuffer(width: outW, height: outH, rgb: linearRGB, isEDR: isEDR)
-            guard let bundle = HDRProcessor.exportHDRBundle(from: finalHDR, location: effectiveLocation) else {
+            var finalHDR: HDRBuffer? = HDRBuffer(width: outW, height: outH, rgb: linearRGB, isEDR: isEDR)
+            linearRGB.removeAll(keepingCapacity: false)
+            guard let hdrRef = finalHDR,
+                  let bundle = HDRProcessor.exportHDRBundle(from: hdrRef, location: effectiveLocation) else {
+                finalHDR = nil
                 lastErrorMessage = "Failed to encode Apple EDR Gain Map."
+                StitchDebugLog.shared.finishRun(success: false, summary: "EDR Gain Map encoding failed")
                 return nil
+            }
+            // Drop massive 402MB–1.6GB linear float buffer immediately after export unless needed for partial-sphere flat crop
+            if enableAutoCap || outW > 8192 {
+                finalHDR = nil
             }
 
             let gpanoJPEG = GPanoMetadataWriter.embedGPanoXMP(
