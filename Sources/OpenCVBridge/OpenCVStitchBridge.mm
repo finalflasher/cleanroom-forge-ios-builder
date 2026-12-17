@@ -6,12 +6,7 @@
 #import <opencv2/photo.hpp>
 #import <opencv2/features2d.hpp>
 #import <opencv2/calib3d.hpp>
-#if __has_include(<opencv2/video/tracking.hpp>)
-#import <opencv2/video/tracking.hpp>
-#define SPHEREHDR_HAS_DIS_OPTICAL_FLOW 1
-#else
-#define SPHEREHDR_HAS_DIS_OPTICAL_FLOW 0
-#endif
+// v12.5.0: Zero-wobble pipeline (no pixel-bending optical flow; uses Edge-Barrier + Depth Anything V2 GraphCut)
 #import <opencv2/stitching.hpp>
 #import <opencv2/stitching/detail/matchers.hpp>
 #import <opencv2/stitching/detail/motion_estimators.hpp>
@@ -317,6 +312,7 @@ bool runGyroStabilizedDetailStitch(
     const std::vector<VisionPairH> &visionPairs,
     int visionW,
     int visionH,
+    const std::vector<cv::Mat> &depthMapsU8,
     int targetOutputWidth,
     cv::Mat &outPanoBGR,
     cv::Mat &outValidMask,
@@ -379,6 +375,37 @@ bool runGyroStabilizedDetailStitch(
         clahe->apply(grayWork, claheWork);
         cv::detail::computeImageFeatures(finder, claheWork, features[i]);
         features[i].img_idx = i;
+
+        // Depth-Aware Background Lock: filter extreme close-foreground keypoints (e.g. laptop 40cm away)
+        // so close-range parallax cannot pull room walls/AC/TV out of rigid alignment.
+        if (i < (int)depthMapsU8.size() && !depthMapsU8[i].empty() && features[i].keypoints.size() > 320) {
+            try {
+                cv::Mat dWork;
+                cv::resize(depthMapsU8[i], dWork, claheWork.size(), 0, 0, cv::INTER_LINEAR);
+                std::vector<cv::KeyPoint> bgKps;
+                cv::Mat bgDesc;
+                bgKps.reserve(features[i].keypoints.size());
+                cv::Mat descMat = features[i].descriptors.getMat(cv::ACCESS_READ);
+                std::vector<int> keepIdx;
+                keepIdx.reserve(features[i].keypoints.size());
+                for (int k = 0; k < (int)features[i].keypoints.size(); k++) {
+                    int kx = std::max(0, std::min(dWork.cols - 1, (int)std::round(features[i].keypoints[k].pt.x)));
+                    int ky = std::max(0, std::min(dWork.rows - 1, (int)std::round(features[i].keypoints[k].pt.y)));
+                    if (dWork.at<uchar>(ky, kx) < 212) {
+                        keepIdx.push_back(k);
+                    }
+                }
+                if ((int)keepIdx.size() >= 260 && keepIdx.size() < features[i].keypoints.size()) {
+                    bgDesc.create((int)keepIdx.size(), descMat.cols, descMat.type());
+                    for (int r = 0; r < (int)keepIdx.size(); r++) {
+                        bgKps.push_back(features[i].keypoints[keepIdx[r]]);
+                        descMat.row(keepIdx[r]).copyTo(bgDesc.row(r));
+                    }
+                    features[i].keypoints = std::move(bgKps);
+                    bgDesc.copyTo(features[i].descriptors);
+                }
+            } catch (...) {}
+        }
 
         cv::resize(fullImgs[i], seamImgs[i], cv::Size(), seamScale, seamScale, cv::INTER_LINEAR_EXACT);
     }
@@ -678,9 +705,61 @@ bool runGyroStabilizedDetailStitch(
         // Fallback safely to unmodified masksWarped if center-bias encounters an edge case
     }
 
+    // Build Edge-Barrier + Depth-Aware Seam Guide (ONLY guides GraphCut seam placement; final pixels remain untouched!)
+    std::vector<cv::UMat> seamGuideF(nUsed);
+    const bool hasDepthMaps = ((int)depthMapsU8.size() == numImages);
+    for (int i = 0; i < nUsed; i++) {
+        try {
+            cv::Mat imgF = imagesWarpedF[i].getMat(cv::ACCESS_READ).clone();
+            cv::Mat grayF, gx, gy, gradMag;
+            cv::cvtColor(imgF, grayF, cv::COLOR_BGR2GRAY);
+            cv::Sobel(grayF, gx, CV_32F, 1, 0, 3);
+            cv::Sobel(grayF, gy, CV_32F, 0, 1, 3);
+            cv::magnitude(gx, gy, gradMag);
+
+            // Amplify sharp straight structural edges (laptop bezels, TV frames, AC edges, ceiling coves)
+            // so GraphCut pays a steep gradient penalty to cross them and routes seams through flat walls instead.
+            cv::Mat edgeBoost;
+            cv::threshold(gradMag, edgeBoost, 28.0, 140.0, cv::THRESH_TOZERO);
+            cv::min(edgeBoost, 140.0f, edgeBoost);
+            cv::GaussianBlur(edgeBoost, edgeBoost, cv::Size(5, 5), 1.2);
+
+            // If Depth Anything V2 maps are available, also add a strong foreground-object & depth-boundary barrier!
+            if (hasDepthMaps && i < (int)depthMapsU8.size() && !depthMapsU8[i].empty()) {
+                cv::Mat dSeam, dWarped;
+                cv::resize(depthMapsU8[i], dSeam, usedSeamImgs[i].size(), 0, 0, cv::INTER_LINEAR);
+                cv::Mat_<float> K;
+                cameras[i].K().convertTo(K, CV_32F);
+                K(0, 0) *= seamWorkAspect; K(0, 2) *= seamWorkAspect;
+                K(1, 1) *= seamWorkAspect; K(1, 2) *= seamWorkAspect;
+                warper->warp(dSeam, K, cameras[i].R, cv::INTER_LINEAR, cv::BORDER_REPLICATE, dWarped);
+                if (dWarped.size() == grayF.size()) {
+                    cv::Mat dF, dgx, dgy, dGrad;
+                    dWarped.convertTo(dF, CV_32F);
+                    cv::Sobel(dF, dgx, CV_32F, 1, 0, 3);
+                    cv::Sobel(dF, dgy, CV_32F, 0, 1, 3);
+                    cv::magnitude(dgx, dgy, dGrad);
+                    cv::min(dGrad * 1.4f, 160.0f, dGrad);
+                    edgeBoost += dGrad;
+                }
+            }
+
+            std::vector<cv::Mat> ch;
+            cv::split(imgF, ch);
+            for (int c = 0; c < 3; c++) {
+                ch[c] = ch[c] + edgeBoost * 0.45f;
+            }
+            cv::merge(ch, imgF);
+            imgF.copyTo(seamGuideF[i]);
+        } catch (...) {
+            seamGuideF[i] = imagesWarpedF[i];
+        }
+    }
+
     cv::Ptr<cv::detail::SeamFinder> seamFinder =
         cv::makePtr<cv::detail::GraphCutSeamFinder>(cv::detail::GraphCutSeamFinderBase::COST_COLOR_GRAD);
-    seamFinder->find(imagesWarpedF, corners, masksWarped);
+    seamFinder->find(seamGuideF, corners, masksWarped);
+    seamGuideF.clear();
 
     imagesWarped.clear();
     imagesWarpedF.clear();
@@ -737,25 +816,6 @@ bool runGyroStabilizedDetailStitch(
     cv::Mat unionCoverage = cv::Mat::zeros(dstRoi.size(), CV_8U);
     cv::Mat dilatedMask, seamMask, maskWarped, imgWarped, imgWarpedS;
 
-#if SPHEREHDR_HAS_DIS_OPTICAL_FLOW
-    // Low-res (0.25x) running canvas for valid-overlap-only damped parallax micro-snap (±12px, strictly interior)
-    const double snapScale = 0.25;
-    const int snapW = std::max(16, (int)std::round(dstRoi.width * snapScale));
-    const int snapH = std::max(16, (int)std::round(dstRoi.height * snapScale));
-    const bool enableMicroSnap = (snapW <= 4500 && snapH <= 2600);
-    cv::Mat runningSnapGray, runningSnapMask;
-    cv::Ptr<cv::DISOpticalFlow> disFlow;
-    cv::Mat snapErodeKernel;
-    if (enableMicroSnap) {
-        runningSnapGray = cv::Mat::zeros(snapH, snapW, CV_8U);
-        runningSnapMask = cv::Mat::zeros(snapH, snapW, CV_8U);
-        disFlow = cv::DISOpticalFlow::create(cv::DISOpticalFlow::PRESET_MEDIUM);
-        disFlow->setFinestScale(1);
-        // 5px at 0.25x = 20px full-res interior safety margin (zero black-border cliffs!)
-        snapErodeKernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(11, 11));
-    }
-#endif
-
     for (int i = 0; i < nUsed; i++) {
         cv::Mat img;
         if (std::abs(composeScale - 1.0) > 1e-3) {
@@ -780,112 +840,6 @@ bool runGyroStabilizedDetailStitch(
             cv::Rect srcRect(validRect.x - relTL.x, validRect.y - relTL.y, validRect.width, validRect.height);
             cv::bitwise_or(unionCoverage(validRect), maskWarped(srcRect), unionCoverage(validRect));
         }
-
-#if SPHEREHDR_HAS_DIS_OPTICAL_FLOW
-        if (enableMicroSnap && imgWarped.cols >= 64 && imgWarped.rows >= 64) {
-            try {
-                int sx = (int)std::round(relTL.x * snapScale);
-                int sy = (int)std::round(relTL.y * snapScale);
-                int sw = std::max(4, (int)std::round(imgWarped.cols * snapScale));
-                int sh = std::max(4, (int)std::round(imgWarped.rows * snapScale));
-
-                cv::Mat frameSmallBGR, frameSmallGray, frameSmallMask;
-                cv::resize(imgWarped, frameSmallBGR, cv::Size(sw, sh), 0, 0, cv::INTER_AREA);
-                cv::cvtColor(frameSmallBGR, frameSmallGray, cv::COLOR_BGR2GRAY);
-                cv::resize(maskWarped, frameSmallMask, cv::Size(sw, sh), 0, 0, cv::INTER_NEAREST);
-
-                cv::Rect canvasRect = cv::Rect(sx, sy, sw, sh) & cv::Rect(0, 0, snapW, snapH);
-                if (i > 0 && canvasRect.width >= 32 && canvasRect.height >= 32) {
-                    cv::Rect localRect(canvasRect.x - sx, canvasRect.y - sy, canvasRect.width, canvasRect.height);
-                    // Clone to 100% contiguous CV_8UC1 buffers (DISOpticalFlow requires continuous mats!)
-                    cv::Mat refContig = runningSnapGray(canvasRect).clone();
-                    cv::Mat refMask = runningSnapMask(canvasRect).clone();
-                    cv::Mat curContig = frameSmallGray(localRect).clone();
-                    cv::Mat curMask = frameSmallMask(localRect).clone();
-
-                    cv::Mat overlapMask;
-                    cv::bitwise_and(refMask, curMask, overlapMask);
-                    cv::Mat safeInterior;
-                    cv::erode(overlapMask, safeInterior, snapErodeKernel);
-
-                    if (cv::countNonZero(safeInterior) >= 350) {
-                        cv::Mat curClean = refContig.clone();
-                        curContig.copyTo(curClean, overlapMask);
-
-                        cv::Mat flowSmall;
-                        disFlow->calc(refContig, curClean, flowSmall);
-
-                        if (!flowSmall.empty() && flowSmall.size() == refContig.size() && flowSmall.type() == CV_32FC2) {
-                            cv::Mat distF;
-                            cv::distanceTransform(safeInterior, distF, cv::DIST_L2, 3);
-                            cv::Mat weightF = cv::min(distF / 8.0f, 1.0f);
-
-                            cv::Mat flowCh[2];
-                            cv::split(flowSmall, flowCh);
-                            const float maxShiftSmall = 3.0f; // ±3.0px at 0.25x = ±12.0px full-res clamp
-                            cv::max(flowCh[0], -maxShiftSmall, flowCh[0]);
-                            cv::min(flowCh[0],  maxShiftSmall, flowCh[0]);
-                            cv::max(flowCh[1], -maxShiftSmall, flowCh[1]);
-                            cv::min(flowCh[1],  maxShiftSmall, flowCh[1]);
-
-                            flowCh[0] = flowCh[0].mul(weightF);
-                            flowCh[1] = flowCh[1].mul(weightF);
-
-                            cv::GaussianBlur(flowCh[0], flowCh[0], cv::Size(0, 0), 6.5);
-                            cv::GaussianBlur(flowCh[1], flowCh[1], cv::Size(0, 0), 6.5);
-                            flowCh[0] = flowCh[0].mul(weightF);
-                            flowCh[1] = flowCh[1].mul(weightF);
-
-                            cv::Mat fullDxSmall = cv::Mat::zeros(sh, sw, CV_32F);
-                            cv::Mat fullDySmall = cv::Mat::zeros(sh, sw, CV_32F);
-                            flowCh[0].copyTo(fullDxSmall(localRect));
-                            flowCh[1].copyTo(fullDySmall(localRect));
-
-                            double maxAbsDx = 0, maxAbsDy = 0;
-                            cv::minMaxLoc(cv::abs(fullDxSmall), nullptr, &maxAbsDx);
-                            cv::minMaxLoc(cv::abs(fullDySmall), nullptr, &maxAbsDy);
-
-                            if (maxAbsDx > 0.15 || maxAbsDy > 0.15) {
-                                cv::Mat dxFull, dyFull;
-                                cv::resize(fullDxSmall, dxFull, imgWarped.size(), 0, 0, cv::INTER_LINEAR);
-                                cv::resize(fullDySmall, dyFull, imgWarped.size(), 0, 0, cv::INTER_LINEAR);
-                                dxFull *= (float)(imgWarped.cols / (double)sw);
-                                dyFull *= (float)(imgWarped.rows / (double)sh);
-
-                                cv::Mat mapX(imgWarped.size(), CV_32F), mapY(imgWarped.size(), CV_32F);
-                                for (int y = 0; y < imgWarped.rows; y++) {
-                                    float *mx = mapX.ptr<float>(y);
-                                    float *my = mapY.ptr<float>(y);
-                                    const float *dx = dxFull.ptr<float>(y);
-                                    const float *dy = dyFull.ptr<float>(y);
-                                    for (int x = 0; x < imgWarped.cols; x++) {
-                                        mx[x] = (float)x + dx[x];
-                                        my[x] = (float)y + dy[x];
-                                    }
-                                }
-                                cv::Mat snapped;
-                                cv::remap(imgWarped, snapped, mapX, mapY, cv::INTER_LINEAR, cv::BORDER_REPLICATE);
-                                snapped.copyTo(imgWarped, maskWarped);
-
-                                cv::resize(imgWarped, frameSmallBGR, cv::Size(sw, sh), 0, 0, cv::INTER_AREA);
-                                cv::cvtColor(frameSmallBGR, frameSmallGray, cv::COLOR_BGR2GRAY);
-                            }
-                        }
-                    }
-                }
-
-                if (canvasRect.width > 0 && canvasRect.height > 0) {
-                    cv::Rect localRect(canvasRect.x - sx, canvasRect.y - sy, canvasRect.width, canvasRect.height);
-                    cv::Mat curMask = frameSmallMask(localRect);
-                    cv::Mat newOnly = (curMask > 0) & (runningSnapMask(canvasRect) == 0);
-                    frameSmallGray(localRect).copyTo(runningSnapGray(canvasRect), newOnly);
-                    cv::bitwise_or(runningSnapMask(canvasRect), curMask, runningSnapMask(canvasRect));
-                }
-            } catch (...) {
-                // Never abort a stitch if optional parallax micro-snap fails on a frame
-            }
-        }
-#endif
 
         imgWarped.convertTo(imgWarpedS, CV_16S);
         cv::dilate(masksWarped[i], dilatedMask, dilateKernel);
@@ -939,6 +893,9 @@ bool runGyroStabilizedDetailStitch(
                                visionHomographiesData:(nullable NSData *)visionHomographiesData
                                       visionWorkWidth:(int)visionWorkWidth
                                      visionWorkHeight:(int)visionWorkHeight
+                                            depthMaps:(nullable NSArray<NSData *> *)depthMaps
+                                           depthWidth:(int)depthWidth
+                                          depthHeight:(int)depthHeight
                                     targetOutputWidth:(int)targetOutputWidth
                                              outWidth:(int *)outWidth
                                             outHeight:(int *)outHeight
@@ -1018,6 +975,21 @@ bool runGyroStabilizedDetailStitch(
             }
         }
 
+        std::vector<cv::Mat> depthMapsU8;
+        if (depthMaps && depthMaps.count == imgs.size() && depthWidth > 8 && depthHeight > 8) {
+            depthMapsU8.reserve(imgs.size());
+            size_t expectedLen = (size_t)depthWidth * (size_t)depthHeight;
+            for (NSUInteger i = 0; i < depthMaps.count; i++) {
+                NSData *dm = depthMaps[i];
+                if (dm.length >= expectedLen) {
+                    cv::Mat m(depthHeight, depthWidth, CV_8U, (void *)dm.bytes);
+                    depthMapsU8.push_back(m.clone());
+                } else {
+                    depthMapsU8.push_back(cv::Mat());
+                }
+            }
+        }
+
         cv::Mat panoBGR, panoMask;
         float warpedScale = 0.0f;
         int roiX = 0;
@@ -1025,7 +997,7 @@ bool runGyroStabilizedDetailStitch(
         int statusCode = -1;
 
         bool ok = runGyroStabilizedDetailStitch(
-            imgs, gyros, fovs, visionPairs, visionWorkWidth, visionWorkHeight, targetOutputWidth,
+            imgs, gyros, fovs, visionPairs, visionWorkWidth, visionWorkHeight, depthMapsU8, targetOutputWidth,
             panoBGR, panoMask, warpedScale, roiX, roiY, statusCode, progressBlock
         );
 

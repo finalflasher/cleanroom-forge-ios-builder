@@ -313,6 +313,7 @@ struct CaptureView: View {
         .sheet(isPresented: $showQueueSheet) {
             StitchQueueSheet()
         }
+        .fontDesign(settings.fontStyle.design)
     }
 
     // MARK: - Autonomous / Hybrid / Manual Camera Brain Badge
@@ -677,185 +678,93 @@ struct CaptureView: View {
     }
 
     private var topGlassBar: some View {
-        let s = CGFloat(max(0.8, min(2.0, settings.controlBarScale * settings.uiScale)))
-        let ts = CGFloat(max(0.8, min(1.4, settings.uiTextScale)))
-        let isTwoRow = s > 1.35
-        let textSize = (isTwoRow ? (13.0 + (s - 1.35) * 2.5) : (11.5 * s)) * ts
-        let iconSize = (isTwoRow ? (13.5 + (s - 1.35) * 2.5) : (12.0 * s)) * ts
-        let padV = isTwoRow ? (8.0 + (s - 1.35) * 4.5) : (7.0 * s)
+        let ts = CGFloat(max(0.85, min(1.25, settings.uiTextScale)))
+        let textSize = 12.5 * ts
+        let iconSize = 14.0 * ts
 
-        return Group {
-            if isTwoRow {
-                VStack(spacing: 0) {
-                    HStack(spacing: 0) {
-                        Button {
-                            let all = HDRMode.allCases
-                            if let idx = all.firstIndex(of: hdrMode) {
-                                hdrMode = all[(idx + 1) % all.count]
-                                settings.enableHDR = (hdrMode != .standard)
-                                showToast("\(hdrMode.rawValue) · \(hdrMode.subtitle)")
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Circle()
-                                    .fill(hdrMode == .standard ? settings.secondaryText.opacity(0.4) : accentGold)
-                                    .frame(width: 7, height: 7)
-                                Text(hdrMode.rawValue)
-                                    .font(.system(size: textSize, weight: .bold))
-                                    .foregroundStyle(hdrMode == .standard ? settings.secondaryText : settings.primaryText)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, padV)
-                        }
-
-                        Divider().frame(height: textSize + 6).overlay(settings.dividerColor)
-
-                        Button {
-                            cycleResolution()
-                        } label: {
-                            Text(activeResolution.rawValue)
-                                .font(.system(size: textSize, weight: .bold).monospacedDigit())
-                                .foregroundStyle(activeResolution.width >= 8192 ? accentGold : settings.primaryText)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, padV)
-                        }
-
-                        Divider().frame(height: textSize + 6).overlay(settings.dividerColor)
-
-                        Button {
-                            autoLockExposure.toggle()
-                            if !autoLockExposure {
-                                camera.setExposureAndWBLock(false)
-                            } else if !shots.isEmpty {
-                                camera.setExposureAndWBLock(true)
-                            }
-                            if settings.cameraBrainMode == .autonomous { promoteToHybridIfAutonomous("Lock Light") } else { showToast(autoLockExposure ? "Light Locked" : "Auto Light") }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: autoLockExposure ? "lock.fill" : "lock.open")
-                                    .font(.system(size: iconSize, weight: .semibold))
-                                Text(autoLockExposure ? "Lock Light" : "Auto Light")
-                                    .font(.system(size: max(11, textSize - 2), weight: .semibold))
-                            }
-                            .foregroundStyle(autoLockExposure ? accentGold : settings.secondaryText)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, padV)
-                        }
-                    }
-
-                    Divider().overlay(settings.dividerColor)
-
-                    HStack(spacing: 0) {
-
-                        Button {
-                            resetSession()
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "scope")
-                                    .font(.system(size: iconSize, weight: .semibold))
-                                Text("Recenter")
-                                    .font(.system(size: max(11, textSize - 2), weight: .semibold))
-                            }
-                            .foregroundStyle(settings.primaryText)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, max(7, padV - 2))
-                        }
-
-                        Divider().frame(height: iconSize + 4).overlay(settings.dividerColor)
-
-                        Button {
-                            showSettings = true
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "gearshape.fill")
-                                    .font(.system(size: iconSize, weight: .semibold))
-                                Text("Settings")
-                                    .font(.system(size: max(11, textSize - 2), weight: .semibold))
-                            }
-                            .foregroundStyle(accentGold)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, max(7, padV - 2))
-                        }
-                    }
+        return HStack(spacing: 0) {
+            Button {
+                let all = HDRMode.allCases
+                if let idx = all.firstIndex(of: hdrMode) {
+                    hdrMode = all[(idx + 1) % all.count]
+                    settings.enableHDR = (hdrMode != .standard)
+                    showToast("\(hdrMode.rawValue) · \(hdrMode.subtitle)")
                 }
-                .background(settings.hudGlassBackground, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.95))
-            } else {
-                HStack(spacing: 0) {
-                    Button {
-                        let all = HDRMode.allCases
-                        if let idx = all.firstIndex(of: hdrMode) {
-                            hdrMode = all[(idx + 1) % all.count]
-                            settings.enableHDR = (hdrMode != .standard)
-                            showToast("\(hdrMode.rawValue) · \(hdrMode.subtitle)")
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(hdrMode == .standard ? settings.secondaryText.opacity(0.4) : accentGold)
-                                .frame(width: 5.5 * s, height: 5.5 * s)
-                            Text(hdrMode.rawValue)
-                                .font(.system(size: textSize, weight: .semibold))
-                                .foregroundStyle(hdrMode == .standard ? settings.secondaryText : settings.primaryText)
-                        }
-                        .padding(.horizontal, 10 * s)
-                        .padding(.vertical, padV)
-                    }
-
-                    Divider().frame(height: 13 * s).overlay(settings.dividerColor)
-
-                    Button {
-                        cycleResolution()
-                    } label: {
-                        Text(activeResolution.rawValue)
-                            .font(.system(size: textSize, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(activeResolution.width >= 8192 ? accentGold : settings.primaryText)
-                            .padding(.horizontal, 9 * s)
-                            .padding(.vertical, padV)
-                    }
-
-                    // FPS is managed automatically for sharpest preview without duplicating AUTO on HUD
-
-                    Spacer()
-
-                    Button {
-                        autoLockExposure.toggle()
-                        if !autoLockExposure {
-                            camera.setExposureAndWBLock(false)
-                        } else if !shots.isEmpty {
-                            camera.setExposureAndWBLock(true)
-                        }
-                        if settings.cameraBrainMode == .autonomous { promoteToHybridIfAutonomous("AE Lock") } else { showToast(autoLockExposure ? "AE/AWB Lock On" : "AE/AWB Lock Off") }
-                    } label: {
-                        Image(systemName: autoLockExposure ? "lock.fill" : "lock.open")
-                            .font(.system(size: iconSize, weight: .semibold))
-                            .foregroundStyle(autoLockExposure ? accentGold : settings.secondaryText)
-                            .frame(width: 28 * s, height: 28 * s)
-                    }
-
-                    Button {
-                        resetSession()
-                    } label: {
-                        Image(systemName: "scope")
-                            .font(.system(size: iconSize, weight: .semibold))
-                            .foregroundStyle(settings.primaryText)
-                            .frame(width: 28 * s, height: 28 * s)
-                    }
-
-                    Button {
-                        showSettings = true
-                    } label: {
-                        Image(systemName: "gearshape.fill")
-                            .font(.system(size: iconSize, weight: .semibold))
-                            .foregroundStyle(accentGold)
-                            .frame(width: 28 * s, height: 28 * s)
-                    }
-                    .padding(.trailing, 4)
+            } label: {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(hdrMode == .standard ? settings.secondaryText.opacity(0.35) : accentGold)
+                        .frame(width: 6, height: 6)
+                    Text(hdrMode == .standard ? "SDR" : hdrMode.rawValue)
+                        .font(.system(size: textSize, weight: .bold))
+                        .foregroundStyle(hdrMode == .standard ? settings.secondaryText : settings.primaryText)
                 }
-                .background(settings.hudGlassBackground, in: Capsule())
-                .overlay(Capsule().stroke(settings.tonalBorder, lineWidth: 0.85))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 11)
             }
+            .buttonStyle(.plain)
+
+            Divider().frame(height: 16).overlay(settings.dividerColor)
+
+            Button {
+                cycleResolution()
+            } label: {
+                Text(activeResolution.rawValue)
+                    .font(.system(size: textSize, weight: .bold).monospacedDigit())
+                    .foregroundStyle(accentGold)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+            }
+            .buttonStyle(.plain)
+
+            Divider().frame(height: 16).overlay(settings.dividerColor)
+
+            Button {
+                autoLockExposure.toggle()
+                if !autoLockExposure {
+                    camera.setExposureAndWBLock(false)
+                } else if !shots.isEmpty {
+                    camera.setExposureAndWBLock(true)
+                }
+                if settings.cameraBrainMode == .autonomous { promoteToHybridIfAutonomous("Lock Light") } else { showToast(autoLockExposure ? "Light Locked" : "Auto Light") }
+            } label: {
+                Image(systemName: autoLockExposure ? "lock.fill" : "lock.open")
+                    .font(.system(size: iconSize, weight: .semibold))
+                    .foregroundStyle(autoLockExposure ? accentGold : settings.secondaryText)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+            }
+            .buttonStyle(.plain)
+
+            Divider().frame(height: 16).overlay(settings.dividerColor)
+
+            Button {
+                resetSession()
+            } label: {
+                Image(systemName: "scope")
+                    .font(.system(size: iconSize, weight: .semibold))
+                    .foregroundStyle(settings.primaryText)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+            }
+            .buttonStyle(.plain)
+
+            Divider().frame(height: 16).overlay(settings.dividerColor)
+
+            Button {
+                showSettings = true
+            } label: {
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: iconSize, weight: .semibold))
+                    .foregroundStyle(accentGold)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+            }
+            .buttonStyle(.plain)
         }
+        .background(settings.hudGlassBackground, in: Capsule())
+        .overlay(Capsule().stroke(settings.tonalBorder, lineWidth: 0.7))
+        .shadow(color: .black.opacity(0.28), radius: 10, y: 4)
     }
 
     private var lensSwitcherPill: some View {

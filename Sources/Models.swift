@@ -1,4 +1,4 @@
-// v12.4.1 build 32
+// v12.5.0 build 33
 import Foundation
 import CoreMotion
 import simd
@@ -413,7 +413,7 @@ final class AppSettings: ObservableObject {
     @AppStorage("spherehdr_ui_scale") var uiScale: Double = 1.0 {
         willSet { objectWillChange.send() }
     }
-    @AppStorage("spherehdr_font_style") var fontStyleRaw: String = AppFontStyle.sfPro.rawValue {
+    @AppStorage("spherehdr_font_style_v2") var fontStyleRaw: String = AppFontStyle.sfRounded.rawValue {
         willSet { objectWillChange.send() }
     }
     @AppStorage("spherehdr_graph_style") var stabilityGraphStyleRaw: String = StabilityGraphStyle.mirrored.rawValue {
@@ -455,6 +455,9 @@ final class AppSettings: ObservableObject {
     @AppStorage("spherehdr_target_density") var targetDensityRaw: String = SphereTargetDensity.standard.rawValue {
         willSet { objectWillChange.send() }
     }
+    @AppStorage("spherehdr_depth_ai_enabled") var depthAIEnabled: Bool = true {
+        willSet { objectWillChange.send() }
+    }
 
     var engine: StitchingEngine {
         get { StitchingEngine(rawValue: engineRaw) ?? .visionAIHybrid }
@@ -472,7 +475,7 @@ final class AppSettings: ObservableObject {
     }
 
     var fontStyle: AppFontStyle {
-        get { AppFontStyle(rawValue: fontStyleRaw) ?? .sfPro }
+        get { AppFontStyle(rawValue: fontStyleRaw) ?? .sfRounded }
         set { fontStyleRaw = newValue.rawValue }
     }
 

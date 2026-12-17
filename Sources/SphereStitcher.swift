@@ -98,8 +98,17 @@ enum SphereStitcher {
     ) async -> StitchedResult? {
             let startTime = Date()
             let isEDR = shots.contains(where: { $0.hdrBuffer.isEDR })
+            let useDepthAI = AppSettings.shared.depthAIEnabled && DepthAnythingV2Runner.isReady
+            StitchDebugLog.shared.beginRun(
+                engine: engine,
+                frameCount: shots.count,
+                width: outputWidth,
+                height: outputHeight,
+                density: AppSettings.shared.targetDensity,
+                depthAIActive: useDepthAI
+            )
 
-            await MainActor.run { progress(0.06, "Preparing \(shots.count) rectilinear frames…") }
+            await MainActor.run { progress(0.06, "Preparing \(shots.count) frames…") }
 
             var rgbaFrames: [Data] = []
             var widths: [NSNumber] = []
@@ -153,6 +162,23 @@ enum SphereStitcher {
                 if !computed.isEmpty { visionData = computed }
             }
 
+            var depthMaps: [Data]? = nil
+            let depthW: Int32 = 256
+            let depthH: Int32 = 192
+            if useDepthAI {
+                await MainActor.run { progress(0.14, "Depth Anything V2 AI seam map…") }
+                let intWidths = widths.map { $0.intValue }
+                let intHeights = heights.map { $0.intValue }
+                depthMaps = DepthAnythingV2Runner.computeDepthMaps(
+                    rgbaFrames: rgbaFrames,
+                    widths: intWidths,
+                    heights: intHeights,
+                    outDepthWidth: Int(depthW),
+                    outDepthHeight: Int(depthH)
+                )
+            }
+            StitchDebugLog.shared.log("Alignment pairs bytes: \(visionData?.count ?? 0) | Depth maps: \(depthMaps?.count ?? 0)")
+
             var panoW: Int32 = 0
             var panoH: Int32 = 0
             var warpedScale: Float = 0
@@ -169,6 +195,9 @@ enum SphereStitcher {
                 visionHomographiesData: visionData,
                 visionWorkWidth: visionW,
                 visionWorkHeight: visionH,
+                depthMaps: depthMaps,
+                depthWidth: depthW,
+                depthHeight: depthH,
                 targetOutputWidth: Int32(outputWidth),
                 outWidth: &panoW,
                 outHeight: &panoH,
@@ -191,8 +220,10 @@ enum SphereStitcher {
                 default: reason = "OpenCV AutoStitch failed (code \(statusCode))."
                 }
                 lastErrorMessage = reason
+                StitchDebugLog.shared.finishRun(success: false, summary: reason)
                 return nil
             }
+            StitchDebugLog.shared.log("OpenCV pano: \(panoW)×\(panoH), scale=\(String(format: "%.1f", warpedScale)), status=\(statusCode)")
 
             rgbaFrames.removeAll(keepingCapacity: false)
             await MainActor.run { progress(0.86, "Mapping \(panoW)×\(panoH) sphere to EDR…") }
@@ -422,6 +453,7 @@ enum SphereStitcher {
             let diag = "AutoStitch · \(outW)×\(outH)\(gpsTag) · \(String(format: "%.1fs", elapsed))"
             await MainActor.run { progress(1.0, "Complete (\(String(format: "%.1fs", elapsed)))") }
 
+            StitchDebugLog.shared.finishRun(success: true, summary: "\(outW)×\(outH) in \(String(format: "%.1f", Date().timeIntervalSince(startTime)))s")
             return StitchedResult(
                 sdrImage: bundle.sdr,
                 edrImage: bundle.edr,

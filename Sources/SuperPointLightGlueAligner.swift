@@ -4,7 +4,7 @@ import Compression
 import simd
 
 // MARK: - Minimal Pure-Swift ZIP Extractor (Apple Compression / Deflate + Store)
-private enum MinimalZipExtractor {
+enum MinimalZipExtractor {
     enum ZipError: Error {
         case invalidArchive
         case unsupportedCompression

@@ -21,6 +21,9 @@ typedef void (^StitchProgressBlock)(double progress, NSString *stage);
                                visionHomographiesData:(nullable NSData *)visionHomographiesData
                                       visionWorkWidth:(int)visionWorkWidth
                                      visionWorkHeight:(int)visionWorkHeight
+                                            depthMaps:(nullable NSArray<NSData *> *)depthMaps
+                                           depthWidth:(int)depthWidth
+                                          depthHeight:(int)depthHeight
                                     targetOutputWidth:(int)targetOutputWidth
                                              outWidth:(int *)outWidth
                                             outHeight:(int *)outHeight
