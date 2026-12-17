@@ -12,16 +12,16 @@ NUM_KPTS = 512
 
 
 def simple_nms_4d(scores_4d: torch.Tensor, nms_radius: int = 4) -> torch.Tensor:
-    """CoreML-safe 4D (N, 1, H, W) Non-Maximum Suppression."""
+    """CoreML-safe pure-float 4D (N, 1, H, W) Non-Maximum Suppression (zero bitwise ops)."""
     k = nms_radius * 2 + 1
-    zeros = torch.zeros_like(scores_4d)
-    max_mask = scores_4d == F.max_pool2d(scores_4d, kernel_size=k, stride=1, padding=nms_radius)
+    max_mask = (scores_4d == F.max_pool2d(scores_4d, kernel_size=k, stride=1, padding=nms_radius)).float()
     for _ in range(2):
-        supp_mask = F.max_pool2d(max_mask.float(), kernel_size=k, stride=1, padding=nms_radius) > 0
-        supp_scores = torch.where(supp_mask, zeros, scores_4d)
-        new_max_mask = supp_scores == F.max_pool2d(supp_scores, kernel_size=k, stride=1, padding=nms_radius)
-        max_mask = max_mask | (new_max_mask & (~supp_mask))
-    return torch.where(max_mask, scores_4d, zeros)
+        supp_mask = (F.max_pool2d(max_mask, kernel_size=k, stride=1, padding=nms_radius) > 0.0).float()
+        keep_mask = 1.0 - supp_mask
+        supp_scores = scores_4d * keep_mask
+        new_max = (supp_scores == F.max_pool2d(supp_scores, kernel_size=k, stride=1, padding=nms_radius)).float()
+        max_mask = torch.clamp(max_mask + new_max * keep_mask, 0.0, 1.0)
+    return scores_4d * max_mask
 
 
 class SuperPointFixedTopK(nn.Module):
