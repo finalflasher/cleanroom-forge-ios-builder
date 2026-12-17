@@ -118,6 +118,80 @@ struct SettingsView: View {
                         .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
 
+                        appearanceCard
+
+                        // 3. Secondary Sub-Panels (Viewfinder & Processing)
+                        VStack(spacing: 0) {
+                            NavigationLink {
+                                ViewfinderHUDSettingsPage()
+                            } label: {
+                                subPanelRow(
+                                    icon: "viewfinder",
+                                    title: "Viewfinder & HUD",
+                                    value: String(format: "%.1f×", settings.overlayScale)
+                                )
+                            }
+                            .buttonStyle(.plain)
+
+                            Divider().overlay(settings.dividerColor)
+
+                            NavigationLink {
+                                ProcessingStorageSettingsPage(
+                                    rawCount: $rawCount,
+                                    rawTotalMB: $rawTotalMB,
+                                    showClearConfirm: $showClearConfirm
+                                )
+                            } label: {
+                                subPanelRow(
+                                    icon: "cpu",
+                                    title: "Processing & Storage",
+                                    value: rawCount > 0 ? "\(rawCount) Raw" : "Clean"
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
+
+                        Text("SphereHDR v12.1.0")
+                            .font(.system(size: 11 * tScale, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(settings.secondaryText.opacity(0.55))
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 4)
+                    }
+                    .padding(16)
+                }
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                        .font(.system(size: 13.5 * tScale, weight: .semibold))
+                        .foregroundStyle(settings.accentColor)
+                }
+            }
+            .onAppear {
+                refreshRawStats()
+                if settings.backgroundProcessing {
+                    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+                }
+            }
+            .confirmationDialog("Delete all raw sequences?", isPresented: $showClearConfirm, titleVisibility: .visible) {
+                Button("Delete All", role: .destructive) {
+                    RawSessionStore.listSessions().forEach { RawSessionStore.deleteSession($0) }
+                    refreshRawStats()
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+        }
+        .tint(settings.accentColor)
+        .preferredColorScheme(.dark)
+        .animation(.easeInOut(duration: 0.22), value: settings.accentHex)
+    }
+
+    private var appearanceCard: some View {
                         // 2. Quick Theme & Display Scale (Right on main screen)
                         VStack(spacing: 0) {
                             VStack(alignment: .leading, spacing: 12) {
@@ -247,75 +321,6 @@ struct SettingsView: View {
                         .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
 
-                        // 3. Secondary Sub-Panels (Viewfinder & Processing)
-                        VStack(spacing: 0) {
-                            NavigationLink {
-                                ViewfinderHUDSettingsPage()
-                            } label: {
-                                subPanelRow(
-                                    icon: "viewfinder",
-                                    title: "Viewfinder & HUD",
-                                    value: String(format: "%.1f×", settings.overlayScale)
-                                )
-                            }
-                            .buttonStyle(.plain)
-
-                            Divider().overlay(settings.dividerColor)
-
-                            NavigationLink {
-                                ProcessingStorageSettingsPage(
-                                    rawCount: $rawCount,
-                                    rawTotalMB: $rawTotalMB,
-                                    showClearConfirm: $showClearConfirm
-                                )
-                            } label: {
-                                subPanelRow(
-                                    icon: "cpu",
-                                    title: "Processing & Storage",
-                                    value: rawCount > 0 ? "\(rawCount) Raw" : "Clean"
-                                )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
-
-                        Text("SphereHDR v12.0.0")
-                            .font(.system(size: 11 * tScale, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(settings.secondaryText.opacity(0.55))
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 4)
-                    }
-                    .padding(16)
-                }
-            }
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                        .font(.system(size: 16 * min(1.3, tScale), weight: .semibold))
-                        .foregroundStyle(settings.accentColor)
-                }
-            }
-            .onAppear {
-                refreshRawStats()
-                if settings.backgroundProcessing {
-                    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
-                }
-            }
-            .confirmationDialog("Delete all raw sequences?", isPresented: $showClearConfirm, titleVisibility: .visible) {
-                Button("Delete All", role: .destructive) {
-                    RawSessionStore.listSessions().forEach { RawSessionStore.deleteSession($0) }
-                    refreshRawStats()
-                }
-                Button("Cancel", role: .cancel) {}
-            }
-        }
-        .tint(settings.accentColor)
-        .preferredColorScheme(.dark)
-        .animation(.easeInOut(duration: 0.22), value: settings.accentHex)
     }
 
     private func subPanelRow(icon: String, title: String, value: String) -> some View {
