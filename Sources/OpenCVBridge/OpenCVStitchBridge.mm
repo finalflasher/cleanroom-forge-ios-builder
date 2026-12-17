@@ -17,6 +17,9 @@
 #import <opencv2/stitching/detail/camera.hpp>
 #import <vector>
 #import <cmath>
+#import <atomic>
+
+static std::atomic<bool> g_cancelStitch{false};
 #import <cstring>
 #import <algorithm>
 #import <numeric>
@@ -336,7 +339,7 @@ bool runGyroStabilizedDetailStitch(
     };
 
     const double workMegapix = 0.90;
-    const double seamMegapix = 0.22;
+    const double seamMegapix = (numImages > 14) ? 0.12 : 0.16;
 
     // 1. High-density rotation-invariant SIFT (3000 keypoints, 0.025 contrast) + CLAHE grayscale pre-pass
     report(0.16, @"1/6 Extracting SIFT features…");
@@ -353,6 +356,7 @@ bool runGyroStabilizedDetailStitch(
     bool seamScaleSet = false;
 
     for (int i = 0; i < numImages; i++) {
+        if (g_cancelStitch.load()) { outStatusCode = -99; return false; }
         fullSizes[i] = fullImgs[i].size();
         if (!workScaleSet) {
             workScale = std::min(1.0, std::sqrt(workMegapix * 1e6 / fullImgs[i].size().area()));
@@ -411,6 +415,7 @@ bool runGyroStabilizedDetailStitch(
     }
 
     // 2. Build Gyro-Guided N×N Neighbor Match Mask
+    if (g_cancelStitch.load()) { outStatusCode = -99; return false; }
     report(0.30, visionPairs.empty() ? @"2/6 Gyro-guided neighbor matching…" : @"2/6 Vision AI + SIFT neighbor matching…");
 
     bool hasValidGyros = ((int)gyros.size() == numImages);
@@ -491,6 +496,7 @@ bool runGyroStabilizedDetailStitch(
     }
 
     // 3. 3-Pass Confidence Cascade (0.78 -> 0.54 -> 0.36) + Single Locked Shared Focal Length
+    if (g_cancelStitch.load()) { outStatusCode = -99; return false; }
     report(0.44, @"3/6 Locking shared focal & 3D poses…");
 
     double highConf = (numImages >= 10) ? 0.78 : 0.65;
@@ -626,6 +632,7 @@ bool runGyroStabilizedDetailStitch(
     const int nUsed = (int)usedFullImgs.size();
 
     // 4. Warp seam-scale images onto true Spherical projection
+    if (g_cancelStitch.load()) { outStatusCode = -99; return false; }
     report(0.56, @"4/6 Spherical warping frames…");
 
     const float seamWorkAspect = (float)(seamScale / workScale);
@@ -756,9 +763,17 @@ bool runGyroStabilizedDetailStitch(
         }
     }
 
-    cv::Ptr<cv::detail::SeamFinder> seamFinder =
-        cv::makePtr<cv::detail::GraphCutSeamFinder>(cv::detail::GraphCutSeamFinderBase::COST_COLOR_GRAD);
+    if (g_cancelStitch.load()) { outStatusCode = -99; return false; }
+    // For full spheres (>14 frames), DpSeamFinder(COLOR_GRAD) is ~50x faster than GraphCut max-flow
+    // and never hangs on zenith/nadir polar wraparound while still respecting Edge-Barrier gradients!
+    cv::Ptr<cv::detail::SeamFinder> seamFinder;
+    if (nUsed > 14) {
+        seamFinder = cv::makePtr<cv::detail::DpSeamFinder>(cv::detail::DpSeamFinder::COLOR_GRAD);
+    } else {
+        seamFinder = cv::makePtr<cv::detail::GraphCutSeamFinder>(cv::detail::GraphCutSeamFinderBase::COST_COLOR_GRAD);
+    }
     seamFinder->find(seamGuideF, corners, masksWarped);
+    if (g_cancelStitch.load()) { outStatusCode = -99; return false; }
     seamGuideF.clear();
 
     imagesWarped.clear();
@@ -817,6 +832,7 @@ bool runGyroStabilizedDetailStitch(
     cv::Mat dilatedMask, seamMask, maskWarped, imgWarped, imgWarpedS;
 
     for (int i = 0; i < nUsed; i++) {
+        if (g_cancelStitch.load()) { outStatusCode = -99; return false; }
         cv::Mat img;
         if (std::abs(composeScale - 1.0) > 1e-3) {
             cv::resize(usedFullImgs[i], img, cv::Size(), composeScale, composeScale, cv::INTER_LINEAR_EXACT);
@@ -859,7 +875,8 @@ bool runGyroStabilizedDetailStitch(
     if (!outPanoBGR.empty() && !resultMask.empty() && resultMask.size() == unionCoverage.size()) {
         cv::Mat seamHoles;
         cv::bitwise_and(unionCoverage, (resultMask == 0), seamHoles);
-        if (cv::countNonZero(seamHoles) > 0) {
+        int holePixels = cv::countNonZero(seamHoles);
+        if (holePixels > 0 && holePixels < 150000 && !g_cancelStitch.load()) {
             cv::Mat inpainted;
             cv::inpaint(outPanoBGR, seamHoles, inpainted, 5.0, cv::INPAINT_TELEA);
             inpainted.copyTo(outPanoBGR, seamHoles);
@@ -884,6 +901,14 @@ bool runGyroStabilizedDetailStitch(
 } // anonymous namespace
 
 @implementation OpenCVStitchBridge
+
++ (void)requestCancel {
+    g_cancelStitch.store(true);
+}
+
++ (void)resetCancel {
+    g_cancelStitch.store(false);
+}
 
 + (nullable NSData *)stitchAutoPanoramaWithRGBAFrames:(NSArray<NSData *> *)rgbaFrames
                                                widths:(NSArray<NSNumber *> *)widths
@@ -1000,6 +1025,11 @@ bool runGyroStabilizedDetailStitch(
             imgs, gyros, fovs, visionPairs, visionWorkWidth, visionWorkHeight, depthMapsU8, targetOutputWidth,
             panoBGR, panoMask, warpedScale, roiX, roiY, statusCode, progressBlock
         );
+
+        if (g_cancelStitch.load() || statusCode == -99) {
+            if (outStatusCode) { *outStatusCode = -99; }
+            return nil;
+        }
 
         if (!ok || panoBGR.empty()) {
             if (progressBlock) {

@@ -946,7 +946,7 @@ struct RawCaptureSession: Codable, Identifiable, Equatable {
 }
 
 
-// MARK: - In-App Stitch Debug Logger (1-Tap Copy in Settings)
+// MARK: - In-App Stitch Debug Logger (Live + Disk-Persisted, 1-Tap Copy in Settings)
 final class StitchDebugLog {
     static let shared = StitchDebugLog()
 
@@ -954,7 +954,23 @@ final class StitchDebugLog {
     private var entries: [String] = []
     private var lastRunLog: String = "No stitch run recorded yet."
 
-    private init() {}
+    private var logFileURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        return base.appendingPathComponent("last_stitch_log.txt")
+    }
+
+    private init() {
+        if let saved = try? String(contentsOf: logFileURL, encoding: .utf8), !saved.isEmpty {
+            lastRunLog = saved
+        }
+    }
+
+    private func persistLocked() {
+        let text = entries.isEmpty ? lastRunLog : entries.joined(separator: "\n")
+        lastRunLog = text
+        try? text.write(to: logFileURL, atomically: true, encoding: .utf8)
+    }
 
     func beginRun(engine: StitchingEngine, frameCount: Int, width: Int, height: Int, density: SphereTargetDensity) {
         lock.lock()
@@ -962,26 +978,29 @@ final class StitchDebugLog {
         let ts = ISO8601DateFormatter().string(from: Date())
         entries.append("=== SphereHDR Stitch Log (\(ts)) ===")
         entries.append("Engine: \(engine.title) | Frames: \(frameCount) | Target: \(width)×\(height) | Dots: \(density.title)")
+        persistLocked()
         lock.unlock()
     }
 
     func log(_ message: String) {
         lock.lock()
-        entries.append(message)
+        let ts = String(format: "%.1fs", Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 10000))
+        entries.append("[\(ts)] \(message)")
+        persistLocked()
         lock.unlock()
     }
 
     func finishRun(success: Bool, summary: String) {
         lock.lock()
         entries.append("Result: \(success ? "SUCCESS" : "FAILED") — \(summary)")
-        lastRunLog = entries.joined(separator: "\n")
+        persistLocked()
         lock.unlock()
     }
 
     var latestLog: String {
         lock.lock()
         defer { lock.unlock() }
-        return lastRunLog
+        return entries.isEmpty ? lastRunLog : entries.joined(separator: "\n")
     }
 
     func copyToClipboard() {

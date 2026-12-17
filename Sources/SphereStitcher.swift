@@ -7,6 +7,29 @@ import simd
 enum SphereStitcher {
     /// Human-readable reason if the most recent stitch returned nil (shown in UI pill/toast).
     static var lastErrorMessage: String?
+    private static let cancelLock = NSLock()
+    private static var _cancelRequested: Bool = false
+
+    static var isCancelled: Bool {
+        cancelLock.lock()
+        defer { cancelLock.unlock() }
+        return _cancelRequested
+    }
+
+    static func requestCancel() {
+        cancelLock.lock()
+        _cancelRequested = true
+        cancelLock.unlock()
+        OpenCVStitchBridge.requestCancel()
+        StitchDebugLog.shared.log("Cancel requested by user")
+    }
+
+    static func resetCancel() {
+        cancelLock.lock()
+        _cancelRequested = false
+        cancelLock.unlock()
+        OpenCVStitchBridge.resetCancel()
+    }
 
     /// v11.0 Pro AutoStitch Engine:
     /// SIFT(2200) + Two-Pass Confidence + Gyro-Masked Neighbor Matching + GraphCut Ghost Removal +
@@ -96,6 +119,7 @@ enum SphereStitcher {
         effectiveLocation: CLLocation?,
         progress: @escaping (Double, String) -> Void
     ) async -> StitchedResult? {
+            resetCancel()
             let startTime = Date()
             let isEDR = shots.contains(where: { $0.hdrBuffer.isEDR })
             StitchDebugLog.shared.beginRun(
@@ -173,6 +197,7 @@ enum SphereStitcher {
                 outRoiY: &roiY,
                 outStatusCode: &statusCode,
                 progressBlock: { pct, stage in
+                    StitchDebugLog.shared.log("OpenCV \(Int(pct * 100))%: \(stage)")
                     let mapped = 0.08 + pct * 0.76
                     Task { @MainActor in
                         progress(mapped, stage)
@@ -181,6 +206,11 @@ enum SphereStitcher {
             )
             guard panoRGBAOpt != nil, panoW > 32, panoH > 32 else {
                 let reason: String
+                if statusCode == -99 || isCancelled {
+                    lastErrorMessage = "Cancelled"
+                    StitchDebugLog.shared.finishRun(success: false, summary: "Cancelled by user")
+                    return nil
+                }
                 switch statusCode {
                 case 1: reason = "Needs more overlap between frames (OpenCV code 1)."
                 case 2: reason = "Could not align frames — try capturing with steady overlap (code 2)."
@@ -394,6 +424,11 @@ enum SphereStitcher {
             let centerYaw = simd_length(centroid) > 0.05 ? atan2(centroid.x, centroid.y) : shots[0].basis.yaw
             let centerPitch = simd_length(centroid) > 0.05 ? asin(max(-1.0, min(1.0, simd_normalize(centroid).z))) : 0.0
 
+            if isCancelled {
+                StitchDebugLog.shared.finishRun(success: false, summary: "Cancelled before EDR export")
+                return nil
+            }
+            StitchDebugLog.shared.log("Encoding Apple EDR Gain Map & GPS (\(outW)×\(outH))")
             await MainActor.run { progress(0.94, "Encoding Apple EDR Gain Map & GPS…") }
             var finalHDR: HDRBuffer? = HDRBuffer(width: outW, height: outH, rgb: linearRGB, isEDR: isEDR)
             linearRGB.removeAll(keepingCapacity: false)

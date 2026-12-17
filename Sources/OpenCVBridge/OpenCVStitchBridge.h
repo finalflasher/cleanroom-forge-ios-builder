@@ -6,6 +6,10 @@ typedef void (^StitchProgressBlock)(double progress, NSString *stage);
 
 @interface OpenCVStitchBridge : NSObject
 
+/// Signals any running OpenCV stitch to abort immediately at the next checkpoint (returns statusCode = -99).
++ (void)requestCancel;
++ (void)resetCancel;
+
 /// Runs the v12.2 Apple Vision AI + OpenCV 5.1 Hybrid Spherical Pipeline:
 /// Optional Apple Vision AI Neural Homographies + SIFT(3000) + CLAHE ->
 /// 16-deg 3D SO(3) Gyro Consistency Filter -> 3-pass confidence cascade +

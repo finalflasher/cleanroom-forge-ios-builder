@@ -169,10 +169,22 @@ final class StitchJobManager: ObservableObject {
 
     func removeQueuedItem(id: UUID) {
         if let idx = pendingQueue.firstIndex(where: { $0.id == id }) {
-            // If it's the currently active item at index 0, mark it skipped
+            // If it's the currently active item at index 0, abort C++ stitch & delete from disk immediately!
             if idx == 0 && isWorkerRunning {
                 cancelledJobIDs.insert(id)
-                currentJob?.stageText = "Skipping current job…"
+                SphereStitcher.requestCancel()
+                pendingQueue.remove(at: idx)
+                saveQueueToDisk()
+                Self.deleteQueueDiskFolder(jobID: id, rootDir: queueRootURL)
+                syncPublishedQueueStack()
+                if pendingQueue.isEmpty {
+                    currentJob = nil
+                    Task {
+                        await self.endDynamicIsland(progress: 1.0, stageText: "Cancelled", isCompleted: true, hasError: false)
+                    }
+                } else {
+                    currentJob?.stageText = "Cancelling…"
+                }
                 return
             }
             pendingQueue.remove(at: idx)
@@ -377,10 +389,10 @@ final class StitchJobManager: ObservableObject {
 
                 let ticker = Task { @MainActor in
                     while !Task.isCancelled {
-                        try? await Task.sleep(nanoseconds: 1_200_000_000)
+                        try? await Task.sleep(nanoseconds: 1_500_000_000)
                         guard let cur = self.currentJob, cur.id == jobID, !cur.isCompleted, !cur.isPaused else { break }
-                        if cur.progress < 0.92 {
-                            let next = min(0.92, cur.progress + 0.015)
+                        if cur.progress < 0.88 {
+                            let next = min(0.88, cur.progress + 0.008)
                             self.currentJob?.progress = next
                             self.updateDynamicIsland(
                                 progress: next,
@@ -418,7 +430,7 @@ final class StitchJobManager: ObservableObject {
                         shots: shots,
                         outputWidth: resolution.width,
                         outputHeight: resolution.height,
-                        engine: .opencvAutoStitch,
+                        engine: AppSettings.shared.engine,
                         saveToPhotos: true,
                         location: location
                     ) { pct, stage in
