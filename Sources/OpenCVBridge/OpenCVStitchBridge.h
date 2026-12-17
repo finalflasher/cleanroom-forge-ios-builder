@@ -21,6 +21,7 @@ typedef void (^StitchProgressBlock)(double progress, NSString *stage);
                                visionHomographiesData:(nullable NSData *)visionHomographiesData
                                       visionWorkWidth:(int)visionWorkWidth
                                      visionWorkHeight:(int)visionWorkHeight
+                                    targetOutputWidth:(int)targetOutputWidth
                                              outWidth:(int *)outWidth
                                             outHeight:(int *)outHeight
                                        outWarpedScale:(float *)outWarpedScale
@@ -28,6 +29,11 @@ typedef void (^StitchProgressBlock)(double progress, NSString *stage);
                                               outRoiY:(int *)outRoiY
                                         outStatusCode:(int *)outStatusCode
                                         progressBlock:(nullable StitchProgressBlock)progressBlock;
+
+/// Computes a robust 3x3 homography (9 x Float32 = 36 bytes) from matched 2D Float32 point pairs using OpenCV USAC_MAGSAC.
++ (nullable NSData *)findHomographyFromPoints0:(NSData *)pts0
+                                       points1:(NSData *)pts1
+                                    inliersOut:(int *)inliersOut;
 
 @end
 

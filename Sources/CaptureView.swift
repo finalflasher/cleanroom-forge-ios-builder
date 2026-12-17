@@ -12,7 +12,7 @@ struct CaptureView: View {
 
     @State private var captureMode: CaptureMode = .fullSphere
     @State private var hdrMode: HDRMode = AppSettings.shared.enableHDR ? .bracket3 : .standard
-    @State private var resolution: OutputResolution = .res4K
+    @State private var resolution: OutputResolution = .res8K
     @State private var autoLockExposure = true
     @State private var showEVSlider = false
 
@@ -31,15 +31,20 @@ struct CaptureView: View {
     @State private var graphTickCounter: Int = 0
     @State private var brainTickCounter: Int = 0
     @State private var liveBrainDecision = AutonomousDecision(
-        detailMode: .mp24,
+        detailMode: .mp12,
+        recommendedResolution: .res8K,
         maxShutterSeconds: 1.0 / 30.0,
         burstFrames: 2,
         greenStabilityLimit: 0.080,
         isShaky: false,
-        badgeText: "AUTO · 24MP 2×",
+        badgeText: "AUTO · 8K 2×",
         sceneIcon: "sun.haze.fill",
         isNightScene: false
     )
+
+    private var activeResolution: OutputResolution {
+        settings.cameraBrainMode == .manual ? resolution : liveBrainDecision.recommendedResolution
+    }
     @State private var lastTickDate = Date()
     @State private var flashOpacity: Double = 0
 
@@ -636,8 +641,12 @@ struct CaptureView: View {
 
     private func cycleResolution() {
         let all = OutputResolution.allCases
-        if let idx = all.firstIndex(of: resolution) {
+        let current = activeResolution
+        if let idx = all.firstIndex(of: current) {
             resolution = all[(idx + 1) % all.count]
+            if settings.cameraBrainMode != .manual {
+                settings.cameraBrainMode = .manual
+            }
             settings.captureDetailMode = resolution.linkedDetailMode
             camera.applyResolutionProfile(resolution)
             showToast(resolution.profileToast)
@@ -681,9 +690,9 @@ struct CaptureView: View {
                         Button {
                             cycleResolution()
                         } label: {
-                            Text(resolution.rawValue)
+                            Text(activeResolution.rawValue)
                                 .font(.system(size: textSize, weight: .bold).monospacedDigit())
-                                .foregroundStyle(resolution == .res8K ? accentGold : settings.primaryText)
+                                .foregroundStyle(activeResolution.width >= 8192 ? accentGold : settings.primaryText)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, padV)
                         }
@@ -791,9 +800,9 @@ struct CaptureView: View {
                     Button {
                         cycleResolution()
                     } label: {
-                        Text(resolution.rawValue)
+                        Text(activeResolution.rawValue)
                             .font(.system(size: textSize, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(resolution == .res8K ? accentGold : settings.primaryText)
+                            .foregroundStyle(activeResolution.width >= 8192 ? accentGold : settings.primaryText)
                             .padding(.horizontal, 9 * s)
                             .padding(.vertical, padV)
                     }
@@ -1074,7 +1083,8 @@ struct CaptureView: View {
                 shutterSeconds: camera.exposureDurationSeconds,
                 shake: smoothedShake,
                 resolution: resolution,
-                evBias: camera.evBias
+                evBias: camera.evBias,
+                lens: camera.currentLens
             )
             if decision != liveBrainDecision {
                 liveBrainDecision = decision
@@ -1167,7 +1177,7 @@ struct CaptureView: View {
 
     private func captureManualFirstShot() {
         guard !camera.isCapturing, shots.isEmpty, isAlignedOnFirstDot, let tid = lockedTargetID else { return }
-        let resPlan = resolution.capturePlan(angularSpeed: smoothedShake)
+        let resPlan = activeResolution.capturePlan(angularSpeed: smoothedShake)
         isAlignedOnFirstDot = false
         captureCurrentFrame(
             targetID: tid,
@@ -1265,7 +1275,7 @@ struct CaptureView: View {
             shots: captured,
             captureMode: captureMode,
             hdrMode: hdrMode,
-            resolution: resolution,
+            resolution: activeResolution,
             saveRaw: settings.saveRawSessions,
             startMinimized: startMinimized,
             location: loc

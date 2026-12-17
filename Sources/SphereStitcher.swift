@@ -88,7 +88,22 @@ enum SphereStitcher {
             var visionData: Data? = nil
             let visionW: Int32 = 480
             let visionH: Int32 = 640
-            if engine == .visionAIHybrid {
+            if engine == .superPointLightGlue {
+                if SuperPointLightGlueAligner.isModelReady {
+                    await MainActor.run { progress(0.10, "SuperPoint + LightGlue CoreML…") }
+                    if let computed = SuperPointLightGlueAligner.computePairwiseHomographies(shots: shots), !computed.isEmpty {
+                        visionData = computed
+                    }
+                } else {
+                    await MainActor.run { progress(0.10, "Vision AI fallback (LightGlue not downloaded)…") }
+                    let computed = VisionAIAligner.computePairwiseHomographies(
+                        shots: shots,
+                        workWidth: Int(visionW),
+                        workHeight: Int(visionH)
+                    )
+                    if !computed.isEmpty { visionData = computed }
+                }
+            } else if engine == .visionAIHybrid {
                 await MainActor.run { progress(0.10, "Vision AI neural alignment…") }
                 let computed = VisionAIAligner.computePairwiseHomographies(
                     shots: shots,
@@ -114,6 +129,7 @@ enum SphereStitcher {
                 visionHomographiesData: visionData,
                 visionWorkWidth: visionW,
                 visionWorkHeight: visionH,
+                targetOutputWidth: Int32(outputWidth),
                 outWidth: &panoW,
                 outHeight: &panoH,
                 outWarpedScale: &warpedScale,
@@ -138,6 +154,7 @@ enum SphereStitcher {
                 return nil
             }
 
+            rgbaFrames.removeAll(keepingCapacity: false)
             await MainActor.run { progress(0.86, "Mapping \(panoW)×\(panoH) sphere to EDR…") }
 
             let outW = outputWidth

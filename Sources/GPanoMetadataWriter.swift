@@ -183,12 +183,22 @@ enum GPanoMetadataWriter {
             .compactMap { url -> SavedSphereItem? in
                 let vals = try? url.resourceValues(forKeys: [.creationDateKey])
                 let date = vals?.creationDate ?? Date()
+                var imgW = 8192
+                var imgH = 4096
+                if let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+                   let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+                   let pw = props[kCGImagePropertyPixelWidth] as? Int,
+                   let ph = props[kCGImagePropertyPixelHeight] as? Int,
+                   pw > 0, ph > 0 {
+                    imgW = pw
+                    imgH = ph
+                }
                 return SavedSphereItem(
                     id: url.lastPathComponent,
                     url: url,
                     createdAt: date,
-                    width: 4096,
-                    height: 2048,
+                    width: imgW,
+                    height: imgH,
                     engineTag: nil
                 )
             }

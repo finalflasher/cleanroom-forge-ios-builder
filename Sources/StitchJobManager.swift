@@ -337,7 +337,7 @@ final class StitchJobManager: ObservableObject {
                 let remainingAfterThis = max(0, self.pendingQueue.count - 1)
                 self.syncPublishedQueueStack()
 
-                let resolution = OutputResolution(rawValue: item.resolutionRaw) ?? .res4K
+                let resolution = OutputResolution(rawValue: item.resolutionRaw) ?? .res8K
                 let resLabel = "\(resolution.width)×\(resolution.height)"
                 let initialStage = remainingAfterThis > 0
                     ? "Starting Gyro AutoStitch (+\(remainingAfterThis) queued)…"

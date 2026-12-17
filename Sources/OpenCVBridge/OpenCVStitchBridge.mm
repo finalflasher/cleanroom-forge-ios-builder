@@ -311,6 +311,7 @@ bool runGyroStabilizedDetailStitch(
     const std::vector<VisionPairH> &visionPairs,
     int visionW,
     int visionH,
+    int targetOutputWidth,
     cv::Mat &outPanoBGR,
     cv::Mat &outValidMask,
     float &outWarpedScale,
@@ -636,9 +637,10 @@ bool runGyroStabilizedDetailStitch(
 
     composeScale = 1.0;
     double composeWorkAspect = composeScale / workScale;
+    double maxCanvasCirc = std::max(4096.0, std::min((double)targetOutputWidth, 14336.0));
     double estCanvasCirc = 2.0 * M_PI * (double)warpedImageScale * composeWorkAspect;
-    if (estCanvasCirc > 8192.0) {
-        double shrink = 8192.0 / estCanvasCirc;
+    if (estCanvasCirc > maxCanvasCirc) {
+        double shrink = maxCanvasCirc / estCanvasCirc;
         composeScale *= shrink;
         composeWorkAspect = composeScale / workScale;
     }
@@ -666,7 +668,7 @@ bool runGyroStabilizedDetailStitch(
     }
 
     cv::Rect dstRoi = cv::detail::resultRoi(composeCorners, composeSizes);
-    if (dstRoi.width <= 32 || dstRoi.height <= 32 || dstRoi.width > 12000 || dstRoi.height > 8000) {
+    if (dstRoi.width <= 32 || dstRoi.height <= 32 || dstRoi.width > 18000 || dstRoi.height > 10000) {
         outStatusCode = (int)cv::Stitcher::ERR_CAMERA_PARAMS_ADJUST_FAIL;
         return false;
     }
@@ -715,6 +717,8 @@ bool runGyroStabilizedDetailStitch(
 
         blender->feed(imgWarpedS, maskWarped, composeCorners[i]);
     }
+    usedFullImgs.clear();
+    masksWarped.clear();
 
     cv::Mat result16S, resultMask;
     blender->blend(result16S, resultMask);
@@ -757,6 +761,7 @@ bool runGyroStabilizedDetailStitch(
                                visionHomographiesData:(nullable NSData *)visionHomographiesData
                                       visionWorkWidth:(int)visionWorkWidth
                                      visionWorkHeight:(int)visionWorkHeight
+                                    targetOutputWidth:(int)targetOutputWidth
                                              outWidth:(int *)outWidth
                                             outHeight:(int *)outHeight
                                        outWarpedScale:(float *)outWarpedScale
@@ -842,7 +847,7 @@ bool runGyroStabilizedDetailStitch(
         int statusCode = -1;
 
         bool ok = runGyroStabilizedDetailStitch(
-            imgs, gyros, fovs, visionPairs, visionWorkWidth, visionWorkHeight,
+            imgs, gyros, fovs, visionPairs, visionWorkWidth, visionWorkHeight, targetOutputWidth,
             panoBGR, panoMask, warpedScale, roiX, roiY, statusCode, progressBlock
         );
 
@@ -895,6 +900,48 @@ bool runGyroStabilizedDetailStitch(
 
         size_t byteCount = (size_t)panoRGBA.cols * (size_t)panoRGBA.rows * 4;
         return [NSData dataWithBytes:panoRGBA.data length:byteCount];
+    } catch (...) {
+        return nil;
+    }
+}
+
+
++ (nullable NSData *)findHomographyFromPoints0:(NSData *)pts0
+                                       points1:(NSData *)pts1
+                                    inliersOut:(int *)inliersOut {
+    if (inliersOut) { *inliersOut = 0; }
+    size_t n0 = pts0.length / (2 * sizeof(float));
+    size_t n1 = pts1.length / (2 * sizeof(float));
+    size_t n = std::min(n0, n1);
+    if (n < 8) { return nil; }
+
+    try {
+        const float *p0Raw = (const float *)pts0.bytes;
+        const float *p1Raw = (const float *)pts1.bytes;
+        std::vector<cv::Point2f> p0(n), p1(n);
+        for (size_t i = 0; i < n; i++) {
+            p0[i] = cv::Point2f(p0Raw[i * 2], p0Raw[i * 2 + 1]);
+            p1[i] = cv::Point2f(p1Raw[i * 2], p1Raw[i * 2 + 1]);
+        }
+        cv::Mat inlierMask;
+        cv::Mat H = cv::findHomography(p0, p1, cv::USAC_MAGSAC, 3.0, inlierMask, 2000, 0.995);
+        if (H.empty() || H.rows != 3 || H.cols != 3) { return nil; }
+
+        int inliers = inlierMask.empty() ? 0 : cv::countNonZero(inlierMask);
+        if (inliersOut) { *inliersOut = inliers; }
+        if (inliers < 8) { return nil; }
+
+        cv::Mat Hf;
+        H.convertTo(Hf, CV_32F);
+        float vals[9];
+        for (int r = 0; r < 3; r++) {
+            for (int c = 0; c < 3; c++) {
+                float v = Hf.at<float>(r, c);
+                if (!std::isfinite(v)) { return nil; }
+                vals[r * 3 + c] = v;
+            }
+        }
+        return [NSData dataWithBytes:vals length:sizeof(vals)];
     } catch (...) {
         return nil;
     }

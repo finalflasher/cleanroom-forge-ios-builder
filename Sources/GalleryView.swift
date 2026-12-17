@@ -13,7 +13,7 @@ struct GalleryView: View {
     @State private var selectedTab: LibraryTab = .stitched
     @State private var items: [SavedSphereItem] = []
     @State private var rawSessions: [RawCaptureSession] = []
-    @State private var batchResolution: OutputResolution = .res6K
+    @State private var batchResolution: OutputResolution = .res8K
     @State private var viewerPayload: GalleryViewerPayload?
     @State private var restitchSession: RawCaptureSession?
     @State private var isLoadingItem = false
@@ -415,7 +415,7 @@ private struct RawRestitchSheet: View {
     let session: RawCaptureSession
     let onFinishedSingle: (StitchedResult) -> Void
 
-    @State private var resolution: OutputResolution = .res6K
+    @State private var resolution: OutputResolution = .res8K
     @State private var isRunning = false
     @State private var progress: Double = 0
     @State private var statusText: String = ""

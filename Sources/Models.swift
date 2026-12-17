@@ -90,6 +90,7 @@ enum CameraBrainMode: String, CaseIterable, Identifiable, Codable {
 
 struct AutonomousDecision: Equatable {
     let detailMode: CaptureDetailMode
+    let recommendedResolution: OutputResolution
     let maxShutterSeconds: Double
     let burstFrames: Int
     let greenStabilityLimit: Float
@@ -104,116 +105,116 @@ struct AutonomousDecision: Equatable {
         shutterSeconds: Double,
         shake: Float,
         resolution: OutputResolution,
-        evBias: Float
+        evBias: Float,
+        lens: LensOption = .ultraWide
     ) -> AutonomousDecision {
         if brainMode == .manual {
             let plan = resolution.capturePlan(angularSpeed: shake)
             return AutonomousDecision(
-                detailMode: resolution.linkedDetailMode,
+                detailMode: .mp12,
+                recommendedResolution: resolution,
                 maxShutterSeconds: resolution.maxShutterDurationSeconds,
                 burstFrames: plan.burstFrames,
                 greenStabilityLimit: resolution.greenStabilityThreshold,
                 isShaky: plan.isShaky,
-                badgeText: "MANUAL · \(resolution.linkedDetailMode.rawValue)",
+                badgeText: "MANUAL · \(resolution.rawValue)",
                 sceneIcon: "slider.horizontal.3",
                 isNightScene: iso > 550
             )
         }
 
-        let isDaylight = (iso <= 125 && shutterSeconds <= 1.0 / 120.0)
-        let isNight = (iso > 550 || shutterSeconds > 1.0 / 20.0)
+        let isBrightDaylight = (iso <= 125 && shutterSeconds <= 1.0 / 120.0)
+        let isGoodLight = (iso <= 320 && shutterSeconds <= 1.0 / 50.0)
+        let isLongShutter = (iso > 550 || shutterSeconds > 1.0 / 20.0)
         let isFastMove = (shake > 0.13)
         let isSteady = (shake <= 0.065)
         let prefix = (brainMode == .hybrid) ? "HYBRID" : "AUTO"
         let hybridBrightBoost = (brainMode == .hybrid && evBias > 0.35)
 
-        if isDaylight && !hybridBrightBoost {
+        if isBrightDaylight && !hybridBrightBoost {
+            // Bright daylight / fast shutter: unlock 12K (0.5x) to 16K (1x) via 48MP->12MP hardware pixel binning
+            let targetRes: OutputResolution = (lens == .wide) ? .res16K : .res12K
             return AutonomousDecision(
-                detailMode: .mp48,
+                detailMode: .mp12,
+                recommendedResolution: targetRes,
                 maxShutterSeconds: 1.0 / 120.0,
                 burstFrames: isSteady ? 2 : 1,
                 greenStabilityLimit: 0.125,
                 isShaky: shake > 0.22,
-                badgeText: "\(prefix) · 48MP",
+                badgeText: "\(prefix) · \(targetRes.rawValue)",
                 sceneIcon: "sun.max.fill",
                 isNightScene: false
             )
-        } else if isNight {
+        } else if isGoodLight && !hybridBrightBoost {
+            // Enough shutter speed: 10K crisp detail
+            let targetRes: OutputResolution = (lens == .wide && isSteady) ? .res12K : .res10K
+            let burst = isFastMove ? 1 : 2
+            return AutonomousDecision(
+                detailMode: .mp12,
+                recommendedResolution: targetRes,
+                maxShutterSeconds: 1.0 / 50.0,
+                burstFrames: burst,
+                greenStabilityLimit: 0.095,
+                isShaky: isFastMove,
+                badgeText: "\(prefix) · \(targetRes.rawValue) \(burst)×",
+                sceneIcon: "sun.haze.fill",
+                isNightScene: false
+            )
+        } else if isLongShutter {
+            // Long shutter / low light: stay cleanly in 4K-8K range with multi-frame noise fusion
             if isFastMove {
                 return AutonomousDecision(
                     detailMode: .mp12,
+                    recommendedResolution: .res4K,
                     maxShutterSeconds: 1.0 / 25.0,
                     burstFrames: 2,
                     greenStabilityLimit: 0.095,
                     isShaky: true,
-                    badgeText: "\(prefix) · 12MP 2×",
+                    badgeText: "\(prefix) · 4K 2×",
                     sceneIcon: "moon.fill",
                     isNightScene: true
                 )
             } else {
+                let targetRes: OutputResolution = (shutterSeconds > 1.0 / 12.0 || iso > 1000) ? .res6K : .res8K
                 return AutonomousDecision(
                     detailMode: .mp12,
+                    recommendedResolution: targetRes,
                     maxShutterSeconds: isSteady ? (1.0 / 6.0) : (1.0 / 12.0),
                     burstFrames: 4,
                     greenStabilityLimit: 0.060,
                     isShaky: false,
-                    badgeText: "\(prefix) · 12MP 4×",
+                    badgeText: "\(prefix) · \(targetRes.rawValue) 4×",
                     sceneIcon: "moon.stars.fill",
                     isNightScene: true
                 )
             }
         } else {
-            if isFastMove {
-                return AutonomousDecision(
-                    detailMode: .mp12,
-                    maxShutterSeconds: 1.0 / 60.0,
-                    burstFrames: hybridBrightBoost ? 2 : 1,
-                    greenStabilityLimit: 0.105,
-                    isShaky: true,
-                    badgeText: "\(prefix) · 12MP",
-                    sceneIcon: "bolt.fill",
-                    isNightScene: false
-                )
-            } else {
-                let mp: CaptureDetailMode = hybridBrightBoost ? .mp12 : .mp24
-                let burst = (isSteady || hybridBrightBoost) ? 3 : 2
-                return AutonomousDecision(
-                    detailMode: mp,
-                    maxShutterSeconds: 1.0 / 30.0,
-                    burstFrames: burst,
-                    greenStabilityLimit: 0.080,
-                    isShaky: false,
-                    badgeText: "\(prefix) · \(mp.rawValue) \(burst)×",
-                    sceneIcon: "sun.haze.fill",
-                    isNightScene: false
-                )
-            }
+            // Moderate indoor light: crisp 8K default
+            let burst = isFastMove ? 1 : ((isSteady || hybridBrightBoost) ? 3 : 2)
+            return AutonomousDecision(
+                detailMode: .mp12,
+                recommendedResolution: .res8K,
+                maxShutterSeconds: 1.0 / 30.0,
+                burstFrames: burst,
+                greenStabilityLimit: 0.080,
+                isShaky: isFastMove,
+                badgeText: "\(prefix) · 8K \(burst)×",
+                sceneIcon: isFastMove ? "bolt.fill" : "sun.haze.fill",
+                isNightScene: false
+            )
         }
     }
 }
 
+/// Hardware 48MP -> 12MP Quad-Bayer pixel-binned capture (4032x3024 native on iPhone 16 Pro Main & Ultra-Wide).
 enum CaptureDetailMode: String, CaseIterable, Identifiable, Codable {
     case mp12 = "12MP"
-    case mp24 = "24MP"
-    case mp48 = "48MP"
 
     var id: String { rawValue }
 
-    var targetWidth: Int32 {
-        switch self {
-        case .mp12: return 4032
-        case .mp24: return 5712
-        case .mp48: return 8064
-        }
-    }
+    var targetWidth: Int32 { 4032 }
 
-    var decodeMaxDimension: Int {
-        switch self {
-        case .mp12: return 1400
-        case .mp24: return 1750
-        case .mp48: return 2100
-        }
-    }
+    var decodeMaxDimension: Int { 3072 }
 }
 
 enum ThemeColorHelper {
@@ -258,6 +259,7 @@ enum ThemeColorHelper {
 
 enum StitchingEngine: String, CaseIterable, Identifiable, Codable {
     case visionAIHybrid = "vision_ai_hybrid"
+    case superPointLightGlue = "superpoint_lightglue"
     case opencvAutoStitch = "autostitch"
 
     var id: String { rawValue }
@@ -265,6 +267,7 @@ enum StitchingEngine: String, CaseIterable, Identifiable, Codable {
     var title: String {
         switch self {
         case .visionAIHybrid: return "Vision AI + OpenCV"
+        case .superPointLightGlue: return "SuperPoint + LightGlue AI"
         case .opencvAutoStitch: return "OpenCV Pure"
         }
     }
@@ -272,6 +275,7 @@ enum StitchingEngine: String, CaseIterable, Identifiable, Codable {
     var shortTag: String {
         switch self {
         case .visionAIHybrid: return "VisionAI"
+        case .superPointLightGlue: return "LightGlue"
         case .opencvAutoStitch: return "OpenCV"
         }
     }
@@ -279,6 +283,7 @@ enum StitchingEngine: String, CaseIterable, Identifiable, Codable {
     var badge: String {
         switch self {
         case .visionAIHybrid: return "NEURAL + C++"
+        case .superPointLightGlue: return "COREML ANE"
         case .opencvAutoStitch: return "BUILT-IN · C++"
         }
     }
@@ -287,6 +292,8 @@ enum StitchingEngine: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .visionAIHybrid:
             return "Apple Vision Neural Homography + OpenCV SIFT + Locked Shared Focal + GraphCut"
+        case .superPointLightGlue:
+            return "On-Device CoreML SuperPoint + LightGlue Transformer + OpenCV MAGSAC + Bundle Adjust"
         case .opencvAutoStitch:
             return "Pure OpenCV 5.1 SIFT + Locked Shared Focal + GraphCut + Multi-Band"
         }
@@ -295,6 +302,7 @@ enum StitchingEngine: String, CaseIterable, Identifiable, Codable {
     var iconName: String {
         switch self {
         case .visionAIHybrid: return "sparkles"
+        case .superPointLightGlue: return "brain.head.profile"
         case .opencvAutoStitch: return "pano.fill"
         }
     }
@@ -396,7 +404,7 @@ final class AppSettings: ObservableObject {
     @AppStorage("spherehdr_show_ghost_preview") var showGhostPreview: Bool = true {
         willSet { objectWillChange.send() }
     }
-    @AppStorage("spherehdr_capture_detail_mode") var captureDetailModeRaw: String = CaptureDetailMode.mp24.rawValue {
+    @AppStorage("spherehdr_capture_detail_mode") var captureDetailModeRaw: String = CaptureDetailMode.mp12.rawValue {
         willSet { objectWillChange.send() }
     }
     @AppStorage("spherehdr_dot_lock_mode") var dotLockModeRaw: String = DotLockMode.autoGreen.rawValue {
@@ -434,7 +442,7 @@ final class AppSettings: ObservableObject {
     }
 
     var captureDetailMode: CaptureDetailMode {
-        get { CaptureDetailMode(rawValue: captureDetailModeRaw) ?? .mp24 }
+        get { CaptureDetailMode(rawValue: captureDetailModeRaw) ?? .mp12 }
         set { captureDetailModeRaw = newValue.rawValue }
     }
 
@@ -611,6 +619,9 @@ enum OutputResolution: String, CaseIterable, Identifiable, Codable {
     case res4K = "4K"
     case res6K = "6K"
     case res8K = "8K"
+    case res10K = "10K"
+    case res12K = "12K"
+    case res16K = "16K"
 
     var id: String { rawValue }
 
@@ -619,67 +630,85 @@ enum OutputResolution: String, CaseIterable, Identifiable, Codable {
         case .res4K: return 4096
         case .res6K: return 6144
         case .res8K: return 8192
+        case .res10K: return 10240
+        case .res12K: return 12288
+        case .res16K: return 16384
         }
     }
 
     var height: Int { width / 2 }
 
-    var linkedDetailMode: CaptureDetailMode {
+    var linkedDetailMode: CaptureDetailMode { .mp12 }
+
+    /// Native per-shot decode ceiling matched to true optical detail (from 48MP->12MP hardware binned 4032x3024):
+    var decodeMaxDimension: Int {
         switch self {
-        case .res4K: return .mp12
-        case .res6K: return .mp24
-        case .res8K: return .mp48
+        case .res4K: return 2048
+        case .res6K: return 2560
+        case .res8K: return 3072
+        case .res10K: return 3600
+        case .res12K: return 4032
+        case .res16K: return 4032
         }
     }
 
-    /// Maximum allowed shutter exposure duration (seconds) matched to each resolution tier:
-    /// 4K = fast handheld (1/60s), 6K = balanced (1/30s), 8K = steady low-ISO detail (1/8s)
     var maxShutterDurationSeconds: Double {
         switch self {
-        case .res4K: return 1.0 / 60.0
-        case .res6K: return 1.0 / 30.0
-        case .res8K: return 1.0 / 8.0
+        case .res4K: return 1.0 / 20.0
+        case .res6K: return 1.0 / 12.0
+        case .res8K: return 1.0 / 25.0
+        case .res10K: return 1.0 / 50.0
+        case .res12K: return 1.0 / 100.0
+        case .res16K: return 1.0 / 120.0
         }
     }
 
-    /// Auto-Green stability threshold (rad/s): 4K is forgiving for handheld, 8K waits for rock-steady hold
     var greenStabilityThreshold: Float {
         switch self {
         case .res4K: return 0.115
-        case .res6K: return 0.080
-        case .res8K: return 0.055
+        case .res6K: return 0.085
+        case .res8K: return 0.075
+        case .res10K: return 0.070
+        case .res12K: return 0.065
+        case .res16K: return 0.060
         }
     }
 
     var profileTitle: String {
         switch self {
-        case .res4K: return "Fast"
-        case .res6K: return "Balanced"
-        case .res8K: return "Max Detail"
+        case .res4K: return "Low Light Fast"
+        case .res6K: return "Low Light Clean"
+        case .res8K: return "Crisp 8K Default"
+        case .res10K: return "Daylight 10K"
+        case .res12K: return "Ultra 12K"
+        case .res16K: return "Max 16K"
         }
     }
 
     var profileToast: String {
         switch self {
-        case .res4K: return "4K · Fast (12MP · Quick Shutter ≤1/60s)"
-        case .res6K: return "6K · Balanced (24MP · Normal 1/30–1/50s)"
-        case .res8K: return "8K · Max Detail (48MP · Steady Slow Shutter)"
+        case .res4K: return "4K · Low-Light Fast (12MP Binned)"
+        case .res6K: return "6K · Low-Light Clean (12MP Binned)"
+        case .res8K: return "8K · True Optical Detail (3072px/shot)"
+        case .res10K: return "10K · Daylight Pro (3600px/shot)"
+        case .res12K: return "12K · Full Native 12MP Binned (4032px)"
+        case .res16K: return "16K · Max Optical Detail (4032px)"
         }
     }
 
     func capturePlan(angularSpeed: Float) -> (burstFrames: Int, isShaky: Bool) {
         switch self {
         case .res4K:
-            // Fast handheld: 1x crisp fast shutter (2x only when completely still)
-            return (angularSpeed <= 0.04 ? 2 : 1, angularSpeed > 0.18)
+            return (angularSpeed <= 0.06 ? 2 : 1, angularSpeed > 0.18)
         case .res6K:
-            // Balanced everyday pro: 2-3x fusion when steady
             let frames = angularSpeed <= 0.08 ? 3 : (angularSpeed <= 0.15 ? 2 : 1)
             return (frames, angularSpeed > 0.16)
         case .res8K:
-            // Tripod / rock-steady max detail: 4x deep fusion for ultra-clean 8K
-            let frames = angularSpeed <= 0.06 ? 4 : (angularSpeed <= 0.12 ? 3 : 2)
-            return (frames, angularSpeed > 0.12)
+            let frames = angularSpeed <= 0.07 ? 3 : (angularSpeed <= 0.14 ? 2 : 1)
+            return (frames, angularSpeed > 0.14)
+        case .res10K, .res12K, .res16K:
+            let frames = angularSpeed <= 0.06 ? 2 : 1
+            return (frames, angularSpeed > 0.13)
         }
     }
 }

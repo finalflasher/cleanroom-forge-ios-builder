@@ -19,7 +19,8 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var activeFPS: Int = 60
     @Published var isExposureLocked = false
     @Published var evBias: Float = 0.0
-    private var desiredDetailMode: CaptureDetailMode = AppSettings.shared.captureDetailMode
+    private var desiredDetailMode: CaptureDetailMode = .mp12
+    private var desiredDecodeMaxDim: Int = OutputResolution.res8K.decodeMaxDimension
     private var lastAppliedMaxShutter: Double = -1
     private var lastAppliedTargetFPS: Int = 60
     private var fpsSwitchStreak: Int = 0
@@ -112,7 +113,8 @@ final class CameraManager: NSObject, ObservableObject {
     func applyResolutionProfile(_ res: OutputResolution) {
         sessionQueue.async { [weak self] in
             guard let self = self, let cam = self.currentDevice else { return }
-            self.desiredDetailMode = res.linkedDetailMode
+            self.desiredDetailMode = .mp12
+            self.desiredDecodeMaxDim = res.decodeMaxDimension
             // Release any stale exposure cap so Apple's continuous AE stays completely smooth in preview
             if self.lastAppliedMaxShutter > 0 {
                 self.lastAppliedMaxShutter = -1
@@ -129,7 +131,8 @@ final class CameraManager: NSObject, ObservableObject {
     func applyAutonomousDecision(_ decision: AutonomousDecision) {
         sessionQueue.async { [weak self] in
             guard let self = self else { return }
-            self.desiredDetailMode = decision.detailMode
+            self.desiredDetailMode = .mp12
+            self.desiredDecodeMaxDim = decision.recommendedResolution.decodeMaxDimension
             // Ensure preview AE is never clamped during handheld motion (prevents 1-frame dark flashes)
             if self.lastAppliedMaxShutter > 0, let cam = self.currentDevice {
                 self.lastAppliedMaxShutter = -1
@@ -295,7 +298,7 @@ final class CameraManager: NSObject, ObservableObject {
                 }
 
                 try cam.lockForConfiguration()
-                let wantHiRes = AppSettings.shared.captureDetailMode == .mp48
+                let wantHiRes = false // Always use 60fps 4:3 format with 48MP->12MP hardware Quad-Bayer pixel binning (4032x3024)
                 let candidates = cam.formats.filter { fmt in
                     let dims = CMVideoFormatDescriptionGetDimensions(fmt.formatDescription)
                     let aspect = Float(dims.width) / max(1, Float(dims.height))
@@ -473,7 +476,7 @@ extension CameraManager: AVCapturePhotoCaptureDelegate {
         let mode = activeHDRMode
         let isBurstFusion = activeIsBurstFusion
         let completion = activeCompletion
-        let maxDim = CGFloat(self.desiredDetailMode.decodeMaxDimension)
+        let maxDim = CGFloat(self.desiredDecodeMaxDim)
         collectedPhotoData = []
         activeCompletion = nil
         activeIsBurstFusion = false

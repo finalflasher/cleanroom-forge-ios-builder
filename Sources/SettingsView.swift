@@ -4,6 +4,7 @@ import UserNotifications
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var settings = AppSettings.shared
+    @ObservedObject private var aiModels = AIModelManager.shared
     @ObservedObject private var jobManager = StitchJobManager.shared
     @State private var rawCount: Int = 0
     @State private var rawTotalMB: Double = 0
@@ -56,7 +57,7 @@ struct SettingsView: View {
                         .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
 
-                        Text("SphereHDR v12.2.1")
+                        Text("SphereHDR v12.3.0")
                             .font(.system(size: 11 * tScale, weight: .medium))
                             .monospacedDigit()
                             .foregroundStyle(settings.secondaryText.opacity(0.55))
@@ -163,6 +164,11 @@ struct SettingsView: View {
                             }
                             .padding(13 * uScale)
 
+                            if settings.engine == .superPointLightGlue {
+                                Divider().overlay(settings.dividerColor)
+                                lightGlueModelRow
+                            }
+
                             Divider().overlay(settings.dividerColor)
 
                             Toggle(isOn: $settings.enableHDR) {
@@ -230,6 +236,70 @@ struct SettingsView: View {
                         .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
 
+    }
+
+
+    private var lightGlueModelRow: some View {
+        VStack(alignment: .leading, spacing: 8 * uScale) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("SuperPoint + LightGlue CoreML")
+                        .font(.system(size: 12.5 * tScale, weight: .semibold))
+                        .foregroundStyle(settings.primaryText)
+                    Text(aiModels.errorMessage ?? aiModels.statusMessage)
+                        .font(.system(size: 11 * tScale))
+                        .foregroundStyle(aiModels.errorMessage != nil ? Color.red : settings.secondaryText)
+                }
+                Spacer()
+                if aiModels.isDownloading {
+                    Button {
+                        aiModels.cancelDownload()
+                    } label: {
+                        Text("Cancel")
+                            .font(.system(size: 11.5 * tScale, weight: .semibold))
+                            .foregroundStyle(.red)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.red.opacity(0.14), in: Capsule())
+                    }
+                } else if aiModels.isCompiling {
+                    ProgressView()
+                        .controlSize(.small)
+                } else if aiModels.isInstalled {
+                    Button {
+                        aiModels.deleteModels()
+                    } label: {
+                        Text("Delete")
+                            .font(.system(size: 11.5 * tScale, weight: .semibold))
+                            .foregroundStyle(.red)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.red.opacity(0.14), in: Capsule())
+                    }
+                } else {
+                    Button {
+                        aiModels.startDownload()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.down.circle.fill")
+                                .font(.system(size: 11 * tScale))
+                            Text("Download")
+                                .font(.system(size: 11.5 * tScale, weight: .semibold))
+                        }
+                        .foregroundStyle((ThemeColorHelper.isBrightHex(settings.accentHex) ? Color.black : Color.white))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5)
+                        .background(settings.accentColor, in: Capsule())
+                    }
+                }
+            }
+            if aiModels.isDownloading {
+                ProgressView(value: aiModels.downloadProgress)
+                    .tint(settings.accentColor)
+            }
+        }
+        .padding(.horizontal, 13 * uScale)
+        .padding(.vertical, 10 * uScale)
     }
 
     private var appearanceCard: some View {
@@ -403,6 +473,7 @@ struct SettingsView: View {
 // MARK: - Viewfinder & HUD Sub-Panel
 private struct ViewfinderHUDSettingsPage: View {
     @ObservedObject private var settings = AppSettings.shared
+    @ObservedObject private var aiModels = AIModelManager.shared
 
     private var tScale: CGFloat { CGFloat(max(0.8, min(1.4, settings.uiTextScale))) }
     private var uScale: CGFloat { CGFloat(max(0.8, min(1.3, settings.uiScale))) }
@@ -537,6 +608,7 @@ private struct ViewfinderHUDSettingsPage: View {
 // MARK: - Processing & Storage Sub-Panel
 private struct ProcessingStorageSettingsPage: View {
     @ObservedObject private var settings = AppSettings.shared
+    @ObservedObject private var aiModels = AIModelManager.shared
     @ObservedObject private var jobManager = StitchJobManager.shared
     @Binding var rawCount: Int
     @Binding var rawTotalMB: Double

@@ -346,76 +346,78 @@ enum HDRProcessor {
         let h = buffer.height
         let count = w * h
 
-        var hdrRGBA = [Float](repeating: 1.0, count: count * 4)
-        var sdrRGBA = [Float](repeating: 1.0, count: count * 4)
+        // Zero-copy Float16 (RGBAh) layout cuts peak RAM by 4x so true 10K-16K exports stay safely under iOS memory limits!
+        let rowBytes = w * 4 * MemoryLayout<Float16>.size
+        var hdrData = Data(count: count * 4 * MemoryLayout<Float16>.size)
+        var sdrData = Data(count: count * 4 * MemoryLayout<Float16>.size)
 
         // Project Indigo / GCam HDR+ Natural Filmic Tone Mapping + True >1.0..6.0 Specular EDR Pop!
         buffer.rgb.withUnsafeBufferPointer { src in
-            for i in 0..<count {
-                let s = i * 3
-                let d = i * 4
-                let r0 = max(0, src[s])
-                let g0 = max(0, src[s + 1])
-                let b0 = max(0, src[s + 2])
+            hdrData.withUnsafeMutableBytes { hdrRaw in
+                sdrData.withUnsafeMutableBytes { sdrRaw in
+                    guard let hdrPtr = hdrRaw.baseAddress?.assumingMemoryBound(to: Float16.self),
+                          let sdrPtr = sdrRaw.baseAddress?.assumingMemoryBound(to: Float16.self) else { return }
 
-                let lum = 0.2126 * r0 + 0.7152 * g0 + 0.0722 * b0
+                    for i in 0..<count {
+                        let s = i * 3
+                        let d = i * 4
+                        let r0 = max(0, src[s])
+                        let g0 = max(0, src[s + 1])
+                        let b0 = max(0, src[s + 2])
 
-                // 1) Natural Photographic Shadow-Depth & Midtone Micro-Contrast (Indigo look: rich blacks, zero washed-out haze)
-                var contrastGain: Float = 1.0
-                if lum > 0.001 && lum < 0.75 {
-                    let shadowAnchor = powf(max(0.0001, lum / 0.18), 1.07) * 0.18
-                    contrastGain = (lum * 0.55 + shadowAnchor * 0.45) / lum
+                        let lum = 0.2126 * r0 + 0.7152 * g0 + 0.0722 * b0
+
+                        var contrastGain: Float = 1.0
+                        if lum > 0.001 && lum < 0.75 {
+                            let shadowAnchor = powf(max(0.0001, lum / 0.18), 1.07) * 0.18
+                            contrastGain = (lum * 0.55 + shadowAnchor * 0.45) / lum
+                        }
+
+                        var hr = r0 * contrastGain
+                        var hg = g0 * contrastGain
+                        var hb = b0 * contrastGain
+                        let hLum = 0.2126 * hr + 0.7152 * hg + 0.0722 * hb
+                        if buffer.isEDR && hLum > 0.78 {
+                            let t = min(1.0, (hLum - 0.78) / 1.4)
+                            let edrLift = 1.0 + 0.85 * t * t
+                            hr = min(6.0, hr * edrLift)
+                            hg = min(6.0, hg * edrLift)
+                            hb = min(6.0, hb * edrLift)
+                        }
+                        hdrPtr[d]     = Float16(hr)
+                        hdrPtr[d + 1] = Float16(hg)
+                        hdrPtr[d + 2] = Float16(hb)
+                        hdrPtr[d + 3] = Float16(1.0)
+
+                        if hLum > 0.62 {
+                            let mappedLum = 0.62 + 0.36 * (1.0 - exp(-(hLum - 0.62) * 1.15))
+                            let scale = mappedLum / max(0.0001, hLum)
+                            sdrPtr[d]     = Float16(min(1.0, hr * scale))
+                            sdrPtr[d + 1] = Float16(min(1.0, hg * scale))
+                            sdrPtr[d + 2] = Float16(min(1.0, hb * scale))
+                        } else {
+                            sdrPtr[d]     = Float16(min(1.0, hr))
+                            sdrPtr[d + 1] = Float16(min(1.0, hg))
+                            sdrPtr[d + 2] = Float16(min(1.0, hb))
+                        }
+                        sdrPtr[d + 3] = Float16(1.0)
+                    }
                 }
-
-                // 2) True EDR HDR Layer: Preserves real >1.0..6.0 linear Display P3 headroom + natural specular brilliance
-                var hr = r0 * contrastGain
-                var hg = g0 * contrastGain
-                var hb = b0 * contrastGain
-                let hLum = 0.2126 * hr + 0.7152 * hg + 0.0722 * hb
-                if buffer.isEDR && hLum > 0.78 {
-                    let t = min(1.0, (hLum - 0.78) / 1.4)
-                    let edrLift = 1.0 + 0.85 * t * t
-                    hr = min(6.0, hr * edrLift)
-                    hg = min(6.0, hg * edrLift)
-                    hb = min(6.0, hb * edrLift)
-                }
-                hdrRGBA[d]     = hr
-                hdrRGBA[d + 1] = hg
-                hdrRGBA[d + 2] = hb
-                hdrRGBA[d + 3] = 1.0
-
-                // 3) Filmic SDR Base Layer: Soft shoulder roll-off above 0.62 so SDR looks natural & creates strong Gain Map delta!
-                if hLum > 0.62 {
-                    let mappedLum = 0.62 + 0.36 * (1.0 - exp(-(hLum - 0.62) * 1.15))
-                    let scale = mappedLum / max(0.0001, hLum)
-                    sdrRGBA[d]     = min(1.0, hr * scale)
-                    sdrRGBA[d + 1] = min(1.0, hg * scale)
-                    sdrRGBA[d + 2] = min(1.0, hb * scale)
-                } else {
-                    sdrRGBA[d]     = min(1.0, hr)
-                    sdrRGBA[d + 1] = min(1.0, hg)
-                    sdrRGBA[d + 2] = min(1.0, hb)
-                }
-                sdrRGBA[d + 3] = 1.0
             }
         }
-
-        let rowBytes = w * 4 * MemoryLayout<Float>.size
-        let hdrData = hdrRGBA.withUnsafeBytes { Data($0) }
-        let sdrData = sdrRGBA.withUnsafeBytes { Data($0) }
 
         let hdrCI = CIImage(
             bitmapData: hdrData,
             bytesPerRow: rowBytes,
             size: CGSize(width: w, height: h),
-            format: .RGBAf,
+            format: .RGBAh,
             colorSpace: extendedLinearP3
         )
         let sdrCI = CIImage(
             bitmapData: sdrData,
             bytesPerRow: rowBytes,
             size: CGSize(width: w, height: h),
-            format: .RGBAf,
+            format: .RGBAh,
             colorSpace: extendedLinearP3
         )
 
@@ -446,14 +448,18 @@ enum HDRProcessor {
             finalHDRCI = hdrCI.settingProperties(props)
         }
 
-        let rect = CGRect(x: 0, y: 0, width: w, height: h)
+        // Keep on-screen preview UIImages capped at 8K while JPEG saves the FULL 10K/12K/16K resolution!
+        let previewScale: CGFloat = (w > 8192) ? (8192.0 / CGFloat(w)) : 1.0
+        let previewSDRCI = (previewScale < 1.0) ? sdrCI.transformed(by: CGAffineTransform(scaleX: previewScale, y: previewScale)) : sdrCI
+        let previewHDRCI = (previewScale < 1.0) ? hdrCI.transformed(by: CGAffineTransform(scaleX: previewScale, y: previewScale)) : hdrCI
+        let previewRect = CGRect(x: 0, y: 0, width: Int(round(CGFloat(w) * previewScale)), height: Int(round(CGFloat(h) * previewScale)))
 
-        guard let sdrCG = ciContext.createCGImage(sdrCI, from: rect, format: .RGBA8, colorSpace: displayP3) else {
+        guard let sdrCG = ciContext.createCGImage(previewSDRCI, from: previewRect, format: .RGBA8, colorSpace: displayP3) else {
             return nil
         }
         let sdrUI = UIImage(cgImage: sdrCG)
 
-        let edrCG = ciContext.createCGImage(hdrCI, from: rect, format: .RGB10, colorSpace: hlg2100) ?? sdrCG
+        let edrCG = ciContext.createCGImage(previewHDRCI, from: previewRect, format: .RGB10, colorSpace: hlg2100) ?? sdrCG
         let edrUI = UIImage(cgImage: edrCG)
 
         var jpegData: Data?
@@ -463,7 +469,7 @@ enum HDRProcessor {
                     of: finalSDRCI,
                     colorSpace: displayP3,
                     options: [
-                        kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.92,
+                        kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.94,
                         CIImageRepresentationOption.hdrImage: finalHDRCI
                     ]
                 )
@@ -473,7 +479,7 @@ enum HDRProcessor {
             jpegData = ciContext.jpegRepresentation(
                 of: finalSDRCI,
                 colorSpace: displayP3,
-                options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.92]
+                options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.94]
             )
         }
         guard let finalJPEG = jpegData else { return nil }

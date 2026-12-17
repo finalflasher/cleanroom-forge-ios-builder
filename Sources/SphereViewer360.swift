@@ -364,7 +364,7 @@ struct SphereViewer360Sheet: View {
 private enum SphereTransformEngine {
     static func rotateEquirectangular(image: UIImage, rollDeg: Float, pitchDeg: Float, yawDeg: Float) -> UIImage? {
         guard let (srcBytes, srcW, srcH) = extractRGBA(image) else { return nil }
-        let outW = min(srcW, 4096)
+        let outW = min(srcW, 8192)
         let outH = outW / 2
         var dst = [UInt8](repeating: 255, count: outW * outH * 4)
 
@@ -400,7 +400,7 @@ private enum SphereTransformEngine {
 
     private static func extractRGBA(_ image: UIImage) -> ([UInt8], Int, Int)? {
         guard let cg = image.cgImage else { return nil }
-        let w = min(cg.width, 4096)
+        let w = min(cg.width, 8192)
         let h = max(2, Int(round(Double(cg.height) * Double(w) / Double(max(1, cg.width)))))
         var bytes = [UInt8](repeating: 0, count: w * h * 4)
         let cs = CGColorSpaceCreateDeviceRGB()
