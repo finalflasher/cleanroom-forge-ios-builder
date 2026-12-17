@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "11.6.1",
+          "buildVersion": "22",
+          "date": "2026-12-17T06:07:39Z",
+          "localizedDescription": "\u2022 Fixed 1-frame dark viewfinder flash during handheld panning (per-shot 12MP/24MP/48MP without live session reconfigure).\n\u2022 Removed live preview exposure clamping on gyro motion.\n\u2022 Added 1.5s hysteretic debounce to Auto FPS (30\u219460fps) to stop indoor flicker.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v11.6.1/SphereHDR_v11.6.1.ipa",
+          "size": 4168006,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "11.6.0",
           "buildVersion": "21",
           "date": "2026-12-16T22:27:00Z",
@@ -137,11 +146,11 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "11.6.0",
-      "versionDate": "2026-12-16T22:27:00Z",
-      "versionDescription": "v11.6.0: Project Indigo reversible Log-HDR stitching (+2.6 stops EDR headroom) + unbroken Apple ISO HDR Gain Map XMP merge (true >1.0 highlight pop in Apple Photos), plus 3-Mode Autonomous / Hybrid / Manual Light+Gyro Camera Brain.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v11.6.0/SphereHDR_v11.6.0.ipa",
-      "size": 4167880
+      "version": "11.6.1",
+      "versionDate": "2026-12-17T06:07:39Z",
+      "versionDescription": "\u2022 Fixed 1-frame dark viewfinder flash during handheld panning (per-shot 12MP/24MP/48MP without live session reconfigure).\n\u2022 Removed live preview exposure clamping on gyro motion.\n\u2022 Added 1.5s hysteretic debounce to Auto FPS (30\u219460fps) to stop indoor flicker.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v11.6.1/SphereHDR_v11.6.1.ipa",
+      "size": 4168006
     }
   ],
   "news": [
