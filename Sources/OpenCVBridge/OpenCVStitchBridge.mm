@@ -150,6 +150,7 @@ bool runGyroStabilizedDetailStitch(
     const std::vector<GyroBasis> &gyros,
     const std::vector<double> &hFovs,
     cv::Mat &outPanoBGR,
+    cv::Mat &outValidMask,
     int &outStatusCode,
     StitchProgressBlock progressBlock
 ) {
@@ -574,6 +575,10 @@ bool runGyroStabilizedDetailStitch(
             cv::inpaint(outPanoBGR, seamHoles, inpainted, 5.0, cv::INPAINT_TELEA);
             inpainted.copyTo(outPanoBGR, seamHoles);
         }
+        // Preserve exact pixel validity mask so pitch-black objects (TVs, dark furniture) are NEVER mistaken for empty holes!
+        cv::bitwise_or(resultMask, unionCoverage, outValidMask);
+    } else if (!resultMask.empty()) {
+        outValidMask = resultMask.clone();
     }
 
     if (outPanoBGR.empty()) {
@@ -644,10 +649,10 @@ bool runGyroStabilizedDetailStitch(
 
         if (imgs.size() < 2) { return nil; }
 
-        cv::Mat panoBGR;
+        cv::Mat panoBGR, panoMask;
         int statusCode = -1;
 
-        bool ok = runGyroStabilizedDetailStitch(imgs, gyros, fovs, panoBGR, statusCode, progressBlock);
+        bool ok = runGyroStabilizedDetailStitch(imgs, gyros, fovs, panoBGR, panoMask, statusCode, progressBlock);
 
         if (!ok || panoBGR.empty()) {
             if (progressBlock) {
@@ -677,6 +682,12 @@ bool runGyroStabilizedDetailStitch(
 
         cv::Mat panoRGBA;
         cv::cvtColor(panoBGR, panoRGBA, cv::COLOR_BGR2RGBA);
+        if (!panoMask.empty() && panoMask.size() == panoRGBA.size()) {
+            std::vector<cv::Mat> ch;
+            cv::split(panoRGBA, ch);
+            ch[3] = panoMask;
+            cv::merge(ch, panoRGBA);
+        }
         if (!panoRGBA.isContinuous()) {
             panoRGBA = panoRGBA.clone();
         }

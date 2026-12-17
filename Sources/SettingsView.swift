@@ -19,39 +19,206 @@ struct SettingsView: View {
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18 * uScale) {
+                        // 1. Core Capture Controls (Right on main screen — zero digging)
                         VStack(spacing: 0) {
-                            NavigationLink {
-                                AppearanceSettingsPage()
-                            } label: {
-                                categoryRow(
-                                    icon: "paintpalette.fill",
-                                    title: "Appearance",
-                                    value: settings.themePreset.title
-                                )
+                            VStack(alignment: .leading, spacing: 11) {
+                                Text("Camera Mode")
+                                    .font(.system(size: 16 * tScale, weight: .semibold))
+                                    .foregroundStyle(settings.primaryText)
+
+                                HStack(spacing: 8) {
+                                    ForEach(CameraBrainMode.allCases) { mode in
+                                        let selected = settings.cameraBrainMode == mode
+                                        Button {
+                                            withAnimation(.easeInOut(duration: 0.16)) {
+                                                settings.cameraBrainModeRaw = mode.rawValue
+                                            }
+                                        } label: {
+                                            Text(mode.rawValue)
+                                                .font(.system(size: 13 * tScale, weight: .bold))
+                                                .tracking(0.3)
+                                                .foregroundStyle(selected ? settings.accentForeground : settings.primaryText.opacity(0.85))
+                                                .frame(maxWidth: .infinity)
+                                                .padding(.vertical, 10 * uScale)
+                                                .background(
+                                                    selected ? settings.accentColor : settings.elevatedSurface,
+                                                    in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                                )
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
                             }
-                            .buttonStyle(.plain)
+                            .padding(16 * uScale)
 
                             Divider().overlay(settings.dividerColor)
 
-                            NavigationLink {
-                                CaptureSettingsPage()
-                            } label: {
-                                categoryRow(
-                                    icon: "camera.aperture",
-                                    title: "Capture",
-                                    value: settings.cameraBrainMode.rawValue
-                                )
+                            Toggle(isOn: $settings.enableHDR) {
+                                Text("True HDR / EDR")
+                                    .font(.system(size: 16 * tScale, weight: .semibold))
+                                    .foregroundStyle(settings.primaryText)
                             }
-                            .buttonStyle(.plain)
+                            .tint(settings.toggleTintColor)
+                            .padding(16 * uScale)
 
                             Divider().overlay(settings.dividerColor)
 
+                            VStack(alignment: .leading, spacing: 11) {
+                                HStack {
+                                    Text("Dot Lock")
+                                        .font(.system(size: 16 * tScale, weight: .semibold))
+                                        .foregroundStyle(settings.primaryText)
+                                    Spacer()
+                                    Text(String(format: "%.1fs", settings.dotLockDuration))
+                                        .font(.system(size: 13 * tScale, weight: .bold))
+                                        .monospacedDigit()
+                                        .foregroundStyle(settings.accentForeground)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 3)
+                                        .background(settings.accentColor, in: Capsule())
+                                }
+
+                                HStack(spacing: 8) {
+                                    ForEach(DotLockMode.allCases) { mode in
+                                        let selected = settings.dotLockMode == mode
+                                        Button {
+                                            withAnimation(.easeInOut(duration: 0.16)) {
+                                                settings.dotLockModeRaw = mode.rawValue
+                                            }
+                                        } label: {
+                                            Text(mode.rawValue)
+                                                .font(.system(size: 13 * tScale, weight: .bold))
+                                                .foregroundStyle(selected ? settings.accentForeground : settings.primaryText.opacity(0.85))
+                                                .frame(maxWidth: .infinity)
+                                                .padding(.vertical, 9 * uScale)
+                                                .background(
+                                                    selected ? settings.accentColor : settings.elevatedSurface,
+                                                    in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                                )
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+
+                                Slider(value: $settings.dotLockDuration, in: 0.5...2.5, step: 0.1)
+                                    .tint(settings.accentColor)
+                            }
+                            .padding(16 * uScale)
+
+                            Divider().overlay(settings.dividerColor)
+
+                            Toggle(isOn: $settings.silentShutter) {
+                                Text("Silent Shutter")
+                                    .font(.system(size: 16 * tScale, weight: .semibold))
+                                    .foregroundStyle(settings.primaryText)
+                            }
+                            .tint(settings.toggleTintColor)
+                            .padding(16 * uScale)
+                        }
+                        .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
+
+                        // 2. Quick Theme & Display Scale (Right on main screen)
+                        VStack(spacing: 0) {
+                            VStack(alignment: .leading, spacing: 12) {
+                                Text("Theme")
+                                    .font(.system(size: 16 * tScale, weight: .semibold))
+                                    .foregroundStyle(settings.primaryText)
+
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 12 * uScale) {
+                                        ForEach(ThemePreset.allCases) { preset in
+                                            let isSelected = settings.themePreset == preset
+                                            let displaySwatch: Color = (preset == .custom)
+                                                ? ThemeColorHelper.color(fromHex: settings.customAccentHex)
+                                                : preset.swatchColor
+
+                                            Button {
+                                                withAnimation(.easeInOut(duration: 0.2)) {
+                                                    settings.themePreset = preset
+                                                }
+                                            } label: {
+                                                ZStack {
+                                                    Circle()
+                                                        .fill(displaySwatch)
+                                                        .frame(width: 34 * uScale, height: 34 * uScale)
+                                                    if isSelected {
+                                                        Image(systemName: "checkmark")
+                                                            .font(.system(size: 13 * uScale, weight: .bold))
+                                                            .foregroundStyle(
+                                                                preset == .custom
+                                                                    ? (ThemeColorHelper.isBrightHex(settings.customAccentHex) ? .black : .white)
+                                                                    : (preset.needsDarkForeground ? .black : .white)
+                                                            )
+                                                    }
+                                                }
+                                                .overlay(
+                                                    Circle()
+                                                        .stroke(isSelected ? settings.primaryText : Color.clear, lineWidth: 2)
+                                                        .padding(-3)
+                                                )
+                                                .padding(3)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(16 * uScale)
+
+                            Divider().overlay(settings.dividerColor)
+
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Text("UI Text Size")
+                                        .font(.system(size: 16 * tScale, weight: .semibold))
+                                        .foregroundStyle(settings.primaryText)
+                                    Spacer()
+                                    Text(String(format: "%.0f%%", settings.uiTextScale * 100))
+                                        .font(.system(size: 13 * tScale, weight: .bold))
+                                        .monospacedDigit()
+                                        .foregroundStyle(settings.accentForeground)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 3)
+                                        .background(settings.accentColor, in: Capsule())
+                                }
+                                Slider(value: $settings.uiTextScale, in: 0.9...1.8, step: 0.05)
+                                    .tint(settings.accentColor)
+                            }
+                            .padding(16 * uScale)
+
+                            Divider().overlay(settings.dividerColor)
+
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Text("UI Scale")
+                                        .font(.system(size: 16 * tScale, weight: .semibold))
+                                        .foregroundStyle(settings.primaryText)
+                                    Spacer()
+                                    Text(String(format: "%.0f%%", settings.uiScale * 100))
+                                        .font(.system(size: 13 * tScale, weight: .bold))
+                                        .monospacedDigit()
+                                        .foregroundStyle(settings.accentForeground)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 3)
+                                        .background(settings.accentColor, in: Capsule())
+                                }
+                                Slider(value: $settings.uiScale, in: 0.8...1.4, step: 0.05)
+                                    .tint(settings.accentColor)
+                            }
+                            .padding(16 * uScale)
+                        }
+                        .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
+
+                        // 3. Secondary Sub-Panels (Viewfinder & Processing)
+                        VStack(spacing: 0) {
                             NavigationLink {
                                 ViewfinderHUDSettingsPage()
                             } label: {
-                                categoryRow(
+                                subPanelRow(
                                     icon: "viewfinder",
-                                    title: "Viewfinder",
+                                    title: "Viewfinder & HUD",
                                     value: String(format: "%.1f×", settings.overlayScale)
                                 )
                             }
@@ -66,9 +233,9 @@ struct SettingsView: View {
                                     showClearConfirm: $showClearConfirm
                                 )
                             } label: {
-                                categoryRow(
+                                subPanelRow(
                                     icon: "cpu",
-                                    title: "Processing",
+                                    title: "Processing & Storage",
                                     value: rawCount > 0 ? "\(rawCount) Raw" : "Clean"
                                 )
                             }
@@ -77,11 +244,12 @@ struct SettingsView: View {
                         .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
 
-                        Text("SphereHDR v11.8.0")
-                            .font(.system(size: 12 * tScale, weight: .medium, design: .monospaced))
-                            .foregroundStyle(settings.secondaryText.opacity(0.6))
+                        Text("SphereHDR v11.9.0")
+                            .font(.system(size: 12 * tScale, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(settings.secondaryText.opacity(0.55))
                             .frame(maxWidth: .infinity)
-                            .padding(.top, 8)
+                            .padding(.top, 4)
                     }
                     .padding(16)
                 }
@@ -114,12 +282,12 @@ struct SettingsView: View {
         .animation(.easeInOut(duration: 0.22), value: settings.accentHex)
     }
 
-    private func categoryRow(icon: String, title: String, value: String) -> some View {
+    private func subPanelRow(icon: String, title: String, value: String) -> some View {
         HStack(spacing: 14 * uScale) {
             Image(systemName: icon)
-                .font(.system(size: 17 * uScale, weight: .semibold))
+                .font(.system(size: 16 * uScale, weight: .semibold))
                 .foregroundStyle(settings.accentForeground)
-                .frame(width: 38 * uScale, height: 38 * uScale)
+                .frame(width: 36 * uScale, height: 36 * uScale)
                 .background(settings.accentColor, in: RoundedRectangle(cornerRadius: 10 * uScale, style: .continuous))
 
             Text(title)
@@ -129,7 +297,8 @@ struct SettingsView: View {
             Spacer()
 
             Text(value)
-                .font(.system(size: 13 * tScale, weight: .medium, design: .monospaced))
+                .font(.system(size: 13 * tScale, weight: .medium))
+                .monospacedDigit()
                 .foregroundStyle(settings.secondaryText)
 
             Image(systemName: "chevron.right")
@@ -137,7 +306,7 @@ struct SettingsView: View {
                 .foregroundStyle(settings.secondaryText.opacity(0.6))
         }
         .padding(.horizontal, 16 * uScale)
-        .padding(.vertical, 15 * uScale)
+        .padding(.vertical, 14 * uScale)
         .contentShape(Rectangle())
     }
 
@@ -149,286 +318,7 @@ struct SettingsView: View {
     }
 }
 
-// MARK: - 1. Appearance Sub-Page
-private struct AppearanceSettingsPage: View {
-    @ObservedObject private var settings = AppSettings.shared
-
-    private var tScale: CGFloat { CGFloat(max(0.9, min(1.8, settings.uiTextScale))) }
-    private var uScale: CGFloat { CGFloat(max(0.8, min(1.4, settings.uiScale))) }
-
-    private var customColorBinding: Binding<Color> {
-        Binding(
-            get: { ThemeColorHelper.color(fromHex: settings.customAccentHex) },
-            set: { newColor in
-                settings.customAccentHex = ThemeColorHelper.hex(from: newColor)
-                settings.themePreset = .custom
-            }
-        )
-    }
-
-    var body: some View {
-        let cols = Array(repeating: GridItem(.flexible(), spacing: 10), count: 4)
-        ZStack {
-            settings.surfaceBackground.ignoresSafeArea()
-            ScrollView {
-                VStack(spacing: 18 * uScale) {
-                    // Theme Palette Card
-                    VStack(alignment: .leading, spacing: 14 * uScale) {
-                        LazyVGrid(columns: cols, spacing: 10) {
-                            ForEach(ThemePreset.allCases) { preset in
-                                let isSelected = settings.themePreset == preset
-                                let displaySwatch: Color = (preset == .custom)
-                                    ? ThemeColorHelper.color(fromHex: settings.customAccentHex)
-                                    : preset.swatchColor
-
-                                Button {
-                                    withAnimation(.easeInOut(duration: 0.2)) {
-                                        settings.themePreset = preset
-                                    }
-                                } label: {
-                                    VStack(spacing: 6) {
-                                        ZStack {
-                                            Circle()
-                                                .fill(displaySwatch)
-                                                .frame(width: 36 * uScale, height: 36 * uScale)
-                                            if isSelected {
-                                                Image(systemName: "checkmark")
-                                                    .font(.system(size: 13 * uScale, weight: .bold))
-                                                    .foregroundStyle(
-                                                        preset == .custom
-                                                            ? (ThemeColorHelper.isBrightHex(settings.customAccentHex) ? .black : .white)
-                                                            : (preset.needsDarkForeground ? .black : .white)
-                                                    )
-                                            }
-                                        }
-                                        .overlay(
-                                            Circle()
-                                                .stroke(isSelected ? settings.primaryText : Color.clear, lineWidth: 2)
-                                                .padding(-3)
-                                        )
-
-                                        Text(preset.title)
-                                            .font(.system(size: 11 * tScale, weight: isSelected ? .bold : .medium))
-                                            .foregroundStyle(isSelected ? settings.primaryText : settings.secondaryText)
-                                            .lineLimit(1)
-                                            .minimumScaleFactor(0.75)
-                                    }
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 6)
-                                    .background(
-                                        isSelected ? settings.elevatedSurface : Color.clear,
-                                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-
-                        Divider().overlay(settings.dividerColor)
-
-                        ColorPicker("Custom Seed", selection: customColorBinding, supportsOpacity: false)
-                            .font(.system(size: 16 * tScale, weight: .semibold))
-                            .foregroundStyle(settings.primaryText)
-                    }
-                    .padding(16 * uScale)
-                    .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
-
-                    // UI Text & UI Scale Sliders
-                    VStack(spacing: 0) {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
-                                Text("UI Text Size")
-                                    .font(.system(size: 16 * tScale, weight: .semibold))
-                                    .foregroundStyle(settings.primaryText)
-                                Spacer()
-                                Text(String(format: "%.0f%%", settings.uiTextScale * 100))
-                                    .font(.system(size: 13 * tScale, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(settings.accentForeground)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .background(settings.accentColor, in: Capsule())
-                            }
-                            Slider(value: $settings.uiTextScale, in: 0.9...1.8, step: 0.05)
-                                .tint(settings.accentColor)
-                        }
-                        .padding(16 * uScale)
-
-                        Divider().overlay(settings.dividerColor)
-
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
-                                Text("UI Scale")
-                                    .font(.system(size: 16 * tScale, weight: .semibold))
-                                    .foregroundStyle(settings.primaryText)
-                                Spacer()
-                                Text(String(format: "%.0f%%", settings.uiScale * 100))
-                                    .font(.system(size: 13 * tScale, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(settings.accentForeground)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .background(settings.accentColor, in: Capsule())
-                            }
-                            Slider(value: $settings.uiScale, in: 0.8...1.4, step: 0.05)
-                                .tint(settings.accentColor)
-                        }
-                        .padding(16 * uScale)
-                    }
-                    .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
-                }
-                .padding(16)
-            }
-        }
-        .navigationTitle("Appearance")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-// MARK: - 2. Capture Sub-Page
-private struct CaptureSettingsPage: View {
-    @ObservedObject private var settings = AppSettings.shared
-
-    private var tScale: CGFloat { CGFloat(max(0.9, min(1.8, settings.uiTextScale))) }
-    private var uScale: CGFloat { CGFloat(max(0.8, min(1.4, settings.uiScale))) }
-
-    var body: some View {
-        ZStack {
-            settings.surfaceBackground.ignoresSafeArea()
-            ScrollView {
-                VStack(spacing: 18 * uScale) {
-                    VStack(spacing: 0) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("Camera Mode")
-                                .font(.system(size: 16 * tScale, weight: .semibold))
-                                .foregroundStyle(settings.primaryText)
-
-                            HStack(spacing: 8) {
-                                ForEach(CameraBrainMode.allCases) { mode in
-                                    let selected = settings.cameraBrainMode == mode
-                                    Button {
-                                        withAnimation(.easeInOut(duration: 0.16)) {
-                                            settings.cameraBrainModeRaw = mode.rawValue
-                                        }
-                                    } label: {
-                                        Text(mode.rawValue)
-                                            .font(.system(size: 13 * tScale, weight: .bold, design: .monospaced))
-                                            .foregroundStyle(selected ? settings.accentForeground : settings.primaryText.opacity(0.85))
-                                            .frame(maxWidth: .infinity)
-                                            .padding(.vertical, 10 * uScale)
-                                            .background(
-                                                selected ? settings.accentColor : settings.elevatedSurface,
-                                                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                            )
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-                        .padding(16 * uScale)
-
-                        Divider().overlay(settings.dividerColor)
-
-                        Toggle(isOn: $settings.enableHDR) {
-                            Text("True HDR / EDR")
-                                .font(.system(size: 16 * tScale, weight: .semibold))
-                                .foregroundStyle(settings.primaryText)
-                        }
-                        .tint(settings.toggleTintColor)
-                        .padding(16 * uScale)
-
-                        Divider().overlay(settings.dividerColor)
-
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("Dot Lock")
-                                .font(.system(size: 16 * tScale, weight: .semibold))
-                                .foregroundStyle(settings.primaryText)
-
-                            HStack(spacing: 8) {
-                                ForEach(DotLockMode.allCases) { mode in
-                                    let selected = settings.dotLockMode == mode
-                                    Button {
-                                        withAnimation(.easeInOut(duration: 0.16)) {
-                                            settings.dotLockModeRaw = mode.rawValue
-                                        }
-                                    } label: {
-                                        Text(mode.rawValue)
-                                            .font(.system(size: 13 * tScale, weight: .bold, design: .monospaced))
-                                            .foregroundStyle(selected ? settings.accentForeground : settings.primaryText.opacity(0.85))
-                                            .frame(maxWidth: .infinity)
-                                            .padding(.vertical, 10 * uScale)
-                                            .background(
-                                                selected ? settings.accentColor : settings.elevatedSurface,
-                                                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                            )
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-
-                            HStack {
-                                Text("Lock Timing")
-                                    .font(.system(size: 15 * tScale, weight: .medium))
-                                    .foregroundStyle(settings.secondaryText)
-                                Spacer()
-                                Text(String(format: "%.1fs", settings.dotLockDuration))
-                                    .font(.system(size: 13 * tScale, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(settings.accentForeground)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .background(settings.accentColor, in: Capsule())
-                            }
-                            .padding(.top, 4)
-
-                            Slider(value: $settings.dotLockDuration, in: 0.5...2.5, step: 0.1)
-                                .tint(settings.accentColor)
-                        }
-                        .padding(16 * uScale)
-                    }
-                    .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
-
-                    VStack(spacing: 0) {
-                        Toggle(isOn: $settings.tagGPSLocation) {
-                            Text("GPS Location")
-                                .font(.system(size: 16 * tScale, weight: .semibold))
-                                .foregroundStyle(settings.primaryText)
-                        }
-                        .tint(settings.toggleTintColor)
-                        .padding(16 * uScale)
-
-                        Divider().overlay(settings.dividerColor)
-
-                        Toggle(isOn: $settings.autoCapPoles) {
-                            Text("Pole Auto-Cap")
-                                .font(.system(size: 16 * tScale, weight: .semibold))
-                                .foregroundStyle(settings.primaryText)
-                        }
-                        .tint(settings.toggleTintColor)
-                        .padding(16 * uScale)
-
-                        Divider().overlay(settings.dividerColor)
-
-                        Toggle(isOn: $settings.silentShutter) {
-                            Text("Silent Shutter")
-                                .font(.system(size: 16 * tScale, weight: .semibold))
-                                .foregroundStyle(settings.primaryText)
-                        }
-                        .tint(settings.toggleTintColor)
-                        .padding(16 * uScale)
-                    }
-                    .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
-                }
-                .padding(16)
-            }
-        }
-        .navigationTitle("Capture")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-// MARK: - 3. Viewfinder Sub-Page
+// MARK: - Viewfinder & HUD Sub-Panel
 private struct ViewfinderHUDSettingsPage: View {
     @ObservedObject private var settings = AppSettings.shared
 
@@ -518,10 +408,11 @@ private struct ViewfinderHUDSettingsPage: View {
                                     .foregroundStyle(settings.primaryText)
                                 Spacer()
                                 Text(String(format: "%.1f×", settings.overlayScale))
-                                    .font(.system(size: 13 * tScale, weight: .bold, design: .monospaced))
+                                    .font(.system(size: 13 * tScale, weight: .bold))
+                                    .monospacedDigit()
                                     .foregroundStyle(settings.accentForeground)
                                     .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
+                                    .padding(.vertical, 3)
                                     .background(settings.accentColor, in: Capsule())
                             }
                             Slider(value: $settings.overlayScale, in: 0.6...2.5, step: 0.1)
@@ -538,10 +429,11 @@ private struct ViewfinderHUDSettingsPage: View {
                                     .foregroundStyle(settings.primaryText)
                                 Spacer()
                                 Text(String(format: "%.1f×", settings.controlBarScale))
-                                    .font(.system(size: 13 * tScale, weight: .bold, design: .monospaced))
+                                    .font(.system(size: 13 * tScale, weight: .bold))
+                                    .monospacedDigit()
                                     .foregroundStyle(settings.accentForeground)
                                     .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
+                                    .padding(.vertical, 3)
                                     .background(settings.accentColor, in: Capsule())
                             }
                             Slider(value: $settings.controlBarScale, in: 0.8...2.0, step: 0.1)
@@ -555,12 +447,12 @@ private struct ViewfinderHUDSettingsPage: View {
                 .padding(16)
             }
         }
-        .navigationTitle("Viewfinder")
+        .navigationTitle("Viewfinder & HUD")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
 
-// MARK: - 4. Processing Sub-Page
+// MARK: - Processing & Storage Sub-Panel
 private struct ProcessingStorageSettingsPage: View {
     @ObservedObject private var settings = AppSettings.shared
     @ObservedObject private var jobManager = StitchJobManager.shared
@@ -570,6 +462,16 @@ private struct ProcessingStorageSettingsPage: View {
 
     private var tScale: CGFloat { CGFloat(max(0.9, min(1.8, settings.uiTextScale))) }
     private var uScale: CGFloat { CGFloat(max(0.8, min(1.4, settings.uiScale))) }
+
+    private var customColorBinding: Binding<Color> {
+        Binding(
+            get: { ThemeColorHelper.color(fromHex: settings.customAccentHex) },
+            set: { newColor in
+                settings.customAccentHex = ThemeColorHelper.hex(from: newColor)
+                settings.themePreset = .custom
+            }
+        )
+    }
 
     var body: some View {
         let liveSupported = jobManager.areLiveActivitiesSupported
@@ -595,7 +497,7 @@ private struct ProcessingStorageSettingsPage: View {
                                         .font(.system(size: 16 * tScale, weight: .semibold))
                                         .foregroundStyle(settings.primaryText)
                                     Text(liveSupported ? "ON" : "OFF")
-                                        .font(.system(size: 10 * tScale, weight: .bold, design: .monospaced))
+                                        .font(.system(size: 10 * tScale, weight: .bold))
                                         .foregroundStyle(settings.accentForeground)
                                         .padding(.horizontal, 7)
                                         .padding(.vertical, 3)
@@ -619,6 +521,26 @@ private struct ProcessingStorageSettingsPage: View {
                             }
                         }
                         .padding(16 * uScale)
+
+                        Divider().overlay(settings.dividerColor)
+
+                        Toggle(isOn: $settings.tagGPSLocation) {
+                            Text("GPS Location")
+                                .font(.system(size: 16 * tScale, weight: .semibold))
+                                .foregroundStyle(settings.primaryText)
+                        }
+                        .tint(settings.toggleTintColor)
+                        .padding(16 * uScale)
+
+                        Divider().overlay(settings.dividerColor)
+
+                        Toggle(isOn: $settings.autoCapPoles) {
+                            Text("Pole Auto-Cap")
+                                .font(.system(size: 16 * tScale, weight: .semibold))
+                                .foregroundStyle(settings.primaryText)
+                        }
+                        .tint(settings.toggleTintColor)
+                        .padding(16 * uScale)
                     }
                     .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
@@ -640,7 +562,8 @@ private struct ProcessingStorageSettingsPage: View {
                                     .font(.system(size: 16 * tScale, weight: .semibold))
                                     .foregroundStyle(settings.primaryText)
                                 Text("\(rawCount) · \(String(format: "%.1f MB", rawTotalMB))")
-                                    .font(.system(size: 13 * tScale, weight: .medium, design: .monospaced))
+                                    .font(.system(size: 13 * tScale, weight: .medium))
+                                    .monospacedDigit()
                                     .foregroundStyle(settings.secondaryText)
                             }
                             Spacer()
@@ -656,6 +579,13 @@ private struct ProcessingStorageSettingsPage: View {
                             }
                         }
                         .padding(16 * uScale)
+
+                        Divider().overlay(settings.dividerColor)
+
+                        ColorPicker("Custom Theme Seed", selection: customColorBinding, supportsOpacity: false)
+                            .font(.system(size: 16 * tScale, weight: .semibold))
+                            .foregroundStyle(settings.primaryText)
+                            .padding(16 * uScale)
                     }
                     .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
@@ -663,7 +593,7 @@ private struct ProcessingStorageSettingsPage: View {
                 .padding(16)
             }
         }
-        .navigationTitle("Processing")
+        .navigationTitle("Processing & Storage")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

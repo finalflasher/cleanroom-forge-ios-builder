@@ -167,6 +167,13 @@ struct CaptureView: View {
             let uScale = CGFloat(max(0.8, min(1.4, settings.uiScale)))
             let tScale = CGFloat(max(0.9, min(1.8, settings.uiTextScale)))
             VStack(spacing: 0) {
+                // Ultra-minimal progress pill directly under the Dynamic Island
+                if let job = jobManager.currentJob, job.isMinimized {
+                    backgroundStitchPill(job: job)
+                        .padding(.top, 2)
+                        .transition(.scale(scale: 0.85).combined(with: .opacity))
+                }
+
                 HStack(alignment: .top, spacing: 10) {
                     if settings.showTelemetryPill {
                         smartTelemetryPill
@@ -185,15 +192,7 @@ struct CaptureView: View {
                     }
                 }
                 .padding(.horizontal, 14)
-                .padding(.top, 10)
-
-                // Non-Blocking Minimized Background Stitch Status Pill (when Dynamic Island pill is off)
-                if let job = jobManager.currentJob, job.isMinimized {
-                    backgroundStitchPill(job: job)
-                        .padding(.top, 8)
-                        .padding(.horizontal, 18)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
+                .padding(.top, 8)
 
                 if let toast = toastText {
                     Text(toast)
@@ -333,7 +332,7 @@ struct CaptureView: View {
                 Image(systemName: liveBrainDecision.sceneIcon)
                     .font(.system(size: 10.5 * tScale, weight: .semibold))
                 Text(liveBrainDecision.badgeText)
-                    .font(.system(size: 10 * tScale, weight: .bold, design: .monospaced))
+                    .font(.system(size: 10 * tScale, weight: .bold).monospacedDigit())
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
@@ -368,7 +367,7 @@ struct CaptureView: View {
                 Image(systemName: "plusminus")
                     .font(.system(size: 10 * tScale, weight: .bold))
                 Text(String(format: "%+.1f", camera.evBias))
-                    .font(.system(size: 10 * tScale, weight: .bold, design: .monospaced))
+                    .font(.system(size: 10 * tScale, weight: .bold).monospacedDigit())
             }
             .foregroundStyle(abs(camera.evBias) > 0.05 || showEVSlider ? settings.accentForeground : settings.primaryText)
             .padding(.horizontal, 10)
@@ -385,7 +384,7 @@ struct CaptureView: View {
     private var evSliderBar: some View {
         HStack(spacing: 10) {
             Text("-2.0")
-                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                .font(.system(size: 9.5, weight: .bold).monospacedDigit())
                 .foregroundStyle(settings.secondaryText)
             Slider(
                 value: Binding(
@@ -401,13 +400,13 @@ struct CaptureView: View {
             )
             .tint(accentGold)
             Text("+2.0")
-                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                .font(.system(size: 9.5, weight: .bold).monospacedDigit())
                 .foregroundStyle(settings.secondaryText)
 
             Button("0.0") {
                 camera.setEVBias(0.0)
             }
-            .font(.system(size: 10, weight: .bold, design: .monospaced))
+            .font(.system(size: 10, weight: .bold).monospacedDigit())
             .foregroundStyle(settings.accentForeground)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
@@ -422,100 +421,92 @@ struct CaptureView: View {
     // MARK: - Floating Non-Blocking Background Stitch Pill
     @ViewBuilder
     private func backgroundStitchPill(job: StitchJob) -> some View {
-        if let err = job.errorMessage {
-            HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
-                Text(err)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(2)
-                Spacer(minLength: 4)
-                Button {
-                    jobManager.dismissCurrentJob()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.8))
-                        .padding(6)
-                        .background(Color.white.opacity(0.14), in: Circle())
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(settings.hudGlassBackground, in: Capsule())
-            .overlay(Capsule().stroke(Color.red.opacity(0.65), lineWidth: 1))
-        } else if job.isCompleted && job.result != nil {
-            HStack(spacing: 10) {
-                Button {
-                    jobManager.openCompletedJob()
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(settings.accentForeground)
-                        Text("PhotoSphere Ready · Tap to View")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(settings.accentForeground)
-                    }
-                }
-                Button {
-                    jobManager.dismissCurrentJob()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(settings.accentForeground.opacity(0.75))
-                        .padding(5)
-                        .background(settings.accentForeground.opacity(0.14), in: Circle())
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(accentGold, in: Capsule())
-            .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
-        } else {
-            Button {
-                showQueueSheet = true
-            } label: {
-                VStack(spacing: 5) {
-                    HStack(spacing: 8) {
-                        if job.isPaused {
-                            Image(systemName: "pause.circle.fill")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(warnAmber)
-                        } else {
-                            ProgressView()
-                                .tint(accentGold)
-                                .scaleEffect(0.72)
-                        }
-                        Text("\(job.isPaused ? "Paused" : "BG Stitch \(Int(job.progress * 100))%") · \(job.stageText)")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(job.isPaused ? warnAmber : settings.primaryText)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        HStack(spacing: 3) {
-                            Image(systemName: "list.bullet.below.rectangle")
-                                .font(.system(size: 9.5, weight: .bold))
-                            Text(jobManager.queuedJobCount > 0 ? "Queue (\(jobManager.queuedJobCount + 1))" : "Queue")
-                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+        let pct = Int(round(job.progress * 100))
+        if let res = job.result {
+            return AnyView(
+                HStack(spacing: 6) {
+                    Button {
+                        completedResult = res
+                        showViewer = true
+                        jobManager.dismissCurrentJob()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 11, weight: .bold))
+                            Text("100%")
+                                .font(.system(size: 11, weight: .bold))
+                                .monospacedDigit()
                         }
                         .foregroundStyle(settings.accentForeground)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(accentGold, in: Capsule())
                     }
-                    ProgressView(value: job.progress)
-                        .progressViewStyle(.linear)
-                        .tint(job.isPaused ? warnAmber : accentGold)
+                    .buttonStyle(.plain)
+
+                    Button {
+                        jobManager.dismissCurrentJob()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(settings.accentForeground.opacity(0.8))
+                    }
+                    .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(settings.hudGlassBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(settings.tonalBorder, lineWidth: 0.9)
-                )
-            }
-            .buttonStyle(.plain)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 4)
+                .background(accentGold, in: Capsule())
+            )
+        } else if job.errorMessage != nil {
+            return AnyView(
+                Button {
+                    showQueueSheet = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundStyle(.red)
+                        Text("Retry")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundStyle(settings.primaryText)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(settings.hudGlassBackground, in: Capsule())
+                    .overlay(Capsule().stroke(Color.red.opacity(0.55), lineWidth: 0.9))
+                }
+                .buttonStyle(.plain)
+            )
+        } else {
+            return AnyView(
+                Button {
+                    showQueueSheet = true
+                } label: {
+                    HStack(spacing: 6) {
+                        if job.isPaused {
+                            Image(systemName: "pause.fill")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(warnAmber)
+                        } else {
+                            ZStack {
+                                Circle()
+                                    .stroke(Color.white.opacity(0.22), lineWidth: 2)
+                                Circle()
+                                    .trim(from: 0, to: max(0.06, job.progress))
+                                    .stroke(accentGold, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                                    .rotationEffect(.degrees(-90))
+                            }
+                            .frame(width: 11, height: 11)
+                        }
+                        Text(jobManager.queuedJobCount > 0 ? "\(pct)% · +\(jobManager.queuedJobCount)" : "\(pct)%")
+                            .font(.system(size: 11, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(job.isPaused ? warnAmber : settings.primaryText)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(settings.hudGlassBackground, in: Capsule())
+                    .overlay(Capsule().stroke(settings.tonalBorder, lineWidth: 0.85))
+                }
+                .buttonStyle(.plain)
+            )
         }
     }
 
@@ -590,14 +581,14 @@ struct CaptureView: View {
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(warnAmber)
                 Text("PIVOT DRIFT · KEEP CENTERED")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .font(.system(size: 10, weight: .bold).monospacedDigit())
                     .foregroundStyle(warnAmber)
             } else {
                 Circle()
                     .fill(stabilityColor)
                     .frame(width: 6, height: 6)
                 Text("\(camera.shutterLabel) · \(camera.activeFPS)fps")
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
                     .foregroundStyle(settings.primaryText)
 
                 if settings.showStabilityGraph {
@@ -693,7 +684,7 @@ struct CaptureView: View {
                             cycleResolution()
                         } label: {
                             Text(resolution.rawValue)
-                                .font(.system(size: textSize, weight: .bold, design: .monospaced))
+                                .font(.system(size: textSize, weight: .bold).monospacedDigit())
                                 .foregroundStyle(resolution == .res8K ? accentGold : settings.primaryText)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, padV)
@@ -710,7 +701,7 @@ struct CaptureView: View {
                             }
                         } label: {
                             Text(camera.fpsMode == .auto ? "AUTO" : "\(camera.fpsMode.rawValue)p")
-                                .font(.system(size: textSize, weight: .bold, design: .monospaced))
+                                .font(.system(size: textSize, weight: .bold).monospacedDigit())
                                 .foregroundStyle(camera.fpsMode == .fps60 ? accentGold : settings.primaryText)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, padV)
@@ -803,7 +794,7 @@ struct CaptureView: View {
                         cycleResolution()
                     } label: {
                         Text(resolution.rawValue)
-                            .font(.system(size: textSize, weight: .semibold, design: .monospaced))
+                            .font(.system(size: textSize, weight: .semibold).monospacedDigit())
                             .foregroundStyle(resolution == .res8K ? accentGold : settings.primaryText)
                             .padding(.horizontal, 9 * s)
                             .padding(.vertical, padV)
@@ -820,7 +811,7 @@ struct CaptureView: View {
                         }
                     } label: {
                         Text(camera.fpsMode == .auto ? "AUTO" : "\(camera.fpsMode.rawValue)p")
-                            .font(.system(size: textSize, weight: .semibold, design: .monospaced))
+                            .font(.system(size: textSize, weight: .semibold).monospacedDigit())
                             .foregroundStyle(camera.fpsMode == .fps60 ? accentGold : settings.primaryText)
                             .padding(.horizontal, 9 * s)
                             .padding(.vertical, padV)
@@ -884,7 +875,7 @@ struct CaptureView: View {
                     }
                 } label: {
                     Text(lens.rawValue)
-                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                        .font(.system(size: 12, weight: .bold).monospacedDigit())
                         .foregroundStyle(selected ? settings.accentForeground : settings.primaryText.opacity(0.85))
                         .frame(width: 46, height: 32)
                         .background(selected ? accentGold : Color.clear, in: Capsule())
@@ -969,7 +960,7 @@ struct CaptureView: View {
                                         .font(.system(size: 18, weight: .bold))
                                         .foregroundStyle(settings.accentForeground)
                                     Text("START")
-                                        .font(.system(size: 8.5, weight: .heavy, design: .monospaced))
+                                        .font(.system(size: 8.5, weight: .heavy).monospacedDigit())
                                         .foregroundStyle(settings.accentForeground.opacity(0.85))
                                 }
                             }
@@ -1013,7 +1004,7 @@ struct CaptureView: View {
                         .rotationEffect(.degrees(-90))
                     VStack(spacing: 1) {
                         Text("\(capturedCount)/\(totalTargets)")
-                            .font(.system(size: 13, weight: .bold, design: .monospaced))
+                            .font(.system(size: 13, weight: .bold).monospacedDigit())
                             .foregroundStyle(settings.primaryText)
                         Text("AUTO")
                             .font(.system(size: 9, weight: .semibold))
@@ -1290,7 +1281,6 @@ struct CaptureView: View {
             motion.resetNodalAnchor()
             camera.setExposureAndWBLock(false)
             regenerateTargets()
-            showToast("Stitching in background · Camera ready")
         }
     }
 
@@ -1351,7 +1341,7 @@ private struct MiniRadarGlobe: View {
             .frame(width: 58, height: 58)
 
             Text("\(captured)/\(max(1, targets.count))")
-                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                .font(.system(size: 8.5, weight: .bold).monospacedDigit())
                 .foregroundStyle(accentColor)
         }
         .padding(.horizontal, 6)
@@ -1377,7 +1367,7 @@ private struct GhostFrameFootprint: View {
                         .stroke(accentColor.opacity(0.45), style: StrokeStyle(lineWidth: 1.1, dash: [4, 3]))
                 )
             Text("#\(index)")
-                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .font(.system(size: 9, weight: .bold).monospacedDigit())
                 .foregroundStyle(accentColor.opacity(0.85))
                 .padding(.horizontal, 5)
                 .padding(.vertical, 2)

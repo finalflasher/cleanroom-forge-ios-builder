@@ -154,11 +154,12 @@ enum SphereStitcher {
                         let w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty)
                         let w01 = (1 - tx) * ty,       w11 = tx * ty
 
+                        let sa = (Float(bytes[i00 + 3]) * w00 + Float(bytes[i10 + 3]) * w10 + Float(bytes[i01 + 3]) * w01 + Float(bytes[i11 + 3]) * w11) / 255.0
+                        if sa < 0.5 { continue }
+
                         let sr = (Float(bytes[i00]) * w00 + Float(bytes[i10]) * w10 + Float(bytes[i01]) * w01 + Float(bytes[i11]) * w11) / 255.0
                         let sg = (Float(bytes[i00 + 1]) * w00 + Float(bytes[i10 + 1]) * w10 + Float(bytes[i01 + 1]) * w01 + Float(bytes[i11 + 1]) * w11) / 255.0
                         let sb = (Float(bytes[i00 + 2]) * w00 + Float(bytes[i10 + 2]) * w10 + Float(bytes[i01 + 2]) * w01 + Float(bytes[i11 + 2]) * w11) / 255.0
-
-                        if sr < 0.004 && sg < 0.004 && sb < 0.004 { continue }
 
                         // Exact inverse of Indigo Log-HDR (k=5.0, maxHDR=6.0):
                         // Restores 100% of real >1.0..6.0 linear Display P3 specular highlights!
