@@ -110,8 +110,17 @@ class LightGlueStatic(nn.Module):
         for i in range(self.lg.conf.n_layers):
             d0, d1 = self.lg.transformers[i](d0, d1, encoding0, encoding1)
 
-        scores, _ = self.lg.log_assignment[-1](d0, d1)
-        return scores[:, :-1, :-1]
+        la = self.lg.log_assignment[-1]
+        m0, m1 = la.final_proj(d0), la.final_proj(d1)
+        scale = float(m0.shape[-1]) ** 0.25
+        m0 = m0 / scale
+        m1 = m1 / scale
+        sim = torch.matmul(m0, m1.transpose(1, 2))
+        z0 = torch.log(torch.sigmoid(la.matchability(d0)) + 1e-7)
+        z1 = torch.log(torch.sigmoid(la.matchability(d1)) + 1e-7).transpose(1, 2)
+        scores0 = F.log_softmax(sim, dim=2)
+        scores1 = F.log_softmax(sim, dim=1)
+        return scores0 + scores1 + z0 + z1
 
 
 def main():
