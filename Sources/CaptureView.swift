@@ -164,10 +164,6 @@ struct CaptureView: View {
 
             // Pro Material You Camera HUD
             VStack(spacing: 0) {
-                topGlassBar
-                    .padding(.top, 10)
-                    .padding(.horizontal, 14)
-
                 HStack(alignment: .top, spacing: 10) {
                     VStack(alignment: .leading, spacing: 6) {
                         if settings.showTelemetryPill {
@@ -230,14 +226,15 @@ struct CaptureView: View {
                     .padding(.bottom, 12)
 
                 lensSwitcherPill
-                    .padding(.bottom, 16)
+                    .padding(.bottom, 12)
 
-                modeStrip
-                    .padding(.bottom, 18)
+                topGlassBar
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 14)
 
                 bottomDeck
                     .padding(.horizontal, 22)
-                    .padding(.bottom, 22)
+                    .padding(.bottom, 20)
             }
 
             // Foreground Stitching Overlay
@@ -745,7 +742,7 @@ struct CaptureView: View {
                             HStack(spacing: 5) {
                                 Image(systemName: "scope")
                                     .font(.system(size: iconSize, weight: .semibold))
-                                Text("Center")
+                                Text("Recenter")
                                     .font(.system(size: max(11, textSize - 2), weight: .semibold))
                             }
                             .foregroundStyle(settings.primaryText)

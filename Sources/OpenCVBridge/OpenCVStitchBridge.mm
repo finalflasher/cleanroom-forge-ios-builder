@@ -41,16 +41,43 @@ inline cv::Vec3d normalizeVec(const cv::Vec3d &v) {
     return v / n;
 }
 
-/// Computes exact 3D rotation angle (radians) between two gyro bases (coordinate-frame invariant).
-inline double gyroRelativeAngleRad(const GyroBasis &a, const GyroBasis &b) {
-    double tr = a.right.dot(b.right) + a.up.dot(b.up) + a.fwd.dot(b.fwd);
+/// Exact right-handed SO(3) camera-to-world rotation matrix in CoreMotion frame (cols: right, -up, fwd).
+inline cv::Mat gyroToCam2World(const GyroBasis &g) {
+    cv::Mat R = cv::Mat::eye(3, 3, CV_64F);
+    R.at<double>(0, 0) = g.right[0]; R.at<double>(0, 1) = -g.up[0]; R.at<double>(0, 2) = g.fwd[0];
+    R.at<double>(1, 0) = g.right[1]; R.at<double>(1, 1) = -g.up[1]; R.at<double>(1, 2) = g.fwd[1];
+    R.at<double>(2, 0) = g.right[2]; R.at<double>(2, 1) = -g.up[2]; R.at<double>(2, 2) = g.fwd[2];
+    return R;
+}
+
+/// True 3D geodesic rotation angle (radians) between two SO(3) matrices (checks axis, roll, pitch & yaw).
+inline double rotationGeodesicAngleRad(const cv::Mat &R1, const cv::Mat &R2) {
+    cv::Mat A, B;
+    R1.convertTo(A, CV_64F);
+    R2.convertTo(B, CV_64F);
+    cv::Mat dR = A.t() * B;
+    double tr = dR.at<double>(0, 0) + dR.at<double>(1, 1) + dR.at<double>(2, 2);
     double c = clampDouble((tr - 1.0) * 0.5, -1.0, 1.0);
     return std::acos(c);
 }
 
-/// Extracts approximate pure rotation angle (radians) from a homography H given approximate focal length.
-inline double homographyRotationAngleRad(const cv::Mat &H, double focal, double cx, double cy) {
-    if (H.empty() || H.rows != 3 || H.cols != 3 || focal < 10.0) return -1.0;
+/// Projects any 3x3 matrix onto the nearest proper SO(3) rotation (det = +1) via SVD.
+inline cv::Mat projectToSO3(const cv::Mat &M) {
+    cv::Mat M64;
+    M.convertTo(M64, CV_64F);
+    cv::SVD svd(M64, cv::SVD::FULL_UV);
+    cv::Mat R = svd.u * svd.vt;
+    if (cv::determinant(R) < 0) {
+        cv::Mat U = svd.u.clone();
+        U.col(2) *= -1.0;
+        R = U * svd.vt;
+    }
+    return R;
+}
+
+/// Extracts proper SO(3) relative rotation R_cv from homography H given approximate focal length.
+inline bool homographyToRotation(const cv::Mat &H, double focal, double cx, double cy, cv::Mat &outR) {
+    if (H.empty() || H.rows != 3 || H.cols != 3 || focal < 10.0) return false;
     cv::Mat H64;
     H.convertTo(H64, CV_64F);
     cv::Mat K = cv::Mat::eye(3, 3, CV_64F);
@@ -60,20 +87,12 @@ inline double homographyRotationAngleRad(const cv::Mat &H, double focal, double 
     K.at<double>(1, 2) = cy;
     cv::Mat Rraw = K.inv() * H64 * K;
     double det = cv::determinant(Rraw);
-    if (!std::isfinite(det) || std::abs(det) < 1e-7) return -1.0;
+    if (!std::isfinite(det) || std::abs(det) < 1e-7) return false;
     double scale = std::cbrt(std::abs(det));
     if (det < 0) scale = -scale;
     Rraw /= scale;
-    cv::SVD svd(Rraw, cv::SVD::FULL_UV);
-    cv::Mat R = svd.u * svd.vt;
-    if (cv::determinant(R) < 0) {
-        cv::Mat U = svd.u.clone();
-        U.col(2) *= -1.0;
-        R = U * svd.vt;
-    }
-    double tr = R.at<double>(0, 0) + R.at<double>(1, 1) + R.at<double>(2, 2);
-    double c = clampDouble((tr - 1.0) * 0.5, -1.0, 1.0);
-    return std::acos(c);
+    outR = projectToSO3(Rraw);
+    return true;
 }
 
 struct BundleAttemptResult {
@@ -223,134 +242,192 @@ bool runGyroStabilizedDetailStitch(
     (*matcher)(features, pairwiseMatches, matchMaskUMat);
     matcher->collectGarbage();
 
-    // 2b. 3D Gyro Relative-Rotation Consistency Filter (rejects false matches > 34 deg off from hardware gyro!)
-    if (hasValidGyros && !features.empty()) {
-        double workW = (double)features[0].img_size.width;
-        double workH = (double)features[0].img_size.height;
-        double expectedWorkFocal = 0.5 * workW / std::tan(avgHFov * 0.5);
-        const double maxDiscrepancyRad = 34.0 * M_PI / 180.0;
+    // 2b. Full 3D SO(3) Rotation-Matrix Gyro Consistency Filter:
+    // Rejects ANY false repetitive-tile match whose 3D rotation (axis + roll + yaw + pitch) deviates > 18 deg from hardware gyro!
+    double workW = !features.empty() ? (double)features[0].img_size.width : 800.0;
+    double workH = !features.empty() ? (double)features[0].img_size.height : 1066.0;
+    double expectedWorkFocal = 0.5 * workW / std::tan(avgHFov * 0.5);
+
+    std::vector<cv::Mat> gyroCam2World(numImages);
+    if (hasValidGyros) {
+        for (int i = 0; i < numImages; i++) {
+            gyroCam2World[i] = gyroToCam2World(gyros[i]);
+        }
+        const double maxDiscrepancy3DRad = 18.0 * M_PI / 180.0;
 
         for (auto &m : pairwiseMatches) {
             if (m.src_img_idx < 0 || m.dst_img_idx < 0 || m.src_img_idx == m.dst_img_idx) continue;
             if (m.confidence <= 0.0 || m.H.empty()) continue;
 
-            double gyroAng = gyroRelativeAngleRad(gyros[m.src_img_idx], gyros[m.dst_img_idx]);
-            double cvAng = homographyRotationAngleRad(m.H, expectedWorkFocal, workW * 0.5, workH * 0.5);
-            if (cvAng >= 0.0 && std::abs(cvAng - gyroAng) > maxDiscrepancyRad) {
-                m.confidence = 0.0;
-                m.num_inliers = 0;
-                m.matches.clear();
-                m.inliers_mask.clear();
-                m.H = cv::Mat();
+            cv::Mat R_gyro_rel = gyroCam2World[m.dst_img_idx].t() * gyroCam2World[m.src_img_idx];
+            cv::Mat R_cv;
+            if (homographyToRotation(m.H, expectedWorkFocal, workW * 0.5, workH * 0.5, R_cv)) {
+                double err3D = rotationGeodesicAngleRad(R_cv, R_gyro_rel);
+                if (err3D > maxDiscrepancy3DRad) {
+                    m.confidence = 0.0;
+                    m.num_inliers = 0;
+                    m.matches.clear();
+                    m.inliers_mask.clear();
+                    m.H = cv::Mat();
+                }
             }
         }
     }
 
-    // 3. Two-Pass Confidence Cascade (0.78 -> 0.55) to maximize tilted-shot inclusion without sacrificing rigidity!
-    report(0.42, @"3/6 3D Bundle Adjustment & Leveling…");
+    // 3. Stricter Two-Pass Confidence Cascade (0.82 -> 0.62) so weak repetitive-tile matches cannot hijack BA
+    report(0.42, @"3/6 3D Bundle Adjustment & Gyro Fusion…");
 
-    double highConf = (numImages >= 10) ? 0.78 : 0.65;
+    double highConf = (numImages >= 10) ? 0.82 : 0.68;
     BundleAttemptResult best = tryBundleAdjustPass(features, pairwiseMatches, highConf);
 
-    if (!best.ok || (int)best.indices.size() < (int)std::ceil(numImages * 0.80)) {
-        BundleAttemptResult second = tryBundleAdjustPass(features, pairwiseMatches, 0.52);
+    if (!best.ok || (int)best.indices.size() < (int)std::ceil(numImages * 0.75)) {
+        BundleAttemptResult second = tryBundleAdjustPass(features, pairwiseMatches, 0.62);
         if (second.ok && (!best.ok || second.indices.size() > best.indices.size())) {
             best = std::move(second);
         }
     }
 
-    if (!best.ok || best.indices.size() < 2) {
+    if ((!best.ok || best.indices.size() < 2) && !hasValidGyros) {
         outStatusCode = best.statusCode;
         return false;
     }
 
-    const std::vector<int> &indices = best.indices;
-    std::vector<cv::detail::CameraParams> cameras = std::move(best.cameras);
-
     std::vector<cv::Mat> usedFullImgs;
     std::vector<cv::Mat> usedSeamImgs;
     std::vector<cv::Size> usedFullSizes;
-    std::vector<GyroBasis> usedGyros;
-    usedFullImgs.reserve(indices.size());
-    usedSeamImgs.reserve(indices.size());
-    usedFullSizes.reserve(indices.size());
-    usedGyros.reserve(indices.size());
+    std::vector<cv::detail::CameraParams> cameras;
+    float warpedImageScale = (float)expectedWorkFocal;
 
-    for (int idx : indices) {
-        usedFullImgs.push_back(fullImgs[idx]);
-        usedSeamImgs.push_back(seamImgs[idx]);
-        usedFullSizes.push_back(fullSizes[idx]);
-        if (hasValidGyros) usedGyros.push_back(gyros[idx]);
-    }
-    const int nUsed = (int)usedFullImgs.size();
-
-    // Tight Focal-Length Regularization (same physical iPhone lens -> prevents tilted stretch/warping!)
-    double expectedWorkFocal = 0.5 * (double)features[0].img_size.width / std::tan(avgHFov * 0.5);
-    std::vector<double> focals;
-    focals.reserve(nUsed);
-    for (auto &cam : cameras) {
-        if (!std::isfinite(cam.focal) || cam.focal < expectedWorkFocal * 0.72 || cam.focal > expectedWorkFocal * 1.38) {
-            cam.focal = expectedWorkFocal;
+    if (hasValidGyros) {
+        // Precompute exact gravity-leveled OpenCV world rotations from hardware CoreMotion gyro
+        cv::Vec3d sumHorizFwd(0, 0, 0);
+        for (int i = 0; i < numImages; i++) {
+            sumHorizFwd += cv::Vec3d(gyros[i].fwd[0], gyros[i].fwd[1], 0.0);
         }
-        focals.push_back(cam.focal);
-    }
-    std::sort(focals.begin(), focals.end());
-    float warpedImageScale = (nUsed % 2 == 1)
-        ? (float)focals[nUsed / 2]
-        : (float)((focals[nUsed / 2 - 1] + focals[nUsed / 2]) * 0.5);
+        cv::Vec3d zAxis = (cv::norm(sumHorizFwd) > 1e-4) ? normalizeVec(sumHorizFwd) : cv::Vec3d(0, 1, 0);
+        cv::Vec3d yAxis(0, 0, -1); // CoreMotion +Z (world up) -> OpenCV -Y
+        cv::Vec3d xAxis = normalizeVec(yAxis.cross(zAxis));
+        zAxis = normalizeVec(xAxis.cross(yAxis));
 
-    // 3b. Gravity-Aligned Horizon Leveling (zero wave-twist on arbitrary-tilt spheres!)
-    if (hasValidGyros && (int)usedGyros.size() == nUsed) {
-        cv::Vec3d sumWorldUp(0, 0, 0);
-        cv::Vec3d sumWorldFwd(0, 0, 0);
+        cv::Mat R_cm2cv = cv::Mat::zeros(3, 3, CV_64F);
+        R_cm2cv.at<double>(0, 0) = xAxis[0]; R_cm2cv.at<double>(0, 1) = xAxis[1]; R_cm2cv.at<double>(0, 2) = xAxis[2];
+        R_cm2cv.at<double>(1, 0) = yAxis[0]; R_cm2cv.at<double>(1, 1) = yAxis[1]; R_cm2cv.at<double>(1, 2) = yAxis[2];
+        R_cm2cv.at<double>(2, 0) = zAxis[0]; R_cm2cv.at<double>(2, 1) = zAxis[1]; R_cm2cv.at<double>(2, 2) = zAxis[2];
 
-        for (int i = 0; i < nUsed; i++) {
-            cv::Mat R64;
-            cameras[i].R.convertTo(R64, CV_64F);
-            cv::Vec3d gCam(usedGyros[i].right[2], -usedGyros[i].up[2], usedGyros[i].fwd[2]);
-            cv::Vec3d gWorld(
-                R64.at<double>(0, 0) * gCam[0] + R64.at<double>(0, 1) * gCam[1] + R64.at<double>(0, 2) * gCam[2],
-                R64.at<double>(1, 0) * gCam[0] + R64.at<double>(1, 1) * gCam[1] + R64.at<double>(1, 2) * gCam[2],
-                R64.at<double>(2, 0) * gCam[0] + R64.at<double>(2, 1) * gCam[1] + R64.at<double>(2, 2) * gCam[2]
-            );
-            sumWorldUp += normalizeVec(gWorld);
-
-            cv::Vec3d fWorld(R64.at<double>(0, 2), R64.at<double>(1, 2), R64.at<double>(2, 2));
-            sumWorldFwd += normalizeVec(fWorld);
+        std::vector<cv::Mat> R_gyro_cv(numImages);
+        for (int i = 0; i < numImages; i++) {
+            R_gyro_cv[i] = R_cm2cv * gyroCam2World[i];
         }
 
-        cv::Vec3d uWorld = normalizeVec(sumWorldUp);
-        if (cv::norm(uWorld) > 0.5) {
-            cv::Vec3d yAxis = -uWorld;
-            cv::Vec3d fHoriz = sumWorldFwd - sumWorldFwd.dot(uWorld) * uWorld;
-            if (cv::norm(fHoriz) < 1e-4) {
-                cv::Mat R0;
-                cameras[0].R.convertTo(R0, CV_64F);
-                cv::Vec3d f0(R0.at<double>(0, 2), R0.at<double>(1, 2), R0.at<double>(2, 2));
-                fHoriz = f0 - f0.dot(uWorld) * uWorld;
-                if (cv::norm(fHoriz) < 1e-4) fHoriz = cv::Vec3d(0, 0, 1);
-            }
-            cv::Vec3d zAxis = normalizeVec(fHoriz);
-            cv::Vec3d xAxis = normalizeVec(yAxis.cross(zAxis));
-            zAxis = normalizeVec(xAxis.cross(yAxis));
+        // Map SIFT-solved cameras into the leveled gyro frame via robust 2-pass Kabsch/Procrustes alignment
+        std::vector<int> solvedPos(numImages, -1);
+        cv::Mat R_sift2cv = cv::Mat::eye(3, 3, CV_64F);
+        bool hasSolved = (best.ok && best.indices.size() >= 2);
 
-            cv::Mat Rlevel = cv::Mat::zeros(3, 3, CV_64F);
-            Rlevel.at<double>(0, 0) = xAxis[0]; Rlevel.at<double>(0, 1) = xAxis[1]; Rlevel.at<double>(0, 2) = xAxis[2];
-            Rlevel.at<double>(1, 0) = yAxis[0]; Rlevel.at<double>(1, 1) = yAxis[1]; Rlevel.at<double>(1, 2) = yAxis[2];
-            Rlevel.at<double>(2, 0) = zAxis[0]; Rlevel.at<double>(2, 1) = zAxis[1]; Rlevel.at<double>(2, 2) = zAxis[2];
-
-            cv::Mat Rlevel32;
-            Rlevel.convertTo(Rlevel32, CV_32F);
-            for (int i = 0; i < nUsed; i++) {
-                cameras[i].R = Rlevel32 * cameras[i].R;
+        if (hasSolved) {
+            std::vector<double> focals;
+            for (size_t pos = 0; pos < best.indices.size(); pos++) {
+                int idx = best.indices[pos];
+                solvedPos[idx] = (int)pos;
+                double f = best.cameras[pos].focal;
+                if (!std::isfinite(f) || f < expectedWorkFocal * 0.78 || f > expectedWorkFocal * 1.28) {
+                    f = expectedWorkFocal;
+                    best.cameras[pos].focal = f;
+                }
+                focals.push_back(f);
             }
+            std::sort(focals.begin(), focals.end());
+            warpedImageScale = (focals.size() % 2 == 1)
+                ? (float)focals[focals.size() / 2]
+                : (float)((focals[focals.size() / 2 - 1] + focals[focals.size() / 2]) * 0.5);
+
+            // Pass 1: initial Procrustes alignment
+            cv::Mat M = cv::Mat::zeros(3, 3, CV_64F);
+            for (size_t pos = 0; pos < best.indices.size(); pos++) {
+                int idx = best.indices[pos];
+                cv::Mat R64;
+                best.cameras[pos].R.convertTo(R64, CV_64F);
+                M += R_gyro_cv[idx] * R64.t();
+            }
+            R_sift2cv = projectToSO3(M);
+
+            // Pass 2: robust IRLS alignment using only cameras within 14 deg of hardware gyro
+            cv::Mat M_inlier = cv::Mat::zeros(3, 3, CV_64F);
+            int inlierCount = 0;
+            for (size_t pos = 0; pos < best.indices.size(); pos++) {
+                int idx = best.indices[pos];
+                cv::Mat R64;
+                best.cameras[pos].R.convertTo(R64, CV_64F);
+                cv::Mat R_aligned = R_sift2cv * R64;
+                if (rotationGeodesicAngleRad(R_aligned, R_gyro_cv[idx]) <= 14.0 * M_PI / 180.0) {
+                    M_inlier += R_gyro_cv[idx] * R64.t();
+                    inlierCount++;
+                }
+            }
+            if (inlierCount >= 2) {
+                R_sift2cv = projectToSO3(M_inlier);
+            }
+        }
+
+        // Fuse ALL shots: keep sub-pixel SIFT pose when within 12 deg of gyro, snap outliers & reinsert dropped plain-wall shots at exact gyro pose!
+        const double maxPoseDeviationRad = 12.0 * M_PI / 180.0;
+        usedFullImgs.reserve(numImages);
+        usedSeamImgs.reserve(numImages);
+        usedFullSizes.reserve(numImages);
+        cameras.reserve(numImages);
+
+        for (int i = 0; i < numImages; i++) {
+            usedFullImgs.push_back(fullImgs[i]);
+            usedSeamImgs.push_back(seamImgs[i]);
+            usedFullSizes.push_back(fullSizes[i]);
+
+            cv::detail::CameraParams cam;
+            cam.focal = warpedImageScale;
+            cam.aspect = 1.0;
+            cam.ppx = features[i].img_size.width * 0.5;
+            cam.ppy = features[i].img_size.height * 0.5;
+            cam.t = cv::Mat::zeros(3, 1, CV_32F);
+
+            cv::Mat finalR64 = R_gyro_cv[i];
+            if (hasSolved && solvedPos[i] >= 0) {
+                int pos = solvedPos[i];
+                cv::Mat R64;
+                best.cameras[pos].R.convertTo(R64, CV_64F);
+                cv::Mat R_aligned = R_sift2cv * R64;
+                if (rotationGeodesicAngleRad(R_aligned, R_gyro_cv[i]) <= maxPoseDeviationRad) {
+                    finalR64 = R_aligned;
+                    cam.focal = best.cameras[pos].focal;
+                }
+            }
+            finalR64.convertTo(cam.R, CV_32F);
+            cameras.push_back(cam);
         }
     } else {
+        const std::vector<int> &indices = best.indices;
+        cameras = std::move(best.cameras);
+        std::vector<double> focals;
+        for (size_t i = 0; i < indices.size(); i++) {
+            int idx = indices[i];
+            usedFullImgs.push_back(fullImgs[idx]);
+            usedSeamImgs.push_back(seamImgs[idx]);
+            usedFullSizes.push_back(fullSizes[idx]);
+            if (!std::isfinite(cameras[i].focal) || cameras[i].focal < expectedWorkFocal * 0.72 || cameras[i].focal > expectedWorkFocal * 1.38) {
+                cameras[i].focal = expectedWorkFocal;
+            }
+            focals.push_back(cameras[i].focal);
+        }
+        std::sort(focals.begin(), focals.end());
+        warpedImageScale = (focals.size() % 2 == 1)
+            ? (float)focals[focals.size() / 2]
+            : (float)((focals[focals.size() / 2 - 1] + focals[focals.size() / 2]) * 0.5);
+
         std::vector<cv::Mat> rmats;
         for (const auto &cam : cameras) rmats.push_back(cam.R.clone());
         cv::detail::waveCorrect(rmats, cv::detail::WAVE_CORRECT_HORIZ);
-        for (int i = 0; i < nUsed; i++) cameras[i].R = rmats[i];
+        for (size_t i = 0; i < cameras.size(); i++) cameras[i].R = rmats[i];
     }
+
+    const int nUsed = (int)usedFullImgs.size();
 
     // 4. Warp seam-scale images onto true Spherical projection
     report(0.56, @"4/6 Spherical warping frames…");
