@@ -54,8 +54,11 @@ struct SphereHDRLockScreenWidgetView: View {
                     VStack(spacing: 1) {
                         Image(systemName: "camera.aperture")
                             .font(.system(size: 20, weight: .semibold))
-                        Text("360°")
-                            .font(.system(size: 9, weight: .heavy, design: .monospaced))
+                        HStack(spacing: 0) {
+                            Text("°").opacity(0)
+                            Text("360°")
+                        }
+                        .font(.system(size: 9, weight: .heavy, design: .monospaced))
                     }
                 }
             case .accessoryRectangular:
@@ -212,7 +215,7 @@ struct SphereHDRLiveActivity: Widget {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
-            .activityBackgroundTint(Color(red: 0.05, green: 0.06, blue: 0.09))
+            .activityBackgroundTint(Color.clear)
             .activitySystemActionForegroundColor(statusColor)
             .widgetURL(URL(string: "spherehdr://resume"))
         } dynamicIsland: { context in
