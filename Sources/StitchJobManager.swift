@@ -710,7 +710,7 @@ final class StitchJobManager: ObservableObject {
     func runDynamicIslandTest() {
         startDynamicIslandIfEnabled(
             frameCount: 12,
-            resolutionLabel: "4K Test",
+            resolutionLabel: "8K Test",
             stageText: "Swipe Home to see Dynamic Island…"
         )
         guard liveActivity != nil else { return }

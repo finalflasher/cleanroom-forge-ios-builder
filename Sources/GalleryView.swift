@@ -174,7 +174,7 @@ struct GalleryView: View {
                 Text("No Raw Sequences Saved")
                     .font(.headline)
                     .foregroundStyle(settings.primaryText)
-                Text("Saved raw linear EDR sequences let you re-stitch individually or in batch at 4K, 6K, or 8K anytime.")
+                Text("Saved raw captures let you re-stitch anytime at 8K–16K or compare different stitch engines.")
                     .font(.subheadline)
                     .foregroundStyle(settings.secondaryText)
                     .multilineTextAlignment(.center)
@@ -192,7 +192,7 @@ struct GalleryView: View {
                             }
                         }
                         .pickerStyle(.segmented)
-                        .frame(width: 140)
+                        .frame(width: 185)
 
                         Button {
                             jobManager.enqueueBatch(sessions: rawSessions, resolution: batchResolution) {
@@ -409,13 +409,14 @@ private struct RawSessionCard: View {
     }
 }
 
-// MARK: - Re-Stitch Sheet (OpenCV AutoStitch 4K / 6K / 8K)
+// MARK: - Re-Stitch Sheet (1-Tap A/B Engine + 8K–16K Resolution)
 private struct RawRestitchSheet: View {
     @Environment(\.dismiss) private var dismiss
     let session: RawCaptureSession
     let onFinishedSingle: (StitchedResult) -> Void
 
     @State private var resolution: OutputResolution = .res8K
+    @State private var selectedEngine: StitchingEngine = AppSettings.shared.engine
     @State private var isRunning = false
     @State private var progress: Double = 0
     @State private var statusText: String = ""
@@ -467,12 +468,59 @@ private struct RawRestitchSheet: View {
                         .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.8))
 
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Stitch Engine")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(settings.primaryText)
+                            VStack(spacing: 8) {
+                                ForEach(StitchingEngine.allCases) { eng in
+                                    let isSelected = (selectedEngine == eng)
+                                    Button {
+                                        withAnimation(.easeInOut(duration: 0.15)) {
+                                            selectedEngine = eng
+                                        }
+                                    } label: {
+                                        HStack(spacing: 10) {
+                                            Image(systemName: eng.iconName)
+                                                .font(.system(size: 14, weight: .semibold))
+                                                .foregroundStyle(isSelected ? settings.accentForeground : accentGold)
+                                                .frame(width: 24)
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(eng.title)
+                                                    .font(.subheadline.weight(.semibold))
+                                                    .foregroundStyle(isSelected ? settings.accentForeground : settings.primaryText)
+                                                Text(eng.subtitle)
+                                                    .font(.caption2)
+                                                    .foregroundStyle(isSelected ? settings.accentForeground.opacity(0.85) : settings.secondaryText)
+                                                    .lineLimit(1)
+                                            }
+                                            Spacer()
+                                            if isSelected {
+                                                Image(systemName: "checkmark.circle.fill")
+                                                    .foregroundStyle(settings.accentForeground)
+                                            }
+                                        }
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 10)
+                                        .background(
+                                            isSelected ? accentGold : settings.elevatedSurface,
+                                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                        .padding(14)
+                        .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.8))
+
                         Button {
                             runAutoStitch()
                         } label: {
                             HStack(spacing: 8) {
-                                Image(systemName: "pano.fill")
-                                Text("Re-Stitch with OpenCV AutoStitch (\(resolution.rawValue))")
+                                Image(systemName: selectedEngine.iconName)
+                                Text("Re-Stitch (\(resolution.rawValue) · \(selectedEngine.shortTag))")
                                     .font(.subheadline.weight(.bold))
                             }
                             .foregroundStyle(settings.accentForeground)
@@ -553,7 +601,7 @@ private struct RawRestitchSheet: View {
                 shots: shots,
                 outputWidth: w,
                 outputHeight: h,
-                engine: .opencvAutoStitch,
+                engine: selectedEngine,
                 saveToPhotos: false
             ) { pct, stage in
                 self.progress = pct

@@ -1,4 +1,4 @@
-// v12.3.0 build 30 retry-2
+// v12.4.0 build 31
 import Foundation
 import CoreMotion
 import simd
@@ -162,29 +162,28 @@ struct AutonomousDecision: Equatable {
                 isNightScene: false
             )
         } else if isLongShutter {
-            // Long shutter / low light: stay cleanly in 4K-8K range with multi-frame noise fusion
+            // Long shutter / low light: keep 8K minimum floor with multi-frame noise fusion
             if isFastMove {
                 return AutonomousDecision(
                     detailMode: .mp12,
-                    recommendedResolution: .res4K,
+                    recommendedResolution: .res8K,
                     maxShutterSeconds: 1.0 / 25.0,
                     burstFrames: 2,
                     greenStabilityLimit: 0.095,
                     isShaky: true,
-                    badgeText: "\(prefix) · 4K 2×",
+                    badgeText: "\(prefix) · 8K 2×",
                     sceneIcon: "moon.fill",
                     isNightScene: true
                 )
             } else {
-                let targetRes: OutputResolution = (shutterSeconds > 1.0 / 12.0 || iso > 1000) ? .res6K : .res8K
                 return AutonomousDecision(
                     detailMode: .mp12,
-                    recommendedResolution: targetRes,
+                    recommendedResolution: .res8K,
                     maxShutterSeconds: isSteady ? (1.0 / 6.0) : (1.0 / 12.0),
                     burstFrames: 4,
                     greenStabilityLimit: 0.060,
                     isShaky: false,
-                    badgeText: "\(prefix) · \(targetRes.rawValue) 4×",
+                    badgeText: "\(prefix) · 8K 4×",
                     sceneIcon: "moon.stars.fill",
                     isNightScene: true
                 )
@@ -292,11 +291,11 @@ enum StitchingEngine: String, CaseIterable, Identifiable, Codable {
     var subtitle: String {
         switch self {
         case .visionAIHybrid:
-            return "Apple Vision Neural Homography + OpenCV SIFT + Locked Shared Focal + GraphCut"
+            return "Fast & reliable default (Apple AI + OpenCV)"
         case .superPointLightGlue:
-            return "On-Device CoreML SuperPoint + LightGlue Transformer + OpenCV MAGSAC + Bundle Adjust"
+            return "Neural AI matcher for tricky indoor edges"
         case .opencvAutoStitch:
-            return "Pure OpenCV 5.1 SIFT + Locked Shared Focal + GraphCut + Multi-Band"
+            return "Classic OpenCV feature matching"
         }
     }
 
@@ -309,6 +308,38 @@ enum StitchingEngine: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+
+enum SphereTargetDensity: String, CaseIterable, Identifiable, Codable {
+    case standard = "standard"
+    case dense = "dense"
+    case ultra = "ultra"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .standard: return "Standard"
+        case .dense:    return "Dense"
+        case .ultra:    return "Ultra"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .standard: return "22"
+        case .dense:    return "34"
+        case .ultra:    return "46"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .standard: return "22 dots (0.5×) · Faster capture"
+        case .dense:    return "34 dots (0.5×) · More overlap for cleaner seams"
+        case .ultra:    return "46 dots (0.5×) · Max overlap for tight indoor rooms"
+        }
+    }
+}
 
 enum AppFontStyle: String, CaseIterable, Identifiable {
     case sfPro = "sfPro"
@@ -421,10 +452,18 @@ final class AppSettings: ObservableObject {
     @AppStorage("spherehdr_stitch_engine") var engineRaw: String = StitchingEngine.visionAIHybrid.rawValue {
         willSet { objectWillChange.send() }
     }
+    @AppStorage("spherehdr_target_density") var targetDensityRaw: String = SphereTargetDensity.standard.rawValue {
+        willSet { objectWillChange.send() }
+    }
 
     var engine: StitchingEngine {
         get { StitchingEngine(rawValue: engineRaw) ?? .visionAIHybrid }
         set { engineRaw = newValue.rawValue }
+    }
+
+    var targetDensity: SphereTargetDensity {
+        get { SphereTargetDensity(rawValue: targetDensityRaw) ?? .standard }
+        set { targetDensityRaw = newValue.rawValue }
     }
 
     var themePreset: ThemePreset {
@@ -617,8 +656,6 @@ enum LensOption: String, CaseIterable, Identifiable {
 }
 
 enum OutputResolution: String, CaseIterable, Identifiable, Codable {
-    case res4K = "4K"
-    case res6K = "6K"
     case res8K = "8K"
     case res10K = "10K"
     case res12K = "12K"
@@ -628,8 +665,6 @@ enum OutputResolution: String, CaseIterable, Identifiable, Codable {
 
     var width: Int {
         switch self {
-        case .res4K: return 4096
-        case .res6K: return 6144
         case .res8K: return 8192
         case .res10K: return 10240
         case .res12K: return 12288
@@ -644,8 +679,6 @@ enum OutputResolution: String, CaseIterable, Identifiable, Codable {
     /// Native per-shot decode ceiling matched to true optical detail (from 48MP->12MP hardware binned 4032x3024):
     var decodeMaxDimension: Int {
         switch self {
-        case .res4K: return 2048
-        case .res6K: return 2560
         case .res8K: return 3072
         case .res10K: return 3600
         case .res12K: return 4032
@@ -655,8 +688,6 @@ enum OutputResolution: String, CaseIterable, Identifiable, Codable {
 
     var maxShutterDurationSeconds: Double {
         switch self {
-        case .res4K: return 1.0 / 20.0
-        case .res6K: return 1.0 / 12.0
         case .res8K: return 1.0 / 25.0
         case .res10K: return 1.0 / 50.0
         case .res12K: return 1.0 / 100.0
@@ -666,8 +697,6 @@ enum OutputResolution: String, CaseIterable, Identifiable, Codable {
 
     var greenStabilityThreshold: Float {
         switch self {
-        case .res4K: return 0.115
-        case .res6K: return 0.085
         case .res8K: return 0.075
         case .res10K: return 0.070
         case .res12K: return 0.065
@@ -677,33 +706,24 @@ enum OutputResolution: String, CaseIterable, Identifiable, Codable {
 
     var profileTitle: String {
         switch self {
-        case .res4K: return "Low Light Fast"
-        case .res6K: return "Low Light Clean"
-        case .res8K: return "Crisp 8K Default"
-        case .res10K: return "Daylight 10K"
-        case .res12K: return "Ultra 12K"
-        case .res16K: return "Max 16K"
+        case .res8K: return "8K Default"
+        case .res10K: return "10K High Detail"
+        case .res12K: return "12K Ultra"
+        case .res16K: return "16K Maximum"
         }
     }
 
     var profileToast: String {
         switch self {
-        case .res4K: return "4K · Low-Light Fast (12MP Binned)"
-        case .res6K: return "6K · Low-Light Clean (12MP Binned)"
-        case .res8K: return "8K · True Optical Detail (3072px/shot)"
-        case .res10K: return "10K · Daylight Pro (3600px/shot)"
-        case .res12K: return "12K · Full Native 12MP Binned (4032px)"
-        case .res16K: return "16K · Max Optical Detail (4032px)"
+        case .res8K: return "8K · Crisp Default"
+        case .res10K: return "10K · High Detail"
+        case .res12K: return "12K · Ultra Detail"
+        case .res16K: return "16K · Maximum Detail"
         }
     }
 
     func capturePlan(angularSpeed: Float) -> (burstFrames: Int, isShaky: Bool) {
         switch self {
-        case .res4K:
-            return (angularSpeed <= 0.06 ? 2 : 1, angularSpeed > 0.18)
-        case .res6K:
-            let frames = angularSpeed <= 0.08 ? 3 : (angularSpeed <= 0.15 ? 2 : 1)
-            return (frames, angularSpeed > 0.16)
         case .res8K:
             let frames = angularSpeed <= 0.07 ? 3 : (angularSpeed <= 0.14 ? 2 : 1)
             return (frames, angularSpeed > 0.14)
@@ -789,7 +809,12 @@ struct SphereTarget: Identifiable, Equatable {
     let ringIndex: Int
     var isCaptured: Bool = false
 
-    static func generate(mode: CaptureMode, startYaw: Float, ultraWide: Bool) -> [SphereTarget] {
+    static func generate(
+        mode: CaptureMode,
+        startYaw: Float,
+        ultraWide: Bool,
+        density: SphereTargetDensity = .standard
+    ) -> [SphereTarget] {
         var targets: [SphereTarget] = []
         var idx = 0
 
@@ -802,10 +827,27 @@ struct SphereTarget: Identifiable, Equatable {
 
         switch mode {
         case .fullSphere:
-            let horizonCount = ultraWide ? 8 : 12
-            let upperCount = ultraWide ? 6 : 8
-            let lowerCount = ultraWide ? 6 : 8
-            let ringPitch: Float = ultraWide ? 46.0 : 40.0
+            let horizonCount: Int
+            let upperCount: Int
+            let lowerCount: Int
+            let ringPitch: Float
+            switch density {
+            case .standard:
+                horizonCount = ultraWide ? 8 : 12
+                upperCount   = ultraWide ? 6 : 8
+                lowerCount   = ultraWide ? 6 : 8
+                ringPitch    = ultraWide ? 46.0 : 40.0
+            case .dense:
+                horizonCount = ultraWide ? 12 : 16
+                upperCount   = ultraWide ? 10 : 13
+                lowerCount   = ultraWide ? 10 : 13
+                ringPitch    = ultraWide ? 43.0 : 38.0
+            case .ultra:
+                horizonCount = ultraWide ? 16 : 20
+                upperCount   = ultraWide ? 14 : 18
+                lowerCount   = ultraWide ? 14 : 18
+                ringPitch    = ultraWide ? 41.0 : 36.0
+            }
 
             for i in 0..<horizonCount {
                 let deg = Float(i) * (360.0 / Float(horizonCount))
@@ -827,7 +869,12 @@ struct SphereTarget: Identifiable, Equatable {
             targets.append(SphereTarget(id: idx, direction: dir(yawOffsetDeg: 0, pitchDeg: -85), ringIndex: 3))
 
         case .horizontal360:
-            let count = ultraWide ? 8 : 12
+            let count: Int
+            switch density {
+            case .standard: count = ultraWide ? 8 : 12
+            case .dense:    count = ultraWide ? 12 : 16
+            case .ultra:    count = ultraWide ? 16 : 20
+            }
             for i in 0..<count {
                 let deg = Float(i) * (360.0 / Float(count))
                 targets.append(SphereTarget(id: idx, direction: dir(yawOffsetDeg: deg, pitchDeg: 0), ringIndex: 0))
@@ -835,8 +882,9 @@ struct SphereTarget: Identifiable, Equatable {
             }
 
         case .wideAngle:
-            let stepYaw: Float = ultraWide ? 34.0 : 24.0
-            let stepPitch: Float = ultraWide ? 34.0 : 24.0
+            let factor: Float = (density == .ultra) ? 0.72 : (density == .dense ? 0.85 : 1.0)
+            let stepYaw: Float = (ultraWide ? 34.0 : 24.0) * factor
+            let stepPitch: Float = (ultraWide ? 34.0 : 24.0) * factor
             for p in [-stepPitch, 0, stepPitch] {
                 for y in [-stepYaw, 0, stepYaw] {
                     targets.append(SphereTarget(id: idx, direction: dir(yawOffsetDeg: y, pitchDeg: p), ringIndex: 0))

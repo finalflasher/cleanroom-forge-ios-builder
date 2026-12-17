@@ -57,7 +57,7 @@ struct SettingsView: View {
                         .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
 
-                        Text("SphereHDR v12.3.0")
+                        Text("SphereHDR v12.4.0")
                             .font(.system(size: 11 * tScale, weight: .medium))
                             .monospacedDigit()
                             .foregroundStyle(settings.secondaryText.opacity(0.55))
@@ -99,9 +99,14 @@ struct SettingsView: View {
                         // 1. Core Capture Controls (Right on main screen — zero digging)
                         VStack(spacing: 0) {
                             VStack(alignment: .leading, spacing: 11) {
-                                Text("Camera Mode")
-                                    .font(.system(size: 13.5 * tScale, weight: .semibold))
-                                    .foregroundStyle(settings.primaryText)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Camera Mode")
+                                        .font(.system(size: 13.5 * tScale, weight: .semibold))
+                                        .foregroundStyle(settings.primaryText)
+                                    Text("Auto picks 8K–16K by light · Manual locks resolution")
+                                        .font(.system(size: 11 * tScale))
+                                        .foregroundStyle(settings.secondaryText)
+                                }
 
                                 HStack(spacing: 8) {
                                     ForEach(CameraBrainMode.allCases) { mode in
@@ -131,10 +136,16 @@ struct SettingsView: View {
                             Divider().overlay(settings.dividerColor)
 
                             HStack {
-                                Text("Stitch Engine")
-                                    .font(.system(size: 13.5 * tScale, weight: .semibold))
-                                    .foregroundStyle(settings.primaryText)
-                                Spacer()
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Stitch Engine")
+                                        .font(.system(size: 13.5 * tScale, weight: .semibold))
+                                        .foregroundStyle(settings.primaryText)
+                                    Text(settings.engine.subtitle)
+                                        .font(.system(size: 11 * tScale))
+                                        .foregroundStyle(settings.secondaryText)
+                                        .lineLimit(2)
+                                }
+                                Spacer(minLength: 8)
                                 Menu {
                                     ForEach(StitchingEngine.allCases) { eng in
                                         Button {
@@ -171,10 +182,19 @@ struct SettingsView: View {
 
                             Divider().overlay(settings.dividerColor)
 
+                            overlapDotsRow
+
+                            Divider().overlay(settings.dividerColor)
+
                             Toggle(isOn: $settings.enableHDR) {
-                                Text("True HDR / EDR")
-                                    .font(.system(size: 13.5 * tScale, weight: .semibold))
-                                    .foregroundStyle(settings.primaryText)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("True HDR")
+                                        .font(.system(size: 13.5 * tScale, weight: .semibold))
+                                        .foregroundStyle(settings.primaryText)
+                                    Text("Brighter highlights & richer shadows")
+                                        .font(.system(size: 11 * tScale))
+                                        .foregroundStyle(settings.secondaryText)
+                                }
                             }
                             .tint(settings.toggleTintColor)
                             .padding(13 * uScale)
@@ -183,9 +203,14 @@ struct SettingsView: View {
 
                             VStack(alignment: .leading, spacing: 11) {
                                 HStack {
-                                    Text("Dot Lock")
-                                        .font(.system(size: 13.5 * tScale, weight: .semibold))
-                                        .foregroundStyle(settings.primaryText)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Auto-Capture Hold")
+                                            .font(.system(size: 13.5 * tScale, weight: .semibold))
+                                            .foregroundStyle(settings.primaryText)
+                                        Text("Hold time on each dot before shooting")
+                                            .font(.system(size: 11 * tScale))
+                                            .foregroundStyle(settings.secondaryText)
+                                    }
                                     Spacer()
                                     Text(String(format: "%.1fs", settings.dotLockDuration))
                                         .font(.system(size: 11.5 * tScale, weight: .bold))
@@ -238,6 +263,43 @@ struct SettingsView: View {
 
     }
 
+
+    private var overlapDotsRow: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Overlap Dots")
+                    .font(.system(size: 13.5 * tScale, weight: .semibold))
+                    .foregroundStyle(settings.primaryText)
+                Text(settings.targetDensity.subtitle)
+                    .font(.system(size: 11 * tScale))
+                    .foregroundStyle(settings.secondaryText)
+            }
+
+            HStack(spacing: 8) {
+                ForEach(SphereTargetDensity.allCases) { d in
+                    let selected = settings.targetDensity == d
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            settings.targetDensity = d
+                        }
+                    } label: {
+                        Text("\(d.title) · \(d.shortLabel)")
+                            .font(.system(size: 11.5 * tScale, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(selected ? settings.accentForeground : settings.primaryText.opacity(0.85))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9 * uScale)
+                            .background(
+                                selected ? settings.accentColor : settings.elevatedSurface,
+                                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(13 * uScale)
+    }
 
     private var lightGlueModelRow: some View {
         VStack(alignment: .leading, spacing: 8 * uScale) {
@@ -485,7 +547,7 @@ private struct ViewfinderHUDSettingsPage: View {
                 VStack(spacing: 18 * uScale) {
                     VStack(spacing: 0) {
                         Toggle(isOn: $settings.showMiniRadar) {
-                            Text("Mini Radar")
+                            Text("Mini Globe")
                                 .font(.system(size: 13.5 * tScale, weight: .semibold))
                                 .foregroundStyle(settings.primaryText)
                         }
@@ -495,7 +557,7 @@ private struct ViewfinderHUDSettingsPage: View {
                         Divider().overlay(settings.dividerColor)
 
                         Toggle(isOn: $settings.showGhostPreview) {
-                            Text("Ghost Frames")
+                            Text("Overlap Preview")
                                 .font(.system(size: 13.5 * tScale, weight: .semibold))
                                 .foregroundStyle(settings.primaryText)
                         }
@@ -505,7 +567,7 @@ private struct ViewfinderHUDSettingsPage: View {
                         Divider().overlay(settings.dividerColor)
 
                         Toggle(isOn: $settings.showTelemetryPill) {
-                            Text("Telemetry")
+                            Text("Live Info Bar")
                                 .font(.system(size: 13.5 * tScale, weight: .semibold))
                                 .foregroundStyle(settings.primaryText)
                         }
@@ -516,7 +578,7 @@ private struct ViewfinderHUDSettingsPage: View {
                             Divider().overlay(settings.dividerColor)
 
                             Toggle(isOn: $settings.showStabilityGraph) {
-                                Text("Stability Graph")
+                                Text("Steadiness Meter")
                                     .font(.system(size: 13.5 * tScale, weight: .semibold))
                                     .foregroundStyle(settings.primaryText)
                             }
@@ -556,7 +618,7 @@ private struct ViewfinderHUDSettingsPage: View {
                     VStack(spacing: 0) {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
-                                Text("Reticle & Dots")
+                                Text("Circle & Dot Size")
                                     .font(.system(size: 13.5 * tScale, weight: .semibold))
                                     .foregroundStyle(settings.primaryText)
                                 Spacer()
@@ -689,9 +751,14 @@ private struct ProcessingStorageSettingsPage: View {
                         Divider().overlay(settings.dividerColor)
 
                         Toggle(isOn: $settings.autoCapPoles) {
-                            Text("Pole Auto-Cap")
-                                .font(.system(size: 13.5 * tScale, weight: .semibold))
-                                .foregroundStyle(settings.primaryText)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Auto-Fill Ceiling & Floor")
+                                    .font(.system(size: 13.5 * tScale, weight: .semibold))
+                                    .foregroundStyle(settings.primaryText)
+                                Text("Smoothly fills small gaps at top & bottom")
+                                    .font(.system(size: 11 * tScale))
+                                    .foregroundStyle(settings.secondaryText)
+                            }
                         }
                         .tint(settings.toggleTintColor)
                         .padding(13 * uScale)
@@ -701,9 +768,14 @@ private struct ProcessingStorageSettingsPage: View {
 
                     VStack(spacing: 0) {
                         Toggle(isOn: $settings.saveRawSessions) {
-                            Text("Keep Raw EDR")
-                                .font(.system(size: 13.5 * tScale, weight: .semibold))
-                                .foregroundStyle(settings.primaryText)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Save Raw Captures")
+                                    .font(.system(size: 13.5 * tScale, weight: .semibold))
+                                    .foregroundStyle(settings.primaryText)
+                                Text("Re-stitch anytime at 8K–16K or try another AI engine")
+                                    .font(.system(size: 11 * tScale))
+                                    .foregroundStyle(settings.secondaryText)
+                            }
                         }
                         .tint(settings.toggleTintColor)
                         .padding(13 * uScale)
@@ -736,7 +808,7 @@ private struct ProcessingStorageSettingsPage: View {
 
                         Divider().overlay(settings.dividerColor)
 
-                        ColorPicker("Custom Theme Seed", selection: customColorBinding, supportsOpacity: false)
+                        ColorPicker("Custom Accent Color", selection: customColorBinding, supportsOpacity: false)
                             .font(.system(size: 13.5 * tScale, weight: .semibold))
                             .foregroundStyle(settings.primaryText)
                             .padding(13 * uScale)

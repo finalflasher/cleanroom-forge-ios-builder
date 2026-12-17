@@ -283,6 +283,11 @@ struct CaptureView: View {
         .onChange(of: settings.enableHDR) { _, enabled in
             hdrMode = enabled ? .bracket3 : .standard
         }
+        .onChange(of: settings.targetDensityRaw) { _, _ in
+            if shots.isEmpty {
+                regenerateTargets()
+            }
+        }
         .onReceive(alignmentTimer) { now in
             let dt = CGFloat(min(0.05, now.timeIntervalSince(lastTickDate)))
             lastTickDate = now
@@ -319,17 +324,17 @@ struct CaptureView: View {
             case .autonomous:
                 settings.cameraBrainMode = .manual
                 camera.applyResolutionProfile(resolution)
-                showToast("Manual Mode · Follows \(resolution.rawValue) tier & your settings")
+                showToast("Manual Mode · Locked to \(resolution.rawValue)")
             case .hybrid:
                 settings.cameraBrainMode = .autonomous
                 camera.setEVBias(0.0)
                 autoLockExposure = true
                 hdrMode = settings.enableHDR ? .bracket3 : .standard
                 camera.setFPSMode(.auto)
-                showToast("Autonomous Mode · Full Light + Gyro AI restored")
+                showToast("Auto Mode · Adjusts 8K–16K by lighting")
             case .manual:
                 settings.cameraBrainMode = .autonomous
-                showToast("Autonomous Mode · Live Light + Gyro AI active")
+                showToast("Auto Mode · Adjusts 8K–16K by lighting")
             }
         } label: {
             let tScale = CGFloat(max(0.8, min(1.4, settings.uiTextScale)))
@@ -423,21 +428,21 @@ struct CaptureView: View {
         .overlay(Capsule().stroke(settings.tonalBorder, lineWidth: 0.9))
     }
 
-    // MARK: - Floating Non-Blocking Background Stitch Pill
+    // MARK: - Floating Non-Blocking Background Stitch Pill (Dynamic Island Companion)
     @ViewBuilder
     private func backgroundStitchPill(job: StitchJob) -> some View {
         let pct = Int(round(job.progress * 100))
         if job.isCompleted && job.result != nil {
             return AnyView(
-                HStack(spacing: 6) {
+                HStack(spacing: 9) {
                     Button {
                         jobManager.openCompletedJob()
                     } label: {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 6) {
                             Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 11, weight: .bold))
-                            Text("100%")
-                                .font(.system(size: 11, weight: .bold))
+                                .font(.system(size: 13, weight: .bold))
+                            Text("Ready · 100% · Tap to View")
+                                .font(.system(size: 12.5, weight: .bold))
                                 .monospacedDigit()
                         }
                         .foregroundStyle(settings.accentForeground)
@@ -448,32 +453,35 @@ struct CaptureView: View {
                         jobManager.dismissCurrentJob()
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 8.5, weight: .bold))
-                            .foregroundStyle(settings.accentForeground.opacity(0.8))
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(settings.accentForeground.opacity(0.85))
+                            .padding(3)
                     }
                     .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 4)
+                .padding(.horizontal, 15)
+                .padding(.vertical, 7.5)
                 .background(accentGold, in: Capsule())
+                .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
             )
         } else if job.errorMessage != nil {
             return AnyView(
                 Button {
                     showQueueSheet = true
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 7) {
                         Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 10.5, weight: .bold))
+                            .font(.system(size: 12.5, weight: .bold))
                             .foregroundStyle(.red)
-                        Text("Retry")
-                            .font(.system(size: 10.5, weight: .bold))
+                        Text("Stitch Failed · Tap to Retry")
+                            .font(.system(size: 12.5, weight: .bold))
                             .foregroundStyle(settings.primaryText)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7.5)
                     .background(settings.hudGlassBackground, in: Capsule())
-                    .overlay(Capsule().stroke(Color.red.opacity(0.55), lineWidth: 0.9))
+                    .overlay(Capsule().stroke(Color.red.opacity(0.6), lineWidth: 1.0))
+                    .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
                 }
                 .buttonStyle(.plain)
             )
@@ -482,31 +490,46 @@ struct CaptureView: View {
                 Button {
                     showQueueSheet = true
                 } label: {
-                    HStack(spacing: 6) {
-                        if job.isPaused {
-                            Image(systemName: "pause.fill")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(warnAmber)
-                        } else {
-                            ZStack {
-                                Circle()
-                                    .stroke(Color.white.opacity(0.22), lineWidth: 2)
-                                Circle()
-                                    .trim(from: 0, to: max(0.06, job.progress))
-                                    .stroke(accentGold, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                                    .rotationEffect(.degrees(-90))
+                    VStack(spacing: 4.5) {
+                        HStack(spacing: 7) {
+                            if job.isPaused {
+                                Image(systemName: "pause.fill")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(warnAmber)
+                            } else {
+                                ZStack {
+                                    Circle()
+                                        .stroke(Color.white.opacity(0.22), lineWidth: 2.2)
+                                    Circle()
+                                        .trim(from: 0, to: max(0.06, job.progress))
+                                        .stroke(accentGold, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                                        .rotationEffect(.degrees(-90))
+                                }
+                                .frame(width: 14, height: 14)
                             }
-                            .frame(width: 11, height: 11)
+                            let labelPrefix = job.isPaused ? "Paused" : "Processing"
+                            Text(jobManager.queuedJobCount > 0 ? "\(labelPrefix) · \(pct)% (+\(jobManager.queuedJobCount))" : "\(labelPrefix) · \(pct)%")
+                                .font(.system(size: 12.5, weight: .bold))
+                                .monospacedDigit()
+                                .foregroundStyle(job.isPaused ? warnAmber : settings.primaryText)
                         }
-                        Text(jobManager.queuedJobCount > 0 ? "\(pct)% · +\(jobManager.queuedJobCount)" : "\(pct)%")
-                            .font(.system(size: 11, weight: .bold))
-                            .monospacedDigit()
-                            .foregroundStyle(job.isPaused ? warnAmber : settings.primaryText)
+
+                        GeometryReader { barGeo in
+                            ZStack(alignment: .leading) {
+                                Capsule()
+                                    .fill(Color.white.opacity(0.16))
+                                Capsule()
+                                    .fill(job.isPaused ? warnAmber : accentGold)
+                                    .frame(width: max(8, barGeo.size.width * CGFloat(max(0.03, min(1.0, job.progress)))))
+                            }
+                        }
+                        .frame(width: 148, height: 3)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, 15)
+                    .padding(.vertical, 7)
                     .background(settings.hudGlassBackground, in: Capsule())
-                    .overlay(Capsule().stroke(settings.tonalBorder, lineWidth: 0.85))
+                    .overlay(Capsule().stroke(settings.tonalBorder, lineWidth: 0.95))
+                    .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
                 }
                 .buttonStyle(.plain)
             )
@@ -528,7 +551,7 @@ struct CaptureView: View {
                     .foregroundStyle(settings.primaryText)
                     .multilineTextAlignment(.center)
 
-                Text("\(Int(job.progress * 100))% · OpenCV AutoStitch · \(job.resolutionLabel)")
+                Text("\(Int(job.progress * 100))% · \(settings.engine.title) · \(job.resolutionLabel)")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(settings.secondaryText)
 
@@ -583,7 +606,7 @@ struct CaptureView: View {
                 Image(systemName: "scope")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(warnAmber)
-                Text("PIVOT DRIFT · KEEP CENTERED")
+                Text("TURN IN PLACE · DON'T STEP")
                     .font(.system(size: 10, weight: .bold).monospacedDigit())
                     .foregroundStyle(warnAmber)
             } else {
@@ -617,7 +640,7 @@ struct CaptureView: View {
 
     private var statusLine: String {
         if camera.isCapturing {
-            return settings.adaptiveNightFusion ? "HOLD STILL · MULTI-FRAME FUSION" : "HOLD STILL · CAPTURING"
+            return "HOLD STILL · CAPTURING"
         }
         if isTooShakyWarning {
             return settings.dotLockMode == .autoGreen
@@ -730,7 +753,7 @@ struct CaptureView: View {
                             HStack(spacing: 5) {
                                 Image(systemName: autoLockExposure ? "lock.fill" : "lock.open")
                                     .font(.system(size: iconSize, weight: .semibold))
-                                Text(autoLockExposure ? "AE Lock" : "AE Auto")
+                                Text(autoLockExposure ? "Lock Light" : "Auto Light")
                                     .font(.system(size: max(11, textSize - 2), weight: .semibold))
                             }
                             .foregroundStyle(autoLockExposure ? accentGold : settings.secondaryText)
@@ -1252,7 +1275,8 @@ struct CaptureView: View {
         targets = SphereTarget.generate(
             mode: captureMode,
             startYaw: motion.basis.yaw,
-            ultraWide: camera.currentLens == .ultraWide
+            ultraWide: camera.currentLens == .ultraWide,
+            density: settings.targetDensity
         )
     }
 
