@@ -5,7 +5,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 import coremltools as ct
 from lightglue import SuperPoint, LightGlue
-from lightglue.superpoint import simple_nms, sample_descriptors
+from lightglue.superpoint import simple_nms
 
 IMG_H = 640
 IMG_W = 480
@@ -17,9 +17,17 @@ class SuperPointFixedTopK(nn.Module):
         super().__init__()
         self.sp = sp
         self.num_kpts = num_kpts
+        mask = torch.zeros(1, IMG_H, IMG_W, dtype=torch.float32)
+        mask[:, 4:-4, 4:-4] = 1.0
+        self.register_buffer("border_mask", mask)
+        h_grid = IMG_H // 8
+        w_grid = IMG_W // 8
+        s = 8.0
+        scale = torch.tensor([[(w_grid * s - s / 2.0 - 0.5), (h_grid * s - s / 2.0 - 0.5)]], dtype=torch.float32)
+        self.register_buffer("grid_scale", scale)
 
     def forward(self, image: torch.Tensor):
-        # image: (1, 1, H, W) in [0, 1]
+        # image: (1, 1, 640, 480) in [0, 1]
         x = self.sp.relu(self.sp.conv1a(image))
         x = self.sp.relu(self.sp.conv1b(x))
         x = self.sp.pool(x)
@@ -36,21 +44,17 @@ class SuperPointFixedTopK(nn.Module):
         cPa = self.sp.relu(self.sp.convPa(x))
         scores = self.sp.convPb(cPa)
         scores = F.softmax(scores, 1)[:, :-1]
-        b, _, h, w = scores.shape
-        scores = scores.permute(0, 2, 3, 1).reshape(b, h, w, 8, 8)
-        scores = scores.permute(0, 1, 3, 2, 4).reshape(b, h * 8, w * 8)
+        scores = scores.permute(0, 2, 3, 1).reshape(1, IMG_H // 8, IMG_W // 8, 8, 8)
+        scores = scores.permute(0, 1, 3, 2, 4).reshape(1, IMG_H, IMG_W)
         scores = simple_nms(scores, 4)
+        scores = scores * self.border_mask
 
-        # Zero out 4px border cleanly without dynamic indexing
-        border_mask = torch.zeros_like(scores)
-        border_mask[:, 4:-4, 4:-4] = 1.0
-        scores = scores * border_mask
-
-        # Fixed Top-K keypoints
+        # Fixed Top-K keypoints using pure float arithmetic (avoids CoreML int floor_divide bug)
         flat = scores.reshape(1, IMG_H * IMG_W)
         top_scores, top_idx = torch.topk(flat, k=self.num_kpts, dim=1, sorted=True)
-        ys = (top_idx // IMG_W).to(torch.float32)
-        xs = (top_idx % IMG_W).to(torch.float32)
+        idx_f = top_idx.to(torch.float32)
+        ys = torch.floor(idx_f / float(IMG_W))
+        xs = idx_f - ys * float(IMG_W)
         keypoints = torch.stack([xs, ys], dim=-1)  # (1, K, 2)
 
         # Descriptor head
@@ -59,10 +63,8 @@ class SuperPointFixedTopK(nn.Module):
         descriptors = F.normalize(descriptors, p=2, dim=1)
 
         # Sample descriptors at keypoints using bilinear grid_sample
-        s = 8.0
-        kpts_norm = keypoints - s / 2.0 + 0.5
-        scale = torch.tensor([[(w * s - s / 2.0 - 0.5), (h * s - s / 2.0 - 0.5)]], dtype=torch.float32)
-        kpts_grid = (kpts_norm / scale) * 2.0 - 1.0
+        kpts_norm = keypoints - 3.5
+        kpts_grid = (kpts_norm / self.grid_scale) * 2.0 - 1.0
         sampled = F.grid_sample(
             descriptors,
             kpts_grid.view(1, 1, self.num_kpts, 2),
@@ -87,8 +89,6 @@ class LightGlueStatic(nn.Module):
         desc0: torch.Tensor,
         desc1: torch.Tensor,
     ):
-        # kpts0, kpts1: (1, K, 2) normalized in [-1, 1]
-        # desc0, desc1: (1, K, 256)
         d0 = self.lg.input_proj(desc0)
         d1 = self.lg.input_proj(desc1)
 
@@ -99,7 +99,6 @@ class LightGlueStatic(nn.Module):
             d0, d1 = self.lg.transformers[i](d0, d1, encoding0, encoding1)
 
         scores, _ = self.lg.log_assignment[-1](d0, d1)
-        # Return (1, K, K) core assignment log-probabilities (excluding dustbin row/col)
         return scores[:, :-1, :-1]
 
 
