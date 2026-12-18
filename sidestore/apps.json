@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "13.1.0",
+          "buildVersion": "39",
+          "date": "2026-12-18T07:04:05Z",
+          "localizedDescription": "\u2022 Coarse 4\u00d74 Smooth Mesh Alignment (APAP): aligns tight-room vertical/horizontal parallax (door edges, handles, tile grout) on verified SIFT/Vision inliers with stiff Laplacian smoothing (zero rubbery wobble).\n\u2022 Smooth 4-Band MultiBand + Clean Global GainCompensator: eliminates 32\u00d732 blocky tile glare patches and hard vertical brightness seams while keeping textures crisp.\n\u2022 Fast 0.10 MP GraphCutSeamFinder for up to 24 frames: routes seams cleanly around door handles and corners on standard 22-dot full spheres without hanging.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.1.0/Orbis.ipa",
+          "size": 4231258,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "13.0.1",
           "buildVersion": "38",
           "date": "2026-12-18T06:50:02Z",
@@ -290,14 +299,24 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "13.0.1",
-      "versionDate": "2026-12-18T06:50:02Z",
-      "versionDescription": "\u2022 Updated Orbis app icon to pure monochrome white-on-black (replaced center yellow dot with crisp white).",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.0.1/Orbis.ipa",
-      "size": 4227868
+      "version": "13.1.0",
+      "versionDate": "2026-12-18T07:04:05Z",
+      "versionDescription": "\u2022 Coarse 4\u00d74 Smooth Mesh Alignment (APAP): aligns tight-room vertical/horizontal parallax (door edges, handles, tile grout) on verified SIFT/Vision inliers with stiff Laplacian smoothing (zero rubbery wobble).\n\u2022 Smooth 4-Band MultiBand + Clean Global GainCompensator: eliminates 32\u00d732 blocky tile glare patches and hard vertical brightness seams while keeping textures crisp.\n\u2022 Fast 0.10 MP GraphCutSeamFinder for up to 24 frames: routes seams cleanly around door handles and corners on standard 22-dot full spheres without hanging.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.1.0/Orbis.ipa",
+      "size": 4231258
     }
   ],
   "news": [
+    {
+      "title": "Orbis v13.1.0 \u2014 4\u00d74 APAP Mesh & Smooth Seams",
+      "identifier": "orbis-v13-1-0",
+      "caption": "Coarse 4\u00d74 Smooth Mesh Alignment fixes tight-room door/tile steps without wobble, plus 4-band MultiBand blending & fast 0.10 MP GraphCut.",
+      "date": "2026-12-18T07:04:05Z",
+      "tintColor": "#3A3A3C",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v13.0.1 \u2014 Monochrome Icon",
       "identifier": "orbis-v13-0-1",
