@@ -1,6 +1,6 @@
 {
   "name": "Orbis Repo",
-  "subtitle": "360° True EDR PhotoSphere Camera for iPhone",
+  "subtitle": "360\u00b0 True EDR PhotoSphere Camera for iPhone",
   "description": "Official SideStore & AltStore update source for SphereHDR by finalflasher.",
   "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
   "website": "https://github.com/finalflasher/cleanroom-forge-ios-builder",
@@ -13,12 +13,21 @@
       "name": "Orbis",
       "bundleIdentifier": "com.finalflasher.spherehdr",
       "developerName": "finalflasher",
-      "subtitle": "360° True EDR PhotoSphere Camera",
-      "localizedDescription": "Google Camera PhotoSphere-style 360° HDR camera built for iPhone 16 Pro. Features 1:1 world-locked 100Hz gyroscope guidance, pure auto-capture, Adaptive Night-Mode Multi-Frame Burst Fusion, OpenCV 5.1 C++ AutoStitch, non-blocking background stitching, Raw EDR Sequence Lab, and true Apple ISO HDR Gain-Map + GPano 360° export.",
+      "subtitle": "360\u00b0 True EDR PhotoSphere Camera",
+      "localizedDescription": "Google Camera PhotoSphere-style 360\u00b0 HDR camera built for iPhone 16 Pro. Features 1:1 world-locked 100Hz gyroscope guidance, pure auto-capture, Adaptive Night-Mode Multi-Frame Burst Fusion, OpenCV 5.1 C++ AutoStitch, non-blocking background stitching, Raw EDR Sequence Lab, and true Apple ISO HDR Gain-Map + GPano 360\u00b0 export.",
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
       "tintColor": "#545458",
       "category": "photo-video",
       "versions": [
+        {
+          "version": "14.0.2",
+          "buildVersion": "49",
+          "date": "2026-12-18T11:47:18Z",
+          "localizedDescription": "Gamma-lifted 0.35MP GraphCut seam routing (avoids cutting through dark laptop bezels, TV corners & cove lips) + finer 6\u00d76 \u00b118px stiff APAP alignment.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.0.2/Orbis.ipa",
+          "size": 4229688,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "14.0.1",
           "buildVersion": "48",
@@ -50,7 +59,7 @@
           "version": "13.6.0",
           "buildVersion": "45",
           "date": "2026-12-18T10:16:25Z",
-          "localizedDescription": "Dark smoked frosted glass + crisp white text across the entire app, APAP-first watertight seam routing (zero grey inpaint wall patches), and stiff ±10px APAP to keep ceiling coves & beams straight.",
+          "localizedDescription": "Dark smoked frosted glass + crisp white text across the entire app, APAP-first watertight seam routing (zero grey inpaint wall patches), and stiff \u00b110px APAP to keep ceiling coves & beams straight.",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.6.0/Orbis.ipa",
           "size": 4285120,
           "minOSVersion": "17.0"
@@ -59,7 +68,7 @@
           "version": "13.5.0",
           "buildVersion": "44",
           "date": "2026-12-18T09:38:04Z",
-          "localizedDescription": "App-wide frosted glass across Stitch Queue, Gallery, Raw Re-Stitch Studio & 360° Viewer, global SF Rounded navigation bar titles across Settings & all sheets, plus APAP-aligned seam masks to eliminate tiny door-edge inpaint smudges.",
+          "localizedDescription": "App-wide frosted glass across Stitch Queue, Gallery, Raw Re-Stitch Studio & 360\u00b0 Viewer, global SF Rounded navigation bar titles across Settings & all sheets, plus APAP-aligned seam masks to eliminate tiny door-edge inpaint smudges.",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.5.0/Orbis.ipa",
           "size": 4273231,
           "minOSVersion": "17.0"
@@ -68,7 +77,7 @@
           "version": "13.4.1",
           "buildVersion": "43",
           "date": "2026-12-18T08:49:07Z",
-          "localizedDescription": "• Zero Dark Shadow Banding: New Piecewise sRGB-Shadow + Log-EDR curve gives ~8× shadow precision, eliminating posterized black/brown/green blobs on black TV screens and wardrobes.\n• Fixed Gyro-First Bundle Adjustment: Corrected BundleAdjusterRay optical center (ppx=0, ppy=0) for razor-sharp door frames and ceiling moldings.\n• Frosted Glass Polish: Top Processing/Ready capsule, EV slider, and Settings sheet + cards now use cohesive .ultraThinMaterial frosted glass.",
+          "localizedDescription": "\u2022 Zero Dark Shadow Banding: New Piecewise sRGB-Shadow + Log-EDR curve gives ~8\u00d7 shadow precision, eliminating posterized black/brown/green blobs on black TV screens and wardrobes.\n\u2022 Fixed Gyro-First Bundle Adjustment: Corrected BundleAdjusterRay optical center (ppx=0, ppy=0) for razor-sharp door frames and ceiling moldings.\n\u2022 Frosted Glass Polish: Top Processing/Ready capsule, EV slider, and Settings sheet + cards now use cohesive .ultraThinMaterial frosted glass.",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.4.1/Orbis.ipa",
           "size": 4247552,
           "minOSVersion": "17.0"
@@ -77,7 +86,7 @@
           "version": "13.4.0",
           "buildVersion": "42",
           "date": "2026-12-18T08:34:48Z",
-          "localizedDescription": "• True Gyro-First Bundle Adjustment: Starts 3D pose solving directly from iPhone CoreMotion Gyro (±5% focal lock, ≤6° refinement) so close indoor partitions never squish and ceiling beams stay aligned.\n• Seamless 360° Wraparound: Circular crack bridge + ±36px cosine seam equalizer eliminates vertical -180°/+180° lines.\n• Modern Minimal UI Revamp: Frosted .ultraThinMaterial glass controls, 0.5pt hairline borders, monochrome pro badges, cinematic vignette, and cleaner status cues.",
+          "localizedDescription": "\u2022 True Gyro-First Bundle Adjustment: Starts 3D pose solving directly from iPhone CoreMotion Gyro (\u00b15% focal lock, \u22646\u00b0 refinement) so close indoor partitions never squish and ceiling beams stay aligned.\n\u2022 Seamless 360\u00b0 Wraparound: Circular crack bridge + \u00b136px cosine seam equalizer eliminates vertical -180\u00b0/+180\u00b0 lines.\n\u2022 Modern Minimal UI Revamp: Frosted .ultraThinMaterial glass controls, 0.5pt hairline borders, monochrome pro badges, cinematic vignette, and cleaner status cues.",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.4.0/Orbis.ipa",
           "size": 4246722,
           "minOSVersion": "17.0"
@@ -86,7 +95,7 @@
           "version": "13.3.0",
           "buildVersion": "41",
           "date": "2026-12-18T07:52:58Z",
-          "localizedDescription": "• Pause Camera & Haptics in Gallery/Sheets: Stops rear camera preview and dot-alignment vibration whenever Gallery, Settings, Stitch Queue, or 360° Viewer is open.\n• Clean Dark Reflections: GainCompensator(2) + 4-band MultiBandBlender + non-negative clamp eliminates dark/warm blotches on glossy TV screens.\n• Stronger Partition Alignment: Boosted Edge-Barrier (0.55) & ±26px stiff 4×4 APAP mesh keeps close indoor pillars & shelves crisp.\n• Streak-Free Auto-Cap & Fast Startup: 5× wider circular pole blur + 24px feathering removes floor streaks, and parallel raw-session saving cuts 2% buffering wait.",
+          "localizedDescription": "\u2022 Pause Camera & Haptics in Gallery/Sheets: Stops rear camera preview and dot-alignment vibration whenever Gallery, Settings, Stitch Queue, or 360\u00b0 Viewer is open.\n\u2022 Clean Dark Reflections: GainCompensator(2) + 4-band MultiBandBlender + non-negative clamp eliminates dark/warm blotches on glossy TV screens.\n\u2022 Stronger Partition Alignment: Boosted Edge-Barrier (0.55) & \u00b126px stiff 4\u00d74 APAP mesh keeps close indoor pillars & shelves crisp.\n\u2022 Streak-Free Auto-Cap & Fast Startup: 5\u00d7 wider circular pole blur + 24px feathering removes floor streaks, and parallel raw-session saving cuts 2% buffering wait.",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.3.0/Orbis.ipa",
           "size": 4236324,
           "minOSVersion": "17.0"
@@ -95,7 +104,7 @@
           "version": "13.2.0",
           "buildVersion": "40",
           "date": "2026-12-18T07:27:14Z",
-          "localizedDescription": "• True Hardware-Locked HDR 3× Brackets: Fixed AVFoundation auto-bracket re-metering when Light Lock is ON — now locks Shot #1's exact shutter speed & ISO across every dot (including Night Burst).\n• 2-Pass R/G/B ChannelsCompensator(2): Matches both brightness and color tint across seams without blocky patches.\n• 5-Band MultiBandBlender: Deeper Laplacian pyramid feathering for seamless transitions on flat walls and glossy tiles.",
+          "localizedDescription": "\u2022 True Hardware-Locked HDR 3\u00d7 Brackets: Fixed AVFoundation auto-bracket re-metering when Light Lock is ON \u2014 now locks Shot #1's exact shutter speed & ISO across every dot (including Night Burst).\n\u2022 2-Pass R/G/B ChannelsCompensator(2): Matches both brightness and color tint across seams without blocky patches.\n\u2022 5-Band MultiBandBlender: Deeper Laplacian pyramid feathering for seamless transitions on flat walls and glossy tiles.",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.2.0/Orbis.ipa",
           "size": 4236972,
           "minOSVersion": "17.0"
@@ -104,7 +113,7 @@
           "version": "13.1.0",
           "buildVersion": "39",
           "date": "2026-12-18T07:04:05Z",
-          "localizedDescription": "• Coarse 4×4 Smooth Mesh Alignment (APAP): aligns tight-room vertical/horizontal parallax (door edges, handles, tile grout) on verified SIFT/Vision inliers with stiff Laplacian smoothing (zero rubbery wobble).\n• Smooth 4-Band MultiBand + Clean Global GainCompensator: eliminates 32×32 blocky tile glare patches and hard vertical brightness seams while keeping textures crisp.\n• Fast 0.10 MP GraphCutSeamFinder for up to 24 frames: routes seams cleanly around door handles and corners on standard 22-dot full spheres without hanging.",
+          "localizedDescription": "\u2022 Coarse 4\u00d74 Smooth Mesh Alignment (APAP): aligns tight-room vertical/horizontal parallax (door edges, handles, tile grout) on verified SIFT/Vision inliers with stiff Laplacian smoothing (zero rubbery wobble).\n\u2022 Smooth 4-Band MultiBand + Clean Global GainCompensator: eliminates 32\u00d732 blocky tile glare patches and hard vertical brightness seams while keeping textures crisp.\n\u2022 Fast 0.10 MP GraphCutSeamFinder for up to 24 frames: routes seams cleanly around door handles and corners on standard 22-dot full spheres without hanging.",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.1.0/Orbis.ipa",
           "size": 4231258,
           "minOSVersion": "17.0"
@@ -113,7 +122,7 @@
           "version": "13.0.1",
           "buildVersion": "38",
           "date": "2026-12-18T06:50:02Z",
-          "localizedDescription": "• Updated Orbis app icon to pure monochrome white-on-black (replaced center yellow dot with crisp white).",
+          "localizedDescription": "\u2022 Updated Orbis app icon to pure monochrome white-on-black (replaced center yellow dot with crisp white).",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.0.1/Orbis.ipa",
           "size": 4227868,
           "minOSVersion": "17.0"
@@ -122,7 +131,7 @@
           "version": "13.0.0",
           "buildVersion": "37",
           "date": "2026-12-18T06:35:51Z",
-          "localizedDescription": "• Renamed to Orbis across Home Screen, Settings, Live Activities, and Lock Screen widgets (same bundle ID for seamless 1-tap SideStore updates).\n• No-Bleed Sharp Seam: eliminated low-res dilated mask overlap so dark door frames and edges no longer smudge onto light walls/tiles at 8K–16K.\n• Wide Edge-Barrier Seam Routing: dilated 5x5 Sobel edge penalty keeps seams centered in flat walls/tiles and away from door frames and corners.\n• Local Block Exposure Compensation (BlocksGainCompensator 32x32): smooths glossy tile reflections and indoor light bands across stitch boundaries.",
+          "localizedDescription": "\u2022 Renamed to Orbis across Home Screen, Settings, Live Activities, and Lock Screen widgets (same bundle ID for seamless 1-tap SideStore updates).\n\u2022 No-Bleed Sharp Seam: eliminated low-res dilated mask overlap so dark door frames and edges no longer smudge onto light walls/tiles at 8K\u201316K.\n\u2022 Wide Edge-Barrier Seam Routing: dilated 5x5 Sobel edge penalty keeps seams centered in flat walls/tiles and away from door frames and corners.\n\u2022 Local Block Exposure Compensation (BlocksGainCompensator 32x32): smooths glossy tile reflections and indoor light bands across stitch boundaries.",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.0.0/Orbis.ipa",
           "size": 4229184,
           "minOSVersion": "17.0"
@@ -131,7 +140,7 @@
           "version": "12.6.2",
           "buildVersion": "36",
           "date": "2026-12-17T19:31:22Z",
-          "localizedDescription": "• Transparent Lock Screen Live Activity banner: switched from solid dark tint to native translucent clear glass so your wallpaper shines through.\n• Optically centered Lock Screen 360° circular widget: balanced the trailing degree symbol so '360' sits dead-center directly under the camera icon.",
+          "localizedDescription": "\u2022 Transparent Lock Screen Live Activity banner: switched from solid dark tint to native translucent clear glass so your wallpaper shines through.\n\u2022 Optically centered Lock Screen 360\u00b0 circular widget: balanced the trailing degree symbol so '360' sits dead-center directly under the camera icon.",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.6.2/SphereHDR.ipa",
           "size": 4228537,
           "minOSVersion": "17.0"
@@ -140,7 +149,7 @@
           "version": "12.6.1",
           "buildVersion": "35",
           "date": "2026-12-17T19:25:16Z",
-          "localizedDescription": "• Fixed full-sphere 92% freeze: switched >14-frame full spheres to fast DpSeamFinder(COLOR_GRAD) (~50x faster than GraphCut on 22–46 frame polar wraparound) and guarded cv::inpaint against huge hole masks.\n• Fixed Cancel button: tapping Cancel now immediately aborts the active C++ OpenCV stitch, removes the job from disk queue (never restarts on relaunch), and clears Dynamic Island.\n• Fixed Copy Last Stitch Log: now logs every stage live and persists to disk so it never shows 'No stitch run recorded yet.' mid-run or after restart.\n• Fixed queued stitches to respect the selected Vision AI + OpenCV engine.",
+          "localizedDescription": "\u2022 Fixed full-sphere 92% freeze: switched >14-frame full spheres to fast DpSeamFinder(COLOR_GRAD) (~50x faster than GraphCut on 22\u201346 frame polar wraparound) and guarded cv::inpaint against huge hole masks.\n\u2022 Fixed Cancel button: tapping Cancel now immediately aborts the active C++ OpenCV stitch, removes the job from disk queue (never restarts on relaunch), and clears Dynamic Island.\n\u2022 Fixed Copy Last Stitch Log: now logs every stage live and persists to disk so it never shows 'No stitch run recorded yet.' mid-run or after restart.\n\u2022 Fixed queued stitches to respect the selected Vision AI + OpenCV engine.",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.6.1/SphereHDR.ipa",
           "size": 4228505,
           "minOSVersion": "17.0"
@@ -149,7 +158,7 @@
           "version": "12.6.0",
           "buildVersion": "34",
           "date": "2026-12-17T18:26:42Z",
-          "localizedDescription": "• Fixed random 94% processing crash (~1 in 3 runs): cut peak EDR export RAM by >70% (16-bit RGBAh CoreImage working format, .cacheIntermediates=false, RGBA8 SDR base, 4K preview cap while JPEG stays full 8K–16K, immediate buffer release & lightweight queue history).\n• Removed downloadable CoreML AI models (SuperPoint + LightGlue & Depth Anything V2) — SphereHDR now runs lean out-of-the-box on its built-in Vision AI + OpenCV + Zero-Wobble Edge-Barrier GraphCut engine.",
+          "localizedDescription": "\u2022 Fixed random 94% processing crash (~1 in 3 runs): cut peak EDR export RAM by >70% (16-bit RGBAh CoreImage working format, .cacheIntermediates=false, RGBA8 SDR base, 4K preview cap while JPEG stays full 8K\u201316K, immediate buffer release & lightweight queue history).\n\u2022 Removed downloadable CoreML AI models (SuperPoint + LightGlue & Depth Anything V2) \u2014 SphereHDR now runs lean out-of-the-box on its built-in Vision AI + OpenCV + Zero-Wobble Edge-Barrier GraphCut engine.",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.6.0/SphereHDR.ipa",
           "size": 4178591,
           "minOSVersion": "17.0"
@@ -158,7 +167,7 @@
           "version": "12.5.0",
           "buildVersion": "33",
           "date": "2026-12-17T17:12:01Z",
-          "localizedDescription": "• Depth Anything V2 CoreML AI (~44 MB) in Settings — protects close objects from seam splits & locks room walls\n• Zero-wobble Edge-Barrier GraphCut (removed rubbery optical flow warp so straight lines stay 100% straight)\n• Modern minimalist UI revamp with SF Rounded font & sleek single-row camera HUD\n• 1-tap Copy Last Stitch Log in Settings",
+          "localizedDescription": "\u2022 Depth Anything V2 CoreML AI (~44 MB) in Settings \u2014 protects close objects from seam splits & locks room walls\n\u2022 Zero-wobble Edge-Barrier GraphCut (removed rubbery optical flow warp so straight lines stay 100% straight)\n\u2022 Modern minimalist UI revamp with SF Rounded font & sleek single-row camera HUD\n\u2022 1-tap Copy Last Stitch Log in Settings",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.5.0/SphereHDR.ipa",
           "size": 4248652,
           "minOSVersion": "17.0"
@@ -167,7 +176,7 @@
           "version": "12.4.1",
           "buildVersion": "32",
           "date": "2026-12-17T16:30:06Z",
-          "localizedDescription": "• Fixed Stitch Failed across all engines (OpenCV DISOpticalFlow contiguous buffer fix + defensive try/catch guards)\n• Removed duplicate controls across Camera HUD & Settings (no duplicate AUTO/8K, Camera Mode, True HDR, or overlapping size sliders)\n• Moved Custom Color inline under Theme and cleaned up Processing & Storage",
+          "localizedDescription": "\u2022 Fixed Stitch Failed across all engines (OpenCV DISOpticalFlow contiguous buffer fix + defensive try/catch guards)\n\u2022 Removed duplicate controls across Camera HUD & Settings (no duplicate AUTO/8K, Camera Mode, True HDR, or overlapping size sliders)\n\u2022 Moved Custom Color inline under Theme and cleaned up Processing & Storage",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.4.1/SphereHDR.ipa",
           "size": 4265103,
           "minOSVersion": "17.0"
@@ -176,7 +185,7 @@
           "version": "12.4.0",
           "buildVersion": "31",
           "date": "2026-12-17T16:20:29Z",
-          "localizedDescription": "• 8K minimum & default (8K–16K range; 4K/6K removed)\n• Bold, thicker-lined app icon\n• Optional Overlap Dots in Settings: Standard (22) / Dense (34) / Ultra (46)\n• Larger Processing pill under Dynamic Island with live percentage bar\n• Center-biased 0.22 MP GraphCut + interior parallax micro-snap for cleaner indoor seams\n• 1-tap Engine + Resolution picker in Raw Re-Stitch Library\n• Simpler, easy-to-understand Settings & camera labels",
+          "localizedDescription": "\u2022 8K minimum & default (8K\u201316K range; 4K/6K removed)\n\u2022 Bold, thicker-lined app icon\n\u2022 Optional Overlap Dots in Settings: Standard (22) / Dense (34) / Ultra (46)\n\u2022 Larger Processing pill under Dynamic Island with live percentage bar\n\u2022 Center-biased 0.22 MP GraphCut + interior parallax micro-snap for cleaner indoor seams\n\u2022 1-tap Engine + Resolution picker in Raw Re-Stitch Library\n\u2022 Simpler, easy-to-understand Settings & camera labels",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.4.0/SphereHDR.ipa",
           "size": 4282287,
           "minOSVersion": "17.0"
@@ -185,7 +194,7 @@
           "version": "12.3.0",
           "buildVersion": "30",
           "date": "2026-12-17T15:55:43Z",
-          "localizedDescription": "SphereHDR v12.3.0 (Build 30) — True 8K–16K Optical Pipeline, Auto Daylight 10K–16K & SuperPoint + LightGlue CoreML AI:\n• True Optical 8K–16K Detail: Removed the old 1400px–2100px per-shot decode bottleneck and raised OpenCV compositing ceiling to 14.3K (outputting 4K / 6K / 8K / 10K / 12K / 16K) with zero-copy Float16 RGBAh HDR export (4x lower RAM, 0.94 JPEG quality) and 8K 360° viewer.\n• 8K Default + Hardware 48MP→12MP Pixel Binning: Default output is now 8K (3072px/shot decode). Removed raw 24MP/48MP capture modes in favor of native 12MP (4032×3024) 4-in-1 Quad-Bayer hardware pixel binning at silky 60fps.\n• Smart Auto-Resolution Camera Brain: Automatically unlocks 10K–16K in bright daylight / fast shutter (12K on 0.5x, 16K on 1x) and smoothly steps to 4K–8K with multi-frame noise fusion during long-shutter low light.\n• SuperPoint + LightGlue CoreML AI Option: Selectable in Settings → Stitch Engine with 1-tap in-app download (22.3 MB FP16 CoreML bundle) + on-device Apple Neural Engine compilation + OpenCV USAC_MAGSAC homography estimation.",
+          "localizedDescription": "SphereHDR v12.3.0 (Build 30) \u2014 True 8K\u201316K Optical Pipeline, Auto Daylight 10K\u201316K & SuperPoint + LightGlue CoreML AI:\n\u2022 True Optical 8K\u201316K Detail: Removed the old 1400px\u20132100px per-shot decode bottleneck and raised OpenCV compositing ceiling to 14.3K (outputting 4K / 6K / 8K / 10K / 12K / 16K) with zero-copy Float16 RGBAh HDR export (4x lower RAM, 0.94 JPEG quality) and 8K 360\u00b0 viewer.\n\u2022 8K Default + Hardware 48MP\u219212MP Pixel Binning: Default output is now 8K (3072px/shot decode). Removed raw 24MP/48MP capture modes in favor of native 12MP (4032\u00d73024) 4-in-1 Quad-Bayer hardware pixel binning at silky 60fps.\n\u2022 Smart Auto-Resolution Camera Brain: Automatically unlocks 10K\u201316K in bright daylight / fast shutter (12K on 0.5x, 16K on 1x) and smoothly steps to 4K\u20138K with multi-frame noise fusion during long-shutter low light.\n\u2022 SuperPoint + LightGlue CoreML AI Option: Selectable in Settings \u2192 Stitch Engine with 1-tap in-app download (22.3 MB FP16 CoreML bundle) + on-device Apple Neural Engine compilation + OpenCV USAC_MAGSAC homography estimation.",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.3.0/SphereHDR_v12.3.0.ipa",
           "size": 4123676,
           "minOSVersion": "17.0"
@@ -194,7 +203,7 @@
           "version": "12.2.1",
           "buildVersion": "29",
           "date": "2026-12-17T12:17:51Z",
-          "localizedDescription": "SphereHDR v12.2.1 (Build 29) — Critical Stitching Math & Ceiling Cap Fixes:\n• Fixed 50.17° false rotation error in homographyToRotation by using centered principal point (cx=0, cy=0) matching OpenCV BestOf2NearestMatcher coordinates, stopping valid SIFT matches from being discarded by the gyro outlier filter.\n• Fixed VisionAIAligner homography coordinate centering (Hcentered = Tinv * Hwork * T) so Apple Vision AI homographies align properly with OpenCV MatchesInfo::H and bundle adjustment.\n• Upgraded autoCapUnfilledPoles to sample 6px inside the valid mask with 2-pass circular horizontal blur and 6px interior feathering, eliminating jagged dark cracks and vertical stripes on unfilled ceiling/floor caps.",
+          "localizedDescription": "SphereHDR v12.2.1 (Build 29) \u2014 Critical Stitching Math & Ceiling Cap Fixes:\n\u2022 Fixed 50.17\u00b0 false rotation error in homographyToRotation by using centered principal point (cx=0, cy=0) matching OpenCV BestOf2NearestMatcher coordinates, stopping valid SIFT matches from being discarded by the gyro outlier filter.\n\u2022 Fixed VisionAIAligner homography coordinate centering (Hcentered = Tinv * Hwork * T) so Apple Vision AI homographies align properly with OpenCV MatchesInfo::H and bundle adjustment.\n\u2022 Upgraded autoCapUnfilledPoles to sample 6px inside the valid mask with 2-pass circular horizontal blur and 6px interior feathering, eliminating jagged dark cracks and vertical stripes on unfilled ceiling/floor caps.",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.2.1/SphereHDR_v12.2.1.ipa",
           "size": 4131389,
           "minOSVersion": "17.0"
@@ -203,7 +212,7 @@
           "version": "12.2.0",
           "buildVersion": "28",
           "date": "2026-12-17T11:53:26Z",
-          "localizedDescription": "SphereHDR v12.2.0 (Build 28):\n- Fixed 90° North-Pole Vertical Horizon Bug: Restores 100% of full floor-to-ceiling vertical height, centers the equator cleanly in 360° mode, and removes top-edge polar curve distortion.\n- Apple Vision AI + OpenCV Hybrid Engine (Default): Re-introduces on-device Apple Vision Neural Homography (VNHomographicImageRegistrationRequest) validated by 16° 3D SO(3) gyro filtering to lock smooth indoor walls, ceilings, and doors alongside SIFT. Switchable in Settings -> Stitch Engine.\n- Removed Border-Distorting DISOpticalFlow Warp: Eliminates fake black-cliff edge steps on ceiling moldings and reflected top-border artifacts.\n- Camera HUD Polish: Removed unnecessary 1st-shot toast, fixed status text clearance above bottom pills, and auto-dismisses the completed 100% Dynamic Island pill after 2.5s.",
+          "localizedDescription": "SphereHDR v12.2.0 (Build 28):\n- Fixed 90\u00b0 North-Pole Vertical Horizon Bug: Restores 100% of full floor-to-ceiling vertical height, centers the equator cleanly in 360\u00b0 mode, and removes top-edge polar curve distortion.\n- Apple Vision AI + OpenCV Hybrid Engine (Default): Re-introduces on-device Apple Vision Neural Homography (VNHomographicImageRegistrationRequest) validated by 16\u00b0 3D SO(3) gyro filtering to lock smooth indoor walls, ceilings, and doors alongside SIFT. Switchable in Settings -> Stitch Engine.\n- Removed Border-Distorting DISOpticalFlow Warp: Eliminates fake black-cliff edge steps on ceiling moldings and reflected top-border artifacts.\n- Camera HUD Polish: Removed unnecessary 1st-shot toast, fixed status text clearance above bottom pills, and auto-dismisses the completed 100% Dynamic Island pill after 2.5s.",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.2.0/SphereHDR_v12.2.0.ipa",
           "size": 4129978,
           "minOSVersion": "17.0"
@@ -212,7 +221,7 @@
           "version": "12.1.0",
           "buildVersion": "27",
           "date": "2026-12-17T11:30:24Z",
-          "localizedDescription": "SphereHDR v12.1.0 (Build 27):\n- Exact 360° Angular Equirectangular Projection + Seamless ±180° Wraparound: Eliminates the 4% vertical grey seam pillar and preserves true horizontal/vertical proportions.\n- Single Locked Shared Focal Length + Rotation-Only Refinement: Stops per-shot zoom drift so TVs, AC units, and door frames stay exact 1:1 scale across rows.\n- Local Parallax Snapping (DISOpticalFlow) + Crisp 2-Band Blending: Compensates handheld wrist parallax at overlap edges without blurry double-ghosting.\n- Smooth Global Gain Compensation: Removes dark smoky halos around wooden doors and dark furniture.\n- Unified App-Wide Typography + Settings Font Picker: Consistent minimalist fonts across Camera HUD, Settings, Stitch Queue, Gallery, and 360° Viewer with live SF Pro / SF Rounded / New York / SF Mono selector.",
+          "localizedDescription": "SphereHDR v12.1.0 (Build 27):\n- Exact 360\u00b0 Angular Equirectangular Projection + Seamless \u00b1180\u00b0 Wraparound: Eliminates the 4% vertical grey seam pillar and preserves true horizontal/vertical proportions.\n- Single Locked Shared Focal Length + Rotation-Only Refinement: Stops per-shot zoom drift so TVs, AC units, and door frames stay exact 1:1 scale across rows.\n- Local Parallax Snapping (DISOpticalFlow) + Crisp 2-Band Blending: Compensates handheld wrist parallax at overlap edges without blurry double-ghosting.\n- Smooth Global Gain Compensation: Removes dark smoky halos around wooden doors and dark furniture.\n- Unified App-Wide Typography + Settings Font Picker: Consistent minimalist fonts across Camera HUD, Settings, Stitch Queue, Gallery, and 360\u00b0 Viewer with live SF Pro / SF Rounded / New York / SF Mono selector.",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.1.0/SphereHDR_v12.1.0.ipa",
           "size": 4163136,
           "minOSVersion": "17.0"
@@ -230,7 +239,7 @@
           "version": "11.9.0",
           "buildVersion": "25",
           "date": "2026-12-17T09:17:03Z",
-          "localizedDescription": "• Fixed black TV & dark object stripe corruption via true OpenCV alpha validity mask.\n• Minimal percentage-only progress pill tucked directly under Dynamic Island + removed background toast.\n• Hybrid Settings (core controls up front) + unified SF Pro typography across the app.",
+          "localizedDescription": "\u2022 Fixed black TV & dark object stripe corruption via true OpenCV alpha validity mask.\n\u2022 Minimal percentage-only progress pill tucked directly under Dynamic Island + removed background toast.\n\u2022 Hybrid Settings (core controls up front) + unified SF Pro typography across the app.",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v11.9.0/SphereHDR_v11.9.0.ipa",
           "size": 4145482,
           "minOSVersion": "17.0"
@@ -239,7 +248,7 @@
           "version": "11.8.0",
           "buildVersion": "24",
           "date": "2026-12-17T08:34:01Z",
-          "localizedDescription": "• All tappable controls (AUTO/HYBRID, EV, Lens, HDR, AE Lock, Recenter, Settings) now in bottom thumb zone.\n• Minimal SF Symbols (no emojis) + revamped Settings with UI Text Size & UI Scale sliders.\n• Fixed Ghost #1 box inverted roll + CLAHE SIFT & tighter 3-band stitch blending.",
+          "localizedDescription": "\u2022 All tappable controls (AUTO/HYBRID, EV, Lens, HDR, AE Lock, Recenter, Settings) now in bottom thumb zone.\n\u2022 Minimal SF Symbols (no emojis) + revamped Settings with UI Text Size & UI Scale sliders.\n\u2022 Fixed Ghost #1 box inverted roll + CLAHE SIFT & tighter 3-band stitch blending.",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v11.8.0/SphereHDR_v11.8.0.ipa",
           "size": 4161089,
           "minOSVersion": "17.0"
@@ -248,7 +257,7 @@
           "version": "11.7.0",
           "buildVersion": "23",
           "date": "2026-12-17T06:32:46Z",
-          "localizedDescription": "• Moved HDR 3× / 4K / AUTO / AE Lock / Recenter / Settings bar to the bottom & removed SPHERE/HORIZON/WIDE strip.\n• Deep Stitching Fix: Full 3D SO(3) Gyro-Fused Matching + Kabsch Outlier Snap eliminates crooked/tilted patches on repetitive indoor tiles and plain walls.",
+          "localizedDescription": "\u2022 Moved HDR 3\u00d7 / 4K / AUTO / AE Lock / Recenter / Settings bar to the bottom & removed SPHERE/HORIZON/WIDE strip.\n\u2022 Deep Stitching Fix: Full 3D SO(3) Gyro-Fused Matching + Kabsch Outlier Snap eliminates crooked/tilted patches on repetitive indoor tiles and plain walls.",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v11.7.0/SphereHDR_v11.7.0.ipa",
           "size": 4164920,
           "minOSVersion": "17.0"
@@ -257,7 +266,7 @@
           "version": "11.6.1",
           "buildVersion": "22",
           "date": "2026-12-17T06:07:39Z",
-          "localizedDescription": "• Fixed 1-frame dark viewfinder flash during handheld panning (per-shot 12MP/24MP/48MP without live session reconfigure).\n• Removed live preview exposure clamping on gyro motion.\n• Added 1.5s hysteretic debounce to Auto FPS (30↔60fps) to stop indoor flicker.",
+          "localizedDescription": "\u2022 Fixed 1-frame dark viewfinder flash during handheld panning (per-shot 12MP/24MP/48MP without live session reconfigure).\n\u2022 Removed live preview exposure clamping on gyro motion.\n\u2022 Added 1.5s hysteretic debounce to Auto FPS (30\u219460fps) to stop indoor flicker.",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v11.6.1/SphereHDR_v11.6.1.ipa",
           "size": 4168006,
           "minOSVersion": "17.0"
@@ -293,7 +302,7 @@
           "version": "11.3.0",
           "buildVersion": "18",
           "date": "2026-12-16T20:11:00Z",
-          "localizedDescription": "v11.3.0: Fixed Dynamic Island right progress ring clipping, added strict sequential disk-backed stitch queue (zero multi-sequence crashes), Lock Screen CPU CoreImage fallback + Pause/Auto-Resume, and Dot Lock Mode (Auto Green stability gate vs Manual) with 0.5s–2.5s timing slider.",
+          "localizedDescription": "v11.3.0: Fixed Dynamic Island right progress ring clipping, added strict sequential disk-backed stitch queue (zero multi-sequence crashes), Lock Screen CPU CoreImage fallback + Pause/Auto-Resume, and Dot Lock Mode (Auto Green stability gate vs Manual) with 0.5s\u20132.5s timing slider.",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v11.3.0/SphereHDR_v11.3.0.ipa",
           "size": 4009233,
           "minOSVersion": "17.0"
@@ -374,22 +383,32 @@
       "appPermissions": {
         "entitlements": [],
         "privacy": {
-          "NSCameraUsageDescription": "SphereHDR uses your iPhone camera to capture high dynamic range 360° PhotoSpheres.",
-          "NSMotionUsageDescription": "SphereHDR uses the gyroscope and accelerometer to guide 360° PhotoSphere alignment and nodal-point stability accurately.",
-          "NSPhotoLibraryAddUsageDescription": "SphereHDR saves stitched 360° HDR PhotoSpheres directly to your Photos library.",
-          "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360° HDR PhotoSpheres."
+          "NSCameraUsageDescription": "SphereHDR uses your iPhone camera to capture high dynamic range 360\u00b0 PhotoSpheres.",
+          "NSMotionUsageDescription": "SphereHDR uses the gyroscope and accelerometer to guide 360\u00b0 PhotoSphere alignment and nodal-point stability accurately.",
+          "NSPhotoLibraryAddUsageDescription": "SphereHDR saves stitched 360\u00b0 HDR PhotoSpheres directly to your Photos library.",
+          "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "14.0.1",
-      "versionDate": "2026-12-18T11:14:43Z",
-      "versionDescription": "7-level frequency-split Float32 pyramid (crisp single-frame detail edges + 160px invisible lighting blend) and smooth vertical horizon feathering for partial spheres.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.0.1/Orbis.ipa",
-      "size": 4229595
+      "version": "14.0.2",
+      "versionDate": "2026-12-18T11:47:18Z",
+      "versionDescription": "Gamma-lifted 0.35MP GraphCut seam routing (avoids cutting through dark laptop bezels, TV corners & cove lips) + finer 6\u00d76 \u00b118px stiff APAP alignment.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.0.2/Orbis.ipa",
+      "size": 4229688
     }
   ],
   "news": [
     {
-      "title": "Orbis v14.0.1 — 7-Level Frequency-Split Blend",
+      "title": "Orbis v14.0.2 \u2014 Cleaner Seams Around Dark Edges",
+      "identifier": "orbis-v14-0-2",
+      "caption": "Gamma-lifted 0.35MP GraphCut seam routing + finer 6\u00d76 APAP alignment eliminates bezel & ceiling cove steps.",
+      "date": "2026-12-18",
+      "tintColor": "#545458",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
+    {
+      "title": "Orbis v14.0.1 \u2014 7-Level Frequency-Split Blend",
       "identifier": "orbis-v14-0-1",
       "caption": "Crisp zero-ghosting edges on close objects + 160px invisible ceiling lighting blend + smooth partial-sphere horizon.",
       "date": "2026-12-18",
@@ -398,7 +417,7 @@
       "appID": "com.finalflasher.spherehdr"
     },
     {
-      "title": "Orbis v14.0.0 — Custom Float32 Pro Stitch Engine",
+      "title": "Orbis v14.0.0 \u2014 Custom Float32 Pro Stitch Engine",
       "identifier": "orbis-v14-0-0",
       "caption": "Brand-new Float32 5-level pyramid blender, Vision-aligned scalar-gain HDR 3x, and clean parallax-aware seams.",
       "date": "2026-12-18",
@@ -407,7 +426,7 @@
       "appID": "com.finalflasher.spherehdr"
     },
     {
-      "title": "Orbis v13.7.0 — Clean TV, Coves & Zenith",
+      "title": "Orbis v13.7.0 \u2014 Clean TV, Coves & Zenith",
       "identifier": "orbis-v13-7-0",
       "caption": "2-band TV-safe blender, stronger 0.85 edge-barrier for ceiling coves, and dark-outlier-free Zenith Auto-Cap.",
       "date": "2026-12-18",
@@ -416,25 +435,25 @@
       "appID": "com.finalflasher.spherehdr"
     },
     {
-      "title": "Orbis v13.6.0 — Dark Smoked Glass & Zero-Smudge Seams",
+      "title": "Orbis v13.6.0 \u2014 Dark Smoked Glass & Zero-Smudge Seams",
       "identifier": "orbis-v13-6-0",
-      "caption": "Darker smoked frosted glass with crisp white text, APAP-first watertight seams, and straighter ±10px alignment.",
+      "caption": "Darker smoked frosted glass with crisp white text, APAP-first watertight seams, and straighter \u00b110px alignment.",
       "date": "2026-12-18",
       "tintColor": "#545458",
       "notify": true,
       "appID": "com.finalflasher.spherehdr"
     },
     {
-      "title": "Orbis v13.5.0 — Full Frosted Glass & SF Rounded UI",
+      "title": "Orbis v13.5.0 \u2014 Full Frosted Glass & SF Rounded UI",
       "identifier": "orbis-v13-5-0",
-      "caption": "Stitch Queue, Gallery, 360° Viewer & Settings now feature unified frosted glass, SF Rounded nav titles, and APAP-aligned seams.",
+      "caption": "Stitch Queue, Gallery, 360\u00b0 Viewer & Settings now feature unified frosted glass, SF Rounded nav titles, and APAP-aligned seams.",
       "date": "2026-12-18",
       "tintColor": "#545458",
       "notify": true,
       "appID": "com.finalflasher.spherehdr"
     },
     {
-      "title": "Orbis v13.4.1 — Smooth Dark Shadows & Full Frosted Glass",
+      "title": "Orbis v13.4.1 \u2014 Smooth Dark Shadows & Full Frosted Glass",
       "identifier": "orbis-v13-4-1",
       "caption": "Eliminates black-TV shadow banding, fixes Gyro-First sub-pixel alignment, and brings frosted glass to the Processing pill & Settings.",
       "date": "2026-12-18T08:49:07Z",
@@ -444,7 +463,7 @@
       "appID": "com.finalflasher.spherehdr"
     },
     {
-      "title": "Orbis v13.4.0 — Gyro-First Precision & Minimal Glass UI",
+      "title": "Orbis v13.4.0 \u2014 Gyro-First Precision & Minimal Glass UI",
       "identifier": "orbis-v13-4-0",
       "caption": "True Gyro-First 3D stitching (zero squished partitions or vertical wrap lines) + sleek modern frosted-glass UI revamp.",
       "date": "2026-12-18T08:34:48Z",
@@ -454,7 +473,7 @@
       "appID": "com.finalflasher.spherehdr"
     },
     {
-      "title": "Orbis v13.3.0 — Zero Background Vibration & Cleaner Reflections",
+      "title": "Orbis v13.3.0 \u2014 Zero Background Vibration & Cleaner Reflections",
       "identifier": "orbis-v13-3-0",
       "caption": "Pauses camera & haptics in Gallery/Viewer, fixes dark TV reflection blotches, removes floor streaks & speeds up stitch startup.",
       "date": "2026-12-18T07:52:58Z",
@@ -464,9 +483,9 @@
       "appID": "com.finalflasher.spherehdr"
     },
     {
-      "title": "Orbis v13.2.0 — True Locked HDR 3× & Seamless Lighting",
+      "title": "Orbis v13.2.0 \u2014 True Locked HDR 3\u00d7 & Seamless Lighting",
       "identifier": "orbis-v13-2-0",
-      "caption": "Hardware-locked manual HDR 3× brackets (zero per-dot AE drift!), 2-pass R/G/B color matching & 5-band smooth blending.",
+      "caption": "Hardware-locked manual HDR 3\u00d7 brackets (zero per-dot AE drift!), 2-pass R/G/B color matching & 5-band smooth blending.",
       "date": "2026-12-18T07:27:14Z",
       "tintColor": "#3A3A3C",
       "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
@@ -474,9 +493,9 @@
       "appID": "com.finalflasher.spherehdr"
     },
     {
-      "title": "Orbis v13.1.0 — 4×4 APAP Mesh & Smooth Seams",
+      "title": "Orbis v13.1.0 \u2014 4\u00d74 APAP Mesh & Smooth Seams",
       "identifier": "orbis-v13-1-0",
-      "caption": "Coarse 4×4 Smooth Mesh Alignment fixes tight-room door/tile steps without wobble, plus 4-band MultiBand blending & fast 0.10 MP GraphCut.",
+      "caption": "Coarse 4\u00d74 Smooth Mesh Alignment fixes tight-room door/tile steps without wobble, plus 4-band MultiBand blending & fast 0.10 MP GraphCut.",
       "date": "2026-12-18T07:04:05Z",
       "tintColor": "#3A3A3C",
       "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
@@ -484,7 +503,7 @@
       "appID": "com.finalflasher.spherehdr"
     },
     {
-      "title": "Orbis v13.0.1 — Monochrome Icon",
+      "title": "Orbis v13.0.1 \u2014 Monochrome Icon",
       "identifier": "orbis-v13-0-1",
       "caption": "Pure monochrome white-on-black Orbis logo with crisp white center dot.",
       "date": "2026-12-18T06:50:02Z",
@@ -494,9 +513,9 @@
       "appID": "com.finalflasher.spherehdr"
     },
     {
-      "title": "Meet Orbis v13.0.0 — Cleaner Seams",
+      "title": "Meet Orbis v13.0.0 \u2014 Cleaner Seams",
       "identifier": "orbis-v13-0-0",
-      "caption": "SphereHDR is now Orbis! Includes No-Bleed Sharp Seams, Wide Edge-Barrier seam routing, and 32×32 local block exposure compensation for cleaner indoor stitches.",
+      "caption": "SphereHDR is now Orbis! Includes No-Bleed Sharp Seams, Wide Edge-Barrier seam routing, and 32\u00d732 local block exposure compensation for cleaner indoor stitches.",
       "date": "2026-12-18T06:35:51Z",
       "tintColor": "#3A3A3C",
       "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=125",
@@ -504,7 +523,7 @@
       "appID": "com.finalflasher.spherehdr"
     },
     {
-      "title": "SphereHDR v12.6.2 — Glass Live Activity & Centered 360°",
+      "title": "SphereHDR v12.6.2 \u2014 Glass Live Activity & Centered 360\u00b0",
       "identifier": "spherehdr-v12-6-2",
       "caption": "Transparent glass Lock Screen Live Activity banner + optically centered '360' on the Lock Screen circular widget.",
       "date": "2026-12-17T19:31:22Z",
@@ -514,9 +533,9 @@
       "appID": "com.finalflasher.spherehdr"
     },
     {
-      "title": "SphereHDR v12.6.1 — 92% Freeze & Cancel Fixed",
+      "title": "SphereHDR v12.6.1 \u2014 92% Freeze & Cancel Fixed",
       "identifier": "spherehdr-v12-6-1",
-      "caption": "Fixed full-sphere 92% seam hang (50x faster DpSeamFinder for 22–46 frames), instant C++ task Cancel with disk cleanup, and live persistent Stitch Debug Logs.",
+      "caption": "Fixed full-sphere 92% seam hang (50x faster DpSeamFinder for 22\u201346 frames), instant C++ task Cancel with disk cleanup, and live persistent Stitch Debug Logs.",
       "date": "2026-12-17T19:25:16Z",
       "tintColor": "#F4D35E",
       "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=125",
@@ -524,9 +543,9 @@
       "appID": "com.finalflasher.spherehdr"
     },
     {
-      "title": "SphereHDR v12.6.0 — 94% Crash Fixed & Lean Engine",
+      "title": "SphereHDR v12.6.0 \u2014 94% Crash Fixed & Lean Engine",
       "identifier": "spherehdr-v12-6-0",
-      "caption": "Fixed the random 94% OOM crash (>70% lower peak RAM during 8K–16K EDR export) and removed downloadable AI models for a cleaner, faster built-in Vision AI + OpenCV experience.",
+      "caption": "Fixed the random 94% OOM crash (>70% lower peak RAM during 8K\u201316K EDR export) and removed downloadable AI models for a cleaner, faster built-in Vision AI + OpenCV experience.",
       "date": "2026-12-17T18:26:42Z",
       "tintColor": "#F4D35E",
       "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=125",
@@ -534,16 +553,16 @@
       "appID": "com.finalflasher.spherehdr"
     },
     {
-      "title": "SphereHDR v12.5.0 — Depth AI & Minimalist UI",
+      "title": "SphereHDR v12.5.0 \u2014 Depth AI & Minimalist UI",
       "identifier": "spherehdr-v12-5-0-release",
-      "caption": "Depth Anything V2 CoreML AI seam guard, zero-wobble Edge-Barrier GraphCut, 8K–16K resolution, bold app icon, and SF Rounded UI revamp.",
+      "caption": "Depth Anything V2 CoreML AI seam guard, zero-wobble Edge-Barrier GraphCut, 8K\u201316K resolution, bold app icon, and SF Rounded UI revamp.",
       "date": "2026-12-17T17:31:17Z",
       "tintColor": "#FFD60A",
       "appID": "com.finalflasher.spherehdr",
       "notify": true
     },
     {
-      "title": "SphereHDR v9.0.0 — Dynamic Island & Themes",
+      "title": "SphereHDR v9.0.0 \u2014 Dynamic Island & Themes",
       "identifier": "spherehdr-v9-0-0",
       "caption": "Live background stitching progress in Dynamic Island + 8 Color Theme Presets, Custom Wallpaper Color Picker, and System Light/Dark Surface mode.",
       "date": "2026-12-16",
