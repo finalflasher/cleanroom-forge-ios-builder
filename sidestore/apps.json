@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "14.0.0",
+          "buildVersion": "47",
+          "date": "2026-12-18T10:55:00Z",
+          "localizedDescription": "Custom Float32 5-level Burt-Adelson pyramid blender (zero vertical seams, zero TV black/purple blotches), damped WB matching, clean parallax-aware GraphCut seams (no cut fan blades), and Vision-aligned scalar-gain HDR 3x merge.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.0.0/Orbis.ipa",
+          "size": 4230170,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "13.7.0",
           "buildVersion": "46",
           "date": "2026-12-18T10:27:32Z",
@@ -362,14 +371,23 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360° HDR PhotoSpheres."
         }
       },
-      "version": "13.7.0",
-      "versionDate": "2026-12-18T10:27:32Z",
-      "versionDescription": "2-band MultiBandBlender (zero TV black blotch), stronger 0.85 Edge-Barrier for straight ceiling coves, and dark-outlier-rejecting Zenith Auto-Cap for spotless ceilings.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.7.0/Orbis.ipa",
-      "size": 4288274
+      "version": "14.0.0",
+      "versionDate": "2026-12-18T10:55:00Z",
+      "versionDescription": "Custom Float32 5-level Burt-Adelson pyramid blender (zero vertical seams, zero TV black/purple blotches), damped WB matching, clean parallax-aware GraphCut seams (no cut fan blades), and Vision-aligned scalar-gain HDR 3x merge.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.0.0/Orbis.ipa",
+      "size": 4230170
     }
   ],
   "news": [
+    {
+      "title": "Orbis v14.0.0 — Custom Float32 Pro Stitch Engine",
+      "identifier": "orbis-v14-0-0",
+      "caption": "Brand-new Float32 5-level pyramid blender, Vision-aligned scalar-gain HDR 3x, and clean parallax-aware seams.",
+      "date": "2026-12-18",
+      "tintColor": "#545458",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v13.7.0 — Clean TV, Coves & Zenith",
       "identifier": "orbis-v13-7-0",
