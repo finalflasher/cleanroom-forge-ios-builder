@@ -20,6 +20,14 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "14.1.0",
+          "date": "2026-12-18T15:54:47Z",
+          "localizedDescription": "5\u00d75 Gaussian seam anti-aliasing, 4-way SIMD/LZ4 parallel buffering, live 'Pivot around lens' hint, and Gravity-Locked Auto-Horizon for dead-flat horizons everywhere.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.1.0/Orbis.ipa",
+          "size": 4260522,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "14.0.7",
           "buildVersion": "54",
           "date": "2026-12-18T15:21:55Z",
@@ -434,14 +442,23 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "14.0.7",
-      "versionDate": "2026-12-18T15:21:55Z",
-      "versionDescription": "Unclamps 4:3 still-sensor true focal length (\u00b118%) and 9\u00b0 pose refinement to eliminate uniform ~10px vertical seam steps indoors and outdoors.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.0.7/Orbis.ipa",
-      "size": 4254462
+      "version": "14.1.0",
+      "versionDate": "2026-12-18T15:54:47Z",
+      "versionDescription": "5\u00d75 Gaussian seam anti-aliasing, 4-way SIMD/LZ4 parallel buffering, live 'Pivot around lens' hint, and Gravity-Locked Auto-Horizon for dead-flat horizons everywhere.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.1.0/Orbis.ipa",
+      "size": 4260522
     }
   ],
   "news": [
+    {
+      "title": "Orbis v14.1.0 \u2014 Auto-Horizon, Pivot-Assist & Faster Queue",
+      "identifier": "orbis-v14-1-0",
+      "caption": "5\u00d75 seam anti-aliasing, instant SIMD/LZ4 buffering, subtle Pivot-Assist pill & Gravity-Locked Auto-Horizon.",
+      "date": "2026-12-18T15:54:47Z",
+      "tintColor": "#545458",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v14.0.7 \u2014 True 4:3 Focal Convergence",
       "identifier": "orbis-v14-0-7",
