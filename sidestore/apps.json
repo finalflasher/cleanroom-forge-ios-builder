@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "14.0.1",
+          "buildVersion": "48",
+          "date": "2026-12-18T11:14:43Z",
+          "localizedDescription": "7-level frequency-split Float32 pyramid (crisp single-frame detail edges + 160px invisible lighting blend) and smooth vertical horizon feathering for partial spheres.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.0.1/Orbis.ipa",
+          "size": 4229595,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "14.0.0",
           "buildVersion": "47",
           "date": "2026-12-18T10:55:00Z",
@@ -371,14 +380,23 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360° HDR PhotoSpheres."
         }
       },
-      "version": "14.0.0",
-      "versionDate": "2026-12-18T10:55:00Z",
-      "versionDescription": "Custom Float32 5-level Burt-Adelson pyramid blender (zero vertical seams, zero TV black/purple blotches), damped WB matching, clean parallax-aware GraphCut seams (no cut fan blades), and Vision-aligned scalar-gain HDR 3x merge.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.0.0/Orbis.ipa",
-      "size": 4230170
+      "version": "14.0.1",
+      "versionDate": "2026-12-18T11:14:43Z",
+      "versionDescription": "7-level frequency-split Float32 pyramid (crisp single-frame detail edges + 160px invisible lighting blend) and smooth vertical horizon feathering for partial spheres.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.0.1/Orbis.ipa",
+      "size": 4229595
     }
   ],
   "news": [
+    {
+      "title": "Orbis v14.0.1 — 7-Level Frequency-Split Blend",
+      "identifier": "orbis-v14-0-1",
+      "caption": "Crisp zero-ghosting edges on close objects + 160px invisible ceiling lighting blend + smooth partial-sphere horizon.",
+      "date": "2026-12-18",
+      "tintColor": "#545458",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v14.0.0 — Custom Float32 Pro Stitch Engine",
       "identifier": "orbis-v14-0-0",
