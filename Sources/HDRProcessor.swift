@@ -3,6 +3,7 @@ import UIKit
 import CoreImage
 import CoreLocation
 import ImageIO
+import Vision
 
 enum HDRProcessor {
     static let extendedLinearP3 = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)!
@@ -214,39 +215,95 @@ enum HDRProcessor {
         let h = baseBuf.height
         let count = w * h
 
-        // Calibrate exact per-channel linear gain of each bracket relative to 0 EV base
-        // so that iOS tone-curve/exposure rounding differences never create a halo ring around bright bulbs!
-        var gains: [(r: Float, g: Float, b: Float)] = []
+        // Fast sub-pixel translational alignment of handheld brackets (-2 EV / +2 EV) to 0 EV base via Vision
+        // Eliminates handheld micro-shake ghosting & color-fringed dark TV blotches before HDR fusion!
+        func makeLumaCGImage(_ buf: HDRBuffer) -> CGImage? {
+            let bw = buf.width, bh = buf.height
+            var bytes = [UInt8](repeating: 0, count: bw * bh)
+            buf.rgb.withUnsafeBufferPointer { src in
+                for i in 0..<(bw * bh) {
+                    let o = i * 3
+                    let lum = max(0, min(1, 0.2126 * src[o] + 0.7152 * src[o + 1] + 0.0722 * src[o + 2]))
+                    bytes[i] = UInt8(min(255, max(0, Int(powf(lum, 1.0 / 2.2) * 255.0))))
+                }
+            }
+            let cs = CGColorSpaceCreateDeviceGray()
+            guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
+            return CGImage(width: bw, height: bh, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: bw,
+                           space: cs, bitmapInfo: CGBitmapInfo(rawValue: 0), provider: provider,
+                           decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        }
+
+        let baseCG = makeLumaCGImage(baseBuf)
+        var alignedBuffers: [HDRBuffer] = decoded.map { $0.buf }
+        if let refCG = baseCG {
+            let maxShift = Float(max(w, h)) * 0.04
+            for (idx, entry) in decoded.enumerated() where idx != baseIdx && entry.buf.width == w && entry.buf.height == h {
+                guard let curCG = makeLumaCGImage(entry.buf) else { continue }
+                let req = VNTranslationalImageRegistrationRequest(targetedCGImage: refCG, options: [:])
+                let handler = VNImageRequestHandler(cgImage: curCG, options: [:])
+                if (try? handler.perform([req])) != nil,
+                   let obs = req.results?.first as? VNImageTranslationAlignmentObservation {
+                    let tx = Float(obs.alignmentTransform.tx)
+                    // Vision origin is bottom-left; flip ty for top-left pixel buffer
+                    let ty = -Float(obs.alignmentTransform.ty)
+                    let mag = hypotf(tx, ty)
+                    if mag > 0.25 && mag < maxShift {
+                        var shifted = [Float](repeating: 0, count: count * 3)
+                        entry.buf.rgb.withUnsafeBufferPointer { src in
+                            for y in 0..<h {
+                                let sy = min(Float(h - 1), max(0, Float(y) - ty))
+                                let y0 = Int(sy), y1 = min(h - 1, y0 + 1)
+                                let fy = sy - Float(y0)
+                                let row0 = y0 * w, row1 = y1 * w
+                                for x in 0..<w {
+                                    let sx = min(Float(w - 1), max(0, Float(x) - tx))
+                                    let x0 = Int(sx), x1 = min(w - 1, x0 + 1)
+                                    let fx = sx - Float(x0)
+                                    let w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy)
+                                    let w01 = (1 - fx) * fy,       w11 = fx * fy
+                                    let o00 = (row0 + x0) * 3, o10 = (row0 + x1) * 3
+                                    let o01 = (row1 + x0) * 3, o11 = (row1 + x1) * 3
+                                    let dstO = (y * w + x) * 3
+                                    shifted[dstO]     = src[o00] * w00 + src[o10] * w10 + src[o01] * w01 + src[o11] * w11
+                                    shifted[dstO + 1] = src[o00 + 1] * w00 + src[o10 + 1] * w10 + src[o01 + 1] * w01 + src[o11 + 1] * w11
+                                    shifted[dstO + 2] = src[o00 + 2] * w00 + src[o10 + 2] * w10 + src[o01 + 2] * w01 + src[o11 + 2] * w11
+                                }
+                            }
+                        }
+                        alignedBuffers[idx] = HDRBuffer(width: w, height: h, rgb: shifted, isEDR: entry.buf.isEDR)
+                    }
+                }
+            }
+        }
+
+        // Single scalar luminance exposure calibration (NO independent R/G/B gain skew -> ZERO purple/orange TV blotches!)
+        var scalarGains: [Float] = []
         for (idx, entry) in decoded.enumerated() {
             let nominal = powf(2.0, -entry.ev)
-            if idx == baseIdx || entry.buf.width != w || entry.buf.height != h {
-                gains.append((nominal, nominal, nominal))
+            let curBuf = alignedBuffers[idx]
+            if idx == baseIdx || curBuf.width != w || curBuf.height != h {
+                scalarGains.append(nominal)
                 continue
             }
 
-            var sumBaseR: Double = 0, sumCurR: Double = 0
-            var sumBaseG: Double = 0, sumCurG: Double = 0
-            var sumBaseB: Double = 0, sumCurB: Double = 0
+            var sumBaseLum: Double = 0, sumCurLum: Double = 0
             var validSamples = 0
 
             let strideStep = max(1, count / 16000)
             baseBuf.rgb.withUnsafeBufferPointer { bSrc in
-                entry.buf.rgb.withUnsafeBufferPointer { cSrc in
+                curBuf.rgb.withUnsafeBufferPointer { cSrc in
                     var i = 0
                     while i < count {
                         let o = i * 3
                         let br = bSrc[o], bg = bSrc[o + 1], bb = bSrc[o + 2]
                         let cr = cSrc[o], cg = cSrc[o + 1], cb = cSrc[o + 2]
-                        let bMax = max(br, max(bg, bb))
-                        let bMin = min(br, min(bg, bb))
-                        let cMax = max(cr, max(cg, cb))
-                        let cMin = min(cr, min(cg, cb))
+                        let bMax = max(br, max(bg, bb)), bMin = min(br, min(bg, bb))
+                        let cMax = max(cr, max(cg, cb)), cMin = min(cr, min(cg, cb))
 
-                        // Only sample clean, non-clipped, non-noisy mutual midtones
                         if bMin > 0.05 && bMax < 0.78 && cMin > 0.04 && cMax < 0.78 {
-                            sumBaseR += Double(br); sumCurR += Double(cr)
-                            sumBaseG += Double(bg); sumCurG += Double(cg)
-                            sumBaseB += Double(bb); sumCurB += Double(cb)
+                            sumBaseLum += Double(0.2126 * br + 0.7152 * bg + 0.0722 * bb)
+                            sumCurLum  += Double(0.2126 * cr + 0.7152 * cg + 0.0722 * cb)
                             validSamples += 1
                         }
                         i += strideStep
@@ -254,20 +311,11 @@ enum HDRProcessor {
                 }
             }
 
-            if validSamples >= 120 && sumCurR > 1.0 && sumCurG > 1.0 && sumCurB > 1.0 {
-                let rawR = Float(sumBaseR / sumCurR)
-                let rawG = Float(sumBaseG / sumCurG)
-                let rawB = Float(sumBaseB / sumCurB)
-                // Clamp within +-45% of nominal EV gain to prevent outliers
-                let lo = nominal * 0.55
-                let hi = nominal * 1.45
-                gains.append((
-                    min(hi, max(lo, rawR)),
-                    min(hi, max(lo, rawG)),
-                    min(hi, max(lo, rawB))
-                ))
+            if validSamples >= 120 && sumCurLum > 1.0 {
+                let rawG = Float(sumBaseLum / sumCurLum)
+                scalarGains.append(min(nominal * 1.45, max(nominal * 0.55, rawG)))
             } else {
-                gains.append((nominal, nominal, nominal))
+                scalarGains.append(nominal)
             }
         }
 
@@ -277,11 +325,12 @@ enum HDRProcessor {
         var sumW = [Float](repeating: 0, count: count)
 
         for (idx, entry) in decoded.enumerated() {
-            guard entry.buf.width == w && entry.buf.height == h else { continue }
+            let curBuf = alignedBuffers[idx]
+            guard curBuf.width == w && curBuf.height == h else { continue }
             let ev = entry.ev
-            let g = gains[idx]
+            let g = scalarGains[idx]
 
-            entry.buf.rgb.withUnsafeBufferPointer { src in
+            curBuf.rgb.withUnsafeBufferPointer { src in
                 for i in 0..<count {
                     let o = i * 3
                     let r = src[o]
@@ -290,27 +339,26 @@ enum HDRProcessor {
                     let lum = 0.2126 * r + 0.7152 * gg + 0.0722 * b
                     let peak = max(r, max(gg, b))
 
-                    // C1-smooth channel-max weighting: ZERO hard cutoff edges -> ZERO bulb halo rings!
+                    // C1-smooth channel-max weighting: zero -2EV dark sensor noise in black TVs, zero bulb halos!
                     let wHat: Float
                     if ev < -0.5 {
-                        // Dark (-2 EV) shot: smooth ramp-up from 0.015 in darks to 1.0 in bright highlights
-                        let rise = smoothstep(0.03, 0.28, peak)
-                        wHat = 0.015 + 0.985 * rise
+                        // Dark (-2 EV) shot: 0 weight in deep shadows (<0.06) so dark TV screens stay 100% clean
+                        wHat = smoothstep(0.06, 0.30, peak)
                     } else if ev > 0.5 {
                         // Bright (+2 EV) shot: strong in shadows, smoothly fades to 0 before any channel clips
                         let fade = 1.0 - smoothstep(0.48, 0.84, peak)
                         wHat = 0.0005 + 0.92 * fade
                     } else {
-                        // Base (0 EV) shot: Gaussian midtone anchor that smoothly fades to 0 before peak >= 0.92
-                        let midDiff = (lum - 0.40) / 0.42
-                        let gauss = 0.20 + 0.85 * expf(-midDiff * midDiff)
+                        // Base (0 EV) shot: smooth midtone/shadow anchor
+                        let midDiff = (lum - 0.38) / 0.44
+                        let gauss = 0.25 + 0.85 * expf(-midDiff * midDiff)
                         let highlightRoll = 1.0 - smoothstep(0.68, 0.93, peak)
                         wHat = 0.001 + gauss * highlightRoll
                     }
 
-                    sumR[i] += (r * g.r) * wHat
-                    sumG[i] += (gg * g.g) * wHat
-                    sumB[i] += (b * g.b) * wHat
+                    sumR[i] += (r * g) * wHat
+                    sumG[i] += (gg * g) * wHat
+                    sumB[i] += (b * g) * wHat
                     sumW[i] += wHat
                 }
             }

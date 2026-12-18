@@ -862,11 +862,78 @@ bool runGyroStabilizedDetailStitch(
     // 5. Smooth Global Gain Compensation + High-Res Center-Biased GraphCut Seam Finder (0.22 MP)
     report(0.70, @"5/6 Exposure & GraphCut seam routing…");
 
-    // 2-pass per-channel R/G/B ChannelsCompensator(2) matches both exposure and color tint cleanly
-    // without 32x32 blocky patches; 5-band MultiBandBlender smoothly feathers wide gradients across seams.
+    // 2-pass global luminance GainCompensator + damped per-channel WB matching (±8% clamp)
     cv::Ptr<cv::detail::ExposureCompensator> compensator =
         cv::makePtr<cv::detail::GainCompensator>(2);
     compensator->feed(corners, imagesWarped, masksWarped);
+
+    // Apply exposure compensation to seam images FIRST so GraphCut sees true color/parallax differences
+    // (not artificial exposure steps!) AND compute damped per-channel WB gains for balcony-vs-room tint matching.
+    std::vector<cv::Vec3f> wbGains(nUsed, cv::Vec3f(1.0f, 1.0f, 1.0f));
+    for (int i = 0; i < nUsed; i++) {
+        cv::Mat imgC = imagesWarped[i].getMat(cv::ACCESS_READ).clone();
+        cv::Mat mC   = masksWarped[i].getMat(cv::ACCESS_READ);
+        compensator->apply(i, corners[i], imgC, mC);
+        imgC.copyTo(imagesWarped[i]);
+    }
+    try {
+        // Compute gentle per-channel WB correction (±8% max relative to luminance) on well-exposed overlap pixels
+        std::vector<cv::Vec3d> sumSelf(nUsed, cv::Vec3d(0, 0, 0));
+        std::vector<cv::Vec3d> sumRef(nUsed, cv::Vec3d(0, 0, 0));
+        std::vector<double> sumCnt(nUsed, 0.0);
+        for (int i = 0; i < nUsed; i++) {
+            cv::Rect ri(corners[i], sizes[i]);
+            cv::Mat imI = imagesWarped[i].getMat(cv::ACCESS_READ);
+            cv::Mat mI  = masksWarped[i].getMat(cv::ACCESS_READ);
+            for (int j = i + 1; j < nUsed; j++) {
+                cv::Rect rj(corners[j], sizes[j]);
+                cv::Rect ov = ri & rj;
+                if (ov.width < 12 || ov.height < 12) continue;
+                cv::Mat imJ = imagesWarped[j].getMat(cv::ACCESS_READ);
+                cv::Mat mJ  = masksWarped[j].getMat(cv::ACCESS_READ);
+                for (int y = 0; y < ov.height; y += 2) {
+                    const uchar *pMI = mI.ptr<uchar>(ov.y - ri.y + y) + (ov.x - ri.x);
+                    const uchar *pMJ = mJ.ptr<uchar>(ov.y - rj.y + y) + (ov.x - rj.x);
+                    const cv::Vec3b *pI = imI.ptr<cv::Vec3b>(ov.y - ri.y + y) + (ov.x - ri.x);
+                    const cv::Vec3b *pJ = imJ.ptr<cv::Vec3b>(ov.y - rj.y + y) + (ov.x - rj.x);
+                    for (int x = 0; x < ov.width; x += 2) {
+                        if (!pMI[x] || !pMJ[x]) continue;
+                        int li = (pI[x][0] + pI[x][1] + pI[x][2]) / 3;
+                        int lj = (pJ[x][0] + pJ[x][1] + pJ[x][2]) / 3;
+                        if (li < 24 || li > 235 || lj < 24 || lj > 235) continue;
+                        // Reject parallax-mismatched pixels so WB only fits matching surfaces
+                        if (std::abs(li - lj) > 35) continue;
+                        cv::Vec3d vI(pI[x][0], pI[x][1], pI[x][2]);
+                        cv::Vec3d vJ(pJ[x][0], pJ[x][1], pJ[x][2]);
+                        cv::Vec3d mid = 0.5 * (vI + vJ);
+                        sumSelf[i] += vI; sumRef[i] += mid; sumCnt[i] += 1.0;
+                        sumSelf[j] += vJ; sumRef[j] += mid; sumCnt[j] += 1.0;
+                    }
+                }
+            }
+        }
+        for (int i = 0; i < nUsed; i++) {
+            if (sumCnt[i] >= 80.0 && sumSelf[i][0] > 10.0 && sumSelf[i][1] > 10.0 && sumSelf[i][2] > 10.0) {
+                float rB = (float)(sumRef[i][0] / sumSelf[i][0]);
+                float rG = (float)(sumRef[i][1] / sumSelf[i][1]);
+                float rR = (float)(sumRef[i][2] / sumSelf[i][2]);
+                float meanR = std::max(0.5f, (rB + rG + rR) / 3.0f);
+                // Pure chroma/WB balance normalized to luminance, clamped strictly to [0.92, 1.08]
+                wbGains[i] = cv::Vec3f(
+                    std::max(0.92f, std::min(1.08f, rB / meanR)),
+                    std::max(0.92f, std::min(1.08f, rG / meanR)),
+                    std::max(0.92f, std::min(1.08f, rR / meanR))
+                );
+            }
+        }
+    } catch (...) {}
+    for (int i = 0; i < nUsed; i++) {
+        cv::Mat imgF;
+        imagesWarped[i].convertTo(imgF, CV_32FC3);
+        cv::multiply(imgF, cv::Scalar(wbGains[i][0], wbGains[i][1], wbGains[i][2]), imgF);
+        cv::min(cv::max(imgF, 0.0f), 255.0f, imgF);
+        imgF.copyTo(imagesWarpedF[i]);
+    }
 
     // Center-weighted seam bias: gently erode the outermost distorted 0.5x rim ONLY where another frame covers it
     try {
@@ -915,73 +982,17 @@ bool runGyroStabilizedDetailStitch(
         // Fallback safely to unmodified masksWarped if center-bias encounters an edge case
     }
 
-    // Build Edge-Barrier + Depth-Aware Seam Guide (ONLY guides GraphCut seam placement; final pixels remain untouched!)
-    std::vector<cv::UMat> seamGuideF(nUsed);
-    const bool hasDepthMaps = ((int)depthMapsU8.size() == numImages);
-    for (int i = 0; i < nUsed; i++) {
-        try {
-            cv::Mat imgF = imagesWarpedF[i].getMat(cv::ACCESS_READ).clone();
-            cv::Mat grayF, gx, gy, gradMag;
-            cv::cvtColor(imgF, grayF, cv::COLOR_BGR2GRAY);
-            cv::Sobel(grayF, gx, CV_32F, 1, 0, 3);
-            cv::Sobel(grayF, gy, CV_32F, 0, 1, 3);
-            cv::magnitude(gx, gy, gradMag);
-
-            // Amplify sharp straight structural edges (laptop bezels, TV frames, AC edges, ceiling coves)
-            // so GraphCut pays a steep gradient penalty to cross them and routes seams through flat walls instead.
-            cv::Mat edgeBoost;
-            cv::threshold(gradMag, edgeBoost, 16.0, 220.0, cv::THRESH_TOZERO);
-            cv::min(edgeBoost, 200.0f, edgeBoost);
-            // Widen architectural edges (door frames, corners, bezels) by 5x5 so DpSeamFinder/GraphCut
-            // routes seams cleanly through flat walls/tiles instead of hugging high-contrast edges.
-            static cv::Mat edgeDilateKernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(5, 5));
-            cv::dilate(edgeBoost, edgeBoost, edgeDilateKernel);
-            cv::GaussianBlur(edgeBoost, edgeBoost, cv::Size(5, 5), 1.4);
-
-            // If Depth Anything V2 maps are available, also add a strong foreground-object & depth-boundary barrier!
-            if (hasDepthMaps && i < (int)depthMapsU8.size() && !depthMapsU8[i].empty()) {
-                cv::Mat dSeam, dWarped;
-                cv::resize(depthMapsU8[i], dSeam, usedSeamImgs[i].size(), 0, 0, cv::INTER_LINEAR);
-                cv::Mat_<float> K;
-                cameras[i].K().convertTo(K, CV_32F);
-                K(0, 0) *= seamWorkAspect; K(0, 2) *= seamWorkAspect;
-                K(1, 1) *= seamWorkAspect; K(1, 2) *= seamWorkAspect;
-                warper->warp(dSeam, K, cameras[i].R, cv::INTER_LINEAR, cv::BORDER_REPLICATE, dWarped);
-                if (dWarped.size() == grayF.size()) {
-                    cv::Mat dF, dgx, dgy, dGrad;
-                    dWarped.convertTo(dF, CV_32F);
-                    cv::Sobel(dF, dgx, CV_32F, 1, 0, 3);
-                    cv::Sobel(dF, dgy, CV_32F, 0, 1, 3);
-                    cv::magnitude(dgx, dgy, dGrad);
-                    cv::min(dGrad * 1.4f, 160.0f, dGrad);
-                    edgeBoost += dGrad;
-                }
-            }
-
-            std::vector<cv::Mat> ch;
-            cv::split(imgF, ch);
-            for (int c = 0; c < 3; c++) {
-                ch[c] = ch[c] + edgeBoost * 0.85f;
-            }
-            cv::merge(ch, imgF);
-            imgF.copyTo(seamGuideF[i]);
-        } catch (...) {
-            seamGuideF[i] = imagesWarpedF[i];
-        }
-    }
-
     if (g_cancelStitch.load()) { outStatusCode = -99; return false; }
-    // For full spheres (>14 frames), DpSeamFinder(COLOR_GRAD) is ~50x faster than GraphCut max-flow
-    // and never hangs on zenith/nadir polar wraparound while still respecting Edge-Barrier gradients!
+    // Clean Parallax-Aware Seam Cutting on true exposure+WB-matched APAP-aligned frames (zero synthetic halo corruption!):
+    // GraphCut(COST_COLOR_GRAD) routes naturally AROUND parallax-mismatched fan blades & cove edges!
     cv::Ptr<cv::detail::SeamFinder> seamFinder;
     if (nUsed > 24) {
         seamFinder = cv::makePtr<cv::detail::DpSeamFinder>(cv::detail::DpSeamFinder::COLOR_GRAD);
     } else {
         seamFinder = cv::makePtr<cv::detail::GraphCutSeamFinder>(cv::detail::GraphCutSeamFinderBase::COST_COLOR_GRAD);
     }
-    seamFinder->find(seamGuideF, corners, masksWarped);
+    seamFinder->find(imagesWarpedF, corners, masksWarped);
     if (g_cancelStitch.load()) { outStatusCode = -99; return false; }
-    seamGuideF.clear();
 
     imagesWarped.clear();
     imagesWarpedF.clear();
@@ -1027,16 +1038,26 @@ bool runGyroStabilizedDetailStitch(
         return false;
     }
 
-    // Crisp 2-band MultiBandBlender keeps straight lines laser-sharp without blurry double-ghosting
-    cv::Ptr<cv::detail::Blender> blender = cv::detail::Blender::createDefault(cv::detail::Blender::MULTI_BAND, false);
-    if (auto *mb = dynamic_cast<cv::detail::MultiBandBlender *>(blender.get())) {
-        mb->setNumBands(2);
+    // Custom Float32 5-Level Burt-Adelson Laplacian Pyramid Blender (CV_32FC3):
+    // - Pure IEEE-754 Float32 (zero CV_16S integer underflow/blotches on black TVs!)
+    // - 64px smooth low-frequency exposure/WB transition (zero vertical brightness seam lines!)
+    // - 2px crisp high-frequency detail switch along the GraphCut seam (zero double-ghosting!)
+    // - Valid-pixel border extrapolation before pyrDown (zero dark edge halo bleed!)
+    const int kLevels = 5;
+    const int kAlign = 1 << (kLevels - 1); // 16
+    const int padW = ((dstRoi.width + kAlign - 1) / kAlign) * kAlign;
+    const int padH = ((dstRoi.height + kAlign - 1) / kAlign) * kAlign;
+
+    std::vector<cv::Mat> accPyr(kLevels);
+    std::vector<cv::Mat> accW(kLevels);
+    for (int l = 0; l < kLevels; l++) {
+        accPyr[l] = cv::Mat::zeros(padH >> l, padW >> l, CV_32FC3);
+        accW[l]   = cv::Mat::zeros(padH >> l, padW >> l, CV_32FC1);
     }
-    blender->prepare(composeCorners, composeSizes);
 
     cv::Mat tinyFullResKernel = cv::getStructuringElement(cv::MORPH_CROSS, cv::Size(3, 3));
     cv::Mat unionCoverage = cv::Mat::zeros(dstRoi.size(), CV_8U);
-    cv::Mat dilatedMask, seamMask, maskWarped, imgWarped, imgWarpedS;
+    cv::Mat dilatedMask, seamMask, maskWarped, imgWarped;
 
     for (int i = 0; i < nUsed; i++) {
         if (g_cancelStitch.load()) { outStatusCode = -99; return false; }
@@ -1082,27 +1103,148 @@ bool runGyroStabilizedDetailStitch(
         cv::Point relTL = composeCorners[i] - dstRoi.tl();
         cv::Rect targetRect(relTL.x, relTL.y, maskWarped.cols, maskWarped.rows);
         cv::Rect validRect = targetRect & cv::Rect(0, 0, unionCoverage.cols, unionCoverage.rows);
-        if (validRect.width > 0 && validRect.height > 0) {
-            cv::Rect srcRect(validRect.x - relTL.x, validRect.y - relTL.y, validRect.width, validRect.height);
-            cv::bitwise_or(unionCoverage(validRect), maskWarped(srcRect), unionCoverage(validRect));
-        }
+        if (validRect.width <= 0 || validRect.height <= 0) continue;
+        cv::Rect srcRect(validRect.x - relTL.x, validRect.y - relTL.y, validRect.width, validRect.height);
+        cv::bitwise_or(unionCoverage(validRect), maskWarped(srcRect), unionCoverage(validRect));
 
-        imgWarped.convertTo(imgWarpedS, CV_16S);
         // masksWarped[i] was computed AFTER APAP on already-aligned frames -> 100% watertight, zero gaps!
         cv::resize(masksWarped[i], seamMask, maskWarped.size(), 0, 0, cv::INTER_LINEAR);
         cv::threshold(seamMask, seamMask, 128, 255, cv::THRESH_BINARY);
         cv::dilate(seamMask, dilatedMask, tinyFullResKernel);
-        maskWarped = dilatedMask & maskWarped;
+        cv::Mat activeSeam = dilatedMask & maskWarped;
 
-        blender->feed(imgWarpedS, maskWarped, composeCorners[i]);
+        // Compact 16-aligned local tile with 32px border margin (saves 75% RAM, 4x faster!)
+        const int kMargin = 32;
+        int tileX0 = std::max(0, ((validRect.x - kMargin) / kAlign) * kAlign);
+        int tileY0 = std::max(0, ((validRect.y - kMargin) / kAlign) * kAlign);
+        int tileX1 = std::min(padW, ((validRect.x + validRect.width + kMargin + kAlign - 1) / kAlign) * kAlign);
+        int tileY1 = std::min(padH, ((validRect.y + validRect.height + kMargin + kAlign - 1) / kAlign) * kAlign);
+        int tileW = tileX1 - tileX0, tileH = tileY1 - tileY0;
+        if (tileW < kAlign || tileH < kAlign) continue;
+
+        cv::Mat tileImg = cv::Mat::zeros(tileH, tileW, CV_32FC3);
+        cv::Mat tileValid = cv::Mat::zeros(tileH, tileW, CV_32FC1);
+        cv::Mat tileSeamW = cv::Mat::zeros(tileH, tileW, CV_32FC1);
+
+        cv::Mat imgF;
+        imgWarped(srcRect).convertTo(imgF, CV_32FC3);
+        cv::multiply(imgF, cv::Scalar(wbGains[i][0], wbGains[i][1], wbGains[i][2]), imgF);
+        cv::min(cv::max(imgF, 0.0f), 255.0f, imgF);
+
+        cv::Rect dstInTile(validRect.x - tileX0, validRect.y - tileY0, validRect.width, validRect.height);
+        imgF.copyTo(tileImg(dstInTile));
+        maskWarped(srcRect).convertTo(tileValid(dstInTile), CV_32FC1, 1.0 / 255.0);
+        activeSeam(srcRect).convertTo(tileSeamW(dstInTile), CV_32FC1, 1.0 / 255.0);
+
+        // Zero out invalid pixels before border extrapolation
+        for (int y = 0; y < tileH; y++) {
+            cv::Vec3f *ip = tileImg.ptr<cv::Vec3f>(y);
+            const float *vp = tileValid.ptr<float>(y);
+            for (int x = 0; x < tileW; x++) {
+                if (vp[x] < 0.5f) ip[x] = cv::Vec3f(0, 0, 0);
+            }
+        }
+        // Smooth valid-pixel extrapolation into the 32px margin so pyrDown NEVER bleeds black (0,0,0) into the pyramid!
+        cv::Mat curValid = tileValid.clone();
+        for (int pass = 0; pass < 3; pass++) {
+            cv::Mat blurImg, blurW;
+            cv::GaussianBlur(tileImg, blurImg, cv::Size(15, 15), 0);
+            cv::GaussianBlur(curValid, blurW, cv::Size(15, 15), 0);
+            for (int y = 0; y < tileH; y++) {
+                cv::Vec3f *ip = tileImg.ptr<cv::Vec3f>(y);
+                const cv::Vec3f *bp = blurImg.ptr<cv::Vec3f>(y);
+                float *vp = curValid.ptr<float>(y);
+                const float *bwp = blurW.ptr<float>(y);
+                for (int x = 0; x < tileW; x++) {
+                    if (vp[x] < 0.5f && bwp[x] > 1e-4f) {
+                        float inv = 1.0f / bwp[x];
+                        ip[x] = bp[x] * inv;
+                        vp[x] = 1.0f;
+                    }
+                }
+            }
+        }
+
+        // Build kLevels Gaussian pyramids for image and seam weight
+        std::vector<cv::Mat> gImg(kLevels), gW(kLevels);
+        gImg[0] = tileImg;
+        gW[0]   = tileSeamW;
+        for (int l = 1; l < kLevels; l++) {
+            cv::pyrDown(gImg[l - 1], gImg[l]);
+            cv::pyrDown(gW[l - 1], gW[l]);
+        }
+
+        // Accumulate Float32 Laplacian bands weighted by Gaussian seam mask into global pyramid
+        for (int l = 0; l < kLevels; l++) {
+            cv::Mat band;
+            if (l < kLevels - 1) {
+                cv::Mat up;
+                cv::pyrUp(gImg[l + 1], up, gImg[l].size());
+                band = gImg[l] - up;
+            } else {
+                band = gImg[l];
+            }
+            cv::Rect rL(tileX0 >> l, tileY0 >> l, band.cols, band.rows);
+            cv::Mat dstP = accPyr[l](rL);
+            cv::Mat dstW = accW[l](rL);
+            for (int y = 0; y < band.rows; y++) {
+                cv::Vec3f *dp = dstP.ptr<cv::Vec3f>(y);
+                float *dwp = dstW.ptr<float>(y);
+                const cv::Vec3f *bp = band.ptr<cv::Vec3f>(y);
+                const float *wp = gW[l].ptr<float>(y);
+                for (int x = 0; x < band.cols; x++) {
+                    float w = wp[x];
+                    if (w > 1e-6f) {
+                        dp[x][0] += bp[x][0] * w;
+                        dp[x][1] += bp[x][1] * w;
+                        dp[x][2] += bp[x][2] * w;
+                        dwp[x]   += w;
+                    }
+                }
+            }
+        }
     }
     usedFullImgs.clear();
     masksWarped.clear();
 
-    cv::Mat result16S, resultMask;
-    blender->blend(result16S, resultMask);
-    cv::max(result16S, 0, result16S);
-    result16S.convertTo(outPanoBGR, CV_8U);
+    // Normalize each pyramid level and reconstruct top-down in pure Float32!
+    for (int l = 0; l < kLevels; l++) {
+        for (int y = 0; y < accPyr[l].rows; y++) {
+            cv::Vec3f *dp = accPyr[l].ptr<cv::Vec3f>(y);
+            const float *dwp = accW[l].ptr<float>(y);
+            for (int x = 0; x < accPyr[l].cols; x++) {
+                if (dwp[x] > 1e-5f) {
+                    float inv = 1.0f / dwp[x];
+                    dp[x][0] *= inv;
+                    dp[x][1] *= inv;
+                    dp[x][2] *= inv;
+                } else {
+                    dp[x] = cv::Vec3f(0, 0, 0);
+                }
+            }
+        }
+    }
+
+    cv::Mat recon = accPyr[kLevels - 1];
+    for (int l = kLevels - 2; l >= 0; l--) {
+        cv::Mat up;
+        cv::pyrUp(recon, up, accPyr[l].size());
+        recon = up + accPyr[l];
+    }
+    cv::Rect cropRoi(0, 0, dstRoi.width, dstRoi.height);
+    cv::Mat finalF = recon(cropRoi);
+    cv::min(cv::max(finalF, 0.0f), 255.0f, finalF);
+    finalF.convertTo(outPanoBGR, CV_8U);
+
+    cv::Mat resultMask(dstRoi.size(), CV_8U);
+    cv::Mat w0Crop = accW[0](cropRoi);
+    for (int y = 0; y < dstRoi.height; y++) {
+        uchar *mp = resultMask.ptr<uchar>(y);
+        const float *wp = w0Crop.ptr<float>(y);
+        for (int x = 0; x < dstRoi.width; x++) {
+            mp[x] = (wp[x] > 1e-4f) ? 255 : 0;
+        }
+    }
 
     if (!outPanoBGR.empty() && !resultMask.empty() && resultMask.size() == unionCoverage.size()) {
         cv::Mat seamHoles;
