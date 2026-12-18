@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "14.2.3",
+          "buildVersion": "62",
+          "date": "2026-12-18T20:42:25Z",
+          "localizedDescription": "Fixed 360\u00b0 horizontal swipe direction, added Settings-toggled Touch Points overlay (default OFF), wider moving-screen/TV seam protection, and GainComp/ParallaxTrim log telemetry.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.2.3/Orbis.ipa",
+          "size": 4372699,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "14.2.2",
           "buildVersion": "61",
           "date": "2026-12-18T20:29:08Z",
@@ -492,14 +501,23 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "14.2.2",
-      "versionDate": "2026-12-18T20:29:08Z",
-      "versionDescription": "Native 120fps Metal EDR 360\u00b0 sphere viewer (deep blacks + true >1.0 XDR glow), OpenCV >1.0 HDR highlight protection, 6.5\u00b0 gyro lock, and ISO Gain Map headroom telemetry.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.2.2/Orbis.ipa",
-      "size": 4348923
+      "version": "14.2.3",
+      "versionDate": "2026-12-18T20:42:25Z",
+      "versionDescription": "Fixed 360\u00b0 horizontal swipe direction, added Settings-toggled Touch Points overlay (default OFF), wider moving-screen/TV seam protection, and GainComp/ParallaxTrim log telemetry.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.2.3/Orbis.ipa",
+      "size": 4372699
     }
   ],
   "news": [
+    {
+      "title": "Orbis v14.2.3 \u2014 Natural Pan + Touch Visualizer",
+      "identifier": "orbis-v14-2-3",
+      "caption": "Natural 360\u00b0 swipe direction, default-OFF Touch Points testing toggle in Settings, and moving-TV seam protection.",
+      "date": "2026-12-18T20:42:25Z",
+      "tintColor": "#545458",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v14.2.2 \u2014 Native 120fps Metal EDR 360\u00b0",
       "identifier": "orbis-v14-2-2",
