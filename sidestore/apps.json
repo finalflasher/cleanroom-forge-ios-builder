@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "14.2.4",
+          "buildVersion": "63",
+          "date": "2026-12-18T20:55:29Z",
+          "localizedDescription": "Fixed Flat HDR zoomed-in/stuck view (fits screen + smooth pinch/pan/double-tap), fixed 360\u00b0 Library loading saved photos in true 16-bit RGBA16F Metal EDR instead of 8-bit SDR, and added GitHub Actions auto-release publishing.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.2.4/SphereHDR.ipa",
+          "size": 4375370,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "14.2.3",
           "buildVersion": "62",
           "date": "2026-12-18T20:42:25Z",
@@ -509,6 +518,16 @@
     }
   ],
   "news": [
+    {
+      "title": "Orbis v14.2.4 \u2014 Flat HDR Fit & Library Metal EDR",
+      "identifier": "orbis-v14-2-4",
+      "caption": "Flat HDR fits screen with smooth zoom/pan, 360\u00b0 Library now opens saved photos in true 16-bit Metal EDR, plus automatic GitHub Actions SideStore releases.",
+      "date": "2026-12-18T20:55:29Z",
+      "tintColor": "#545458",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v14.2.3 \u2014 Natural Pan + Touch Visualizer",
       "identifier": "orbis-v14-2-3",
