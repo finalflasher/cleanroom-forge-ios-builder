@@ -368,7 +368,7 @@ bool runGyroStabilizedDetailStitch(
     };
 
     const double workMegapix = 0.90;
-    const double seamMegapix = (numImages > 24) ? 0.14 : ((numImages > 12) ? 0.22 : 0.35);
+    const double seamMegapix = (numImages > 24) ? 0.12 : ((numImages > 12) ? 0.15 : 0.18);
 
     // 1. High-density rotation-invariant SIFT (3000 keypoints, 0.025 contrast) + CLAHE grayscale pre-pass
     report(0.16, @"1/6 Extracting SIFT features…");
@@ -1040,8 +1040,8 @@ bool runGyroStabilizedDetailStitch(
                 }
             }
 
-            // 10% overlap-safe rim trim pushes seams away from distorted 0.5x ultra-wide borders (zero holes via covCount)
-            int trimPx = std::max(4, std::min(48, (int)std::round(std::min(seamImgs[0].cols, seamImgs[0].rows) * 0.10)));
+            // Gentle 3% overlap-safe rim trim (max 12px) avoids distorted 0.5x border edges without chopping close objects
+            int trimPx = std::max(2, std::min(12, (int)std::round(std::min(seamImgs[0].cols, seamImgs[0].rows) * 0.03)));
             cv::Mat trimKernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(trimPx * 2 + 1, trimPx * 2 + 1));
             for (int i = 0; i < nUsed; i++) {
                 cv::Mat eroded;
