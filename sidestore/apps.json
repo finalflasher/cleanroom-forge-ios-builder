@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "14.0.4",
+          "buildVersion": "51",
+          "date": "2026-12-18T13:20:28Z",
+          "localizedDescription": "Fast 0.18MP GraphCut seam routing (~4x faster) + gentle 3% rim trim so close objects near frame borders stay intact, keeping Vision human protection & balanced 6\u00d76 APAP.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.0.4/Orbis.ipa",
+          "size": 4254374,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "14.0.3",
           "buildVersion": "50",
           "date": "2026-12-18T12:41:49Z",
@@ -398,14 +407,24 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "14.0.3",
-      "versionDate": "2026-12-18T12:41:49Z",
-      "versionDescription": "Apple Vision human seam protection (no more sliced people), 10% overlap-safe 0.5x rim trim, balanced 6\u00d76 APAP alignment, and \u00b114% mixed-lighting WB matching.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.0.3/Orbis.ipa",
-      "size": 4254389
+      "version": "14.0.4",
+      "versionDate": "2026-12-18T13:20:28Z",
+      "versionDescription": "Fast 0.18MP GraphCut seam routing (~4x faster) + gentle 3% rim trim so close objects near frame borders stay intact, keeping Vision human protection & balanced 6\u00d76 APAP.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.0.4/Orbis.ipa",
+      "size": 4254374
     }
   ],
   "news": [
+    {
+      "title": "Orbis v14.0.4 \u2014 4\u00d7 Faster GraphCut & Intact Close Objects",
+      "identifier": "orbis-v14-0-4",
+      "caption": "Restores fast ~10\u201312s stitching with 0.18MP GraphCut and gentle 3% rim trim so close objects stay single and clean.",
+      "date": "2026-12-18",
+      "tintColor": "#545458",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v14.0.3 \u2014 Vision Human Protection & Cleaner 0.5x Seams",
       "identifier": "orbis-v14-0-3",
