@@ -298,9 +298,9 @@ BundleAttemptResult tryBundleAdjustPass(
         return res;
     }
 
-    // Lock ONE single shared median focal length tightly within +-5% of calibrated hardware FOV (when gyro-anchored)
-    const double minF = expectedWorkFocal * (gyroInitR ? 0.95 : 0.80);
-    const double maxF = expectedWorkFocal * (gyroInitR ? 1.05 : 1.24);
+    // Lock ONE single shared median focal length within +-18% of video-FOV estimate so 4:3 still photo focal converges cleanly
+    const double minF = expectedWorkFocal * (gyroInitR ? 0.82 : 0.78);
+    const double maxF = expectedWorkFocal * (gyroInitR ? 1.18 : 1.26);
     std::vector<double> focals;
     focals.reserve(res.cameras.size());
     for (const auto &cam : res.cameras) {
@@ -617,7 +617,7 @@ bool runGyroStabilizedDetailStitch(
             }
         }
 
-        const double maxPoseDeviationRad = 6.0 * M_PI / 180.0;
+        const double maxPoseDeviationRad = 9.0 * M_PI / 180.0;
         usedFullImgs.reserve(numImages);
         usedSeamImgs.reserve(numImages);
         usedFullSizes.reserve(numImages);
