@@ -29,7 +29,7 @@ struct GalleryView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                settings.surfaceBackground.ignoresSafeArea()
+                Color.black.opacity(0.18).ignoresSafeArea()
 
                 VStack(spacing: 0) {
                     if let job = jobManager.currentJob, !job.isCompleted {
@@ -51,7 +51,7 @@ struct GalleryView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .background(settings.elevatedSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
                         .padding(.horizontal, 16)
                         .padding(.top, 8)
                     }
@@ -78,12 +78,18 @@ struct GalleryView: View {
                         .tint(accentGold)
                         .scaleEffect(1.2)
                         .padding(22)
-                        .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
             }
             .navigationTitle("360° Library")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text("360° Library")
+                        .font(.system(size: 16.5, weight: .semibold, design: settings.fontStyle.design))
+                        .foregroundStyle(settings.primaryText)
+                }
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
                         showSettings = true
@@ -117,9 +123,11 @@ struct GalleryView: View {
                         viewerPayload = GalleryViewerPayload(image: newResult.edrImage, url: saved.url)
                     }
                 }
+                .presentationBackground(.ultraThinMaterial)
             }
             .sheet(isPresented: $showSettings, onDismiss: { reload() }) {
                 SettingsView()
+                    .presentationBackground(.ultraThinMaterial)
             }
         }
         .tint(settings.accentColor)
@@ -212,8 +220,8 @@ struct GalleryView: View {
                         .disabled(jobManager.currentJob != nil && !(jobManager.currentJob?.isCompleted ?? true))
                     }
                     .padding(10)
-                    .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.8))
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
 
                     LazyVGrid(columns: columns, spacing: 12) {
                         ForEach(rawSessions) { session in
@@ -283,7 +291,7 @@ private struct SphereThumbnailCard: View {
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2.5)
-                                .background(settings.hudGlassBackground, in: Capsule())
+                                .background(.ultraThinMaterial, in: Capsule())
                                 .padding(6)
                         }
                     }
@@ -311,7 +319,7 @@ private struct SphereThumbnailCard: View {
             }
             .padding(8)
             .frame(maxWidth: .infinity)
-            .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.75))
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
@@ -369,7 +377,7 @@ private struct RawSessionCard: View {
                             .font(.system(size: 11, weight: .bold))
                             .foregroundStyle(settings.accentColor)
                             .padding(6)
-                            .background(settings.hudGlassBackground, in: Circle())
+                            .background(.ultraThinMaterial, in: Circle())
                             .padding(6)
                     }
 
@@ -387,7 +395,7 @@ private struct RawSessionCard: View {
             }
             .padding(8)
             .frame(maxWidth: .infinity)
-            .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.75))
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
@@ -428,7 +436,7 @@ private struct RawRestitchSheet: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                settings.surfaceBackground.ignoresSafeArea()
+                Color.black.opacity(0.18).ignoresSafeArea()
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
@@ -450,8 +458,8 @@ private struct RawRestitchSheet: View {
                             Spacer()
                         }
                         .padding(14)
-                        .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.8))
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
 
                         VStack(alignment: .leading, spacing: 10) {
                             Text("Output Resolution (\(resolution.width)×\(resolution.height))")
@@ -465,8 +473,8 @@ private struct RawRestitchSheet: View {
                             .pickerStyle(.segmented)
                         }
                         .padding(14)
-                        .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.8))
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
 
                         VStack(alignment: .leading, spacing: 10) {
                             Text("Stitch Engine")
@@ -512,8 +520,8 @@ private struct RawRestitchSheet: View {
                             }
                         }
                         .padding(14)
-                        .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.8))
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
 
                         Button {
                             runAutoStitch()
@@ -556,13 +564,19 @@ private struct RawRestitchSheet: View {
                             .foregroundStyle(accentGold)
                     }
                     .padding(24)
-                    .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(settings.tonalBorder, lineWidth: 1))
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
                 }
             }
             .navigationTitle("Raw Re-Stitch Studio")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text("Raw Re-Stitch Studio")
+                        .font(.system(size: 16.5, weight: .semibold, design: settings.fontStyle.design))
+                        .foregroundStyle(settings.primaryText)
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Close") { dismiss() }
                         .foregroundStyle(accentGold)
@@ -571,6 +585,7 @@ private struct RawRestitchSheet: View {
             }
         }
         .tint(settings.accentColor)
+        .fontDesign(settings.fontStyle.design)
         .preferredColorScheme(.dark)
     }
 

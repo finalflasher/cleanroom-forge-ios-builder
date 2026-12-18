@@ -16,7 +16,7 @@ struct StitchQueueSheet: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                settings.surfaceBackground.ignoresSafeArea()
+                Color.black.opacity(0.18).ignoresSafeArea()
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20 * uScale) {
@@ -29,7 +29,13 @@ struct StitchQueueSheet: View {
             }
             .navigationTitle("Stitch Queue")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text("Stitch Queue")
+                        .font(.system(size: 16.5 * tScale, weight: .semibold, design: settings.fontStyle.design))
+                        .foregroundStyle(settings.primaryText)
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
                         .font(.system(size: 13.5 * tScale, weight: .semibold))
@@ -130,8 +136,8 @@ struct StitchQueueSheet: View {
                     }
                 }
                 .padding(14 * uScale)
-                .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 16 * uScale, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.8))
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
             } else {
                 HStack(spacing: 10 * uScale) {
                     Image(systemName: "checkmark.circle.fill")
@@ -153,8 +159,8 @@ struct StitchQueueSheet: View {
                     }
                 }
                 .padding(14 * uScale)
-                .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 16 * uScale, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.8))
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
             }
         }
     }
@@ -173,8 +179,8 @@ struct StitchQueueSheet: View {
                     .foregroundStyle(settings.secondaryText)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14 * uScale)
-                    .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 16 * uScale, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 16 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.8))
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(waitingItems.enumerated()), id: \.element.id) { idx, item in
@@ -216,8 +222,8 @@ struct StitchQueueSheet: View {
                         }
                     }
                 }
-                .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 16 * uScale, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.8))
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
             }
         }
     }
@@ -270,8 +276,8 @@ struct StitchQueueSheet: View {
                         }
                     }
                 }
-                .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 16 * uScale, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.8))
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
             }
         }
     }

@@ -1018,14 +1018,17 @@ bool runGyroStabilizedDetailStitch(
         cv::Mat mask(img.size(), CV_8U, cv::Scalar::all(255));
         warper->warp(mask, K, cameras[i].R, cv::INTER_NEAREST, cv::BORDER_CONSTANT, maskWarped);
 
+        cv::Mat apapMapX, apapMapY;
+        bool didApapRemap = false;
         if (meshActive[i] && !imgWarped.empty() && imgWarped.cols > 8 && imgWarped.rows > 8) {
             cv::Mat fullDx, fullDy;
             cv::resize(meshDx[i], fullDx, imgWarped.size(), 0, 0, cv::INTER_LINEAR);
             cv::resize(meshDy[i], fullDy, imgWarped.size(), 0, 0, cv::INTER_LINEAR);
-            cv::Mat mapX(imgWarped.size(), CV_32F), mapY(imgWarped.size(), CV_32F);
+            apapMapX.create(imgWarped.size(), CV_32F);
+            apapMapY.create(imgWarped.size(), CV_32F);
             for (int y = 0; y < imgWarped.rows; y++) {
-                float *mx = mapX.ptr<float>(y);
-                float *my = mapY.ptr<float>(y);
+                float *mx = apapMapX.ptr<float>(y);
+                float *my = apapMapY.ptr<float>(y);
                 const float *dxp = fullDx.ptr<float>(y);
                 const float *dyp = fullDy.ptr<float>(y);
                 for (int x = 0; x < imgWarped.cols; x++) {
@@ -1034,10 +1037,11 @@ bool runGyroStabilizedDetailStitch(
                 }
             }
             cv::Mat alignedImg, alignedMask;
-            cv::remap(imgWarped, alignedImg, mapX, mapY, cv::INTER_LINEAR, cv::BORDER_REPLICATE);
-            cv::remap(maskWarped, alignedMask, mapX, mapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, cv::Scalar(0));
+            cv::remap(imgWarped, alignedImg, apapMapX, apapMapY, cv::INTER_LINEAR, cv::BORDER_REPLICATE);
+            cv::remap(maskWarped, alignedMask, apapMapX, apapMapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, cv::Scalar(0));
             imgWarped = alignedImg;
             maskWarped = alignedMask;
+            didApapRemap = true;
         }
 
         compensator->apply(i, composeCorners[i], imgWarped, maskWarped);
@@ -1051,10 +1055,15 @@ bool runGyroStabilizedDetailStitch(
         }
 
         imgWarped.convertTo(imgWarpedS, CV_16S);
-        // No-Bleed Sharp Seam: upscale first, threshold cleanly at 50% (128), then 1px full-res cross dilate
-        // (eliminates 15-20px low-res dilated overlap that caused dark door frames to smudge onto white tiles!)
+        // No-Bleed Sharp Seam + APAP-Aligned Seam Mask: remap seamMask with the exact same APAP mapX/mapY
+        // so APAP shifts never leave tiny unblended gaps that trigger blurry inpainting near door edges.
         cv::resize(masksWarped[i], seamMask, maskWarped.size(), 0, 0, cv::INTER_LINEAR);
         cv::threshold(seamMask, seamMask, 128, 255, cv::THRESH_BINARY);
+        if (didApapRemap) {
+            cv::Mat alignedSeam;
+            cv::remap(seamMask, alignedSeam, apapMapX, apapMapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, cv::Scalar(0));
+            seamMask = alignedSeam;
+        }
         cv::dilate(seamMask, dilatedMask, tinyFullResKernel);
         maskWarped = dilatedMask & maskWarped;
 

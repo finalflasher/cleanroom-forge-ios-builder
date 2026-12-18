@@ -79,8 +79,8 @@ struct SphereViewer360Sheet: View {
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(settings.primaryText)
                             .frame(width: 38, height: 38)
-                            .background(settings.hudGlassBackground, in: Circle())
-                            .overlay(Circle().stroke(settings.tonalBorder, lineWidth: 0.8))
+                            .background(.ultraThinMaterial, in: Circle())
+                            .overlay(Circle().stroke(Color.white.opacity(0.16), lineWidth: 0.5))
                     }
 
                     Spacer()
@@ -107,8 +107,14 @@ struct SphereViewer360Sheet: View {
                                     .font(.system(size: 14, weight: .semibold))
                                     .foregroundStyle(showStraightenPanel ? settings.accentForeground : settings.primaryText)
                                     .frame(width: 36, height: 36)
-                                    .background(showStraightenPanel ? accentGold : settings.hudGlassBackground, in: Circle())
-                                    .overlay(Circle().stroke(settings.tonalBorder, lineWidth: 0.8))
+                                    .background {
+                                        if showStraightenPanel {
+                                            Circle().fill(accentGold)
+                                        } else {
+                                            Circle().fill(.ultraThinMaterial)
+                                        }
+                                    }
+                                    .overlay(Circle().stroke(Color.white.opacity(0.16), lineWidth: 0.5))
                             }
 
                             Button {
@@ -118,8 +124,14 @@ struct SphereViewer360Sheet: View {
                                     .font(.system(size: 14, weight: .semibold))
                                     .foregroundStyle(useGyro ? settings.accentForeground : settings.primaryText)
                                     .frame(width: 36, height: 36)
-                                    .background(useGyro ? accentGold : settings.hudGlassBackground, in: Circle())
-                                    .overlay(Circle().stroke(settings.tonalBorder, lineWidth: 0.8))
+                                    .background {
+                                        if useGyro {
+                                            Circle().fill(accentGold)
+                                        } else {
+                                            Circle().fill(.ultraThinMaterial)
+                                        }
+                                    }
+                                    .overlay(Circle().stroke(Color.white.opacity(0.16), lineWidth: 0.5))
                             }
                         }
                     } else {
@@ -161,8 +173,8 @@ struct SphereViewer360Sheet: View {
                                 .foregroundStyle(settings.primaryText)
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 11)
-                                .background(settings.hudGlassBackground, in: Capsule())
-                                .overlay(Capsule().stroke(settings.tonalBorder, lineWidth: 0.8))
+                                .background(.ultraThinMaterial, in: Capsule())
+                                .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.5))
                         }
                         .sheet(isPresented: $showShareSheet) {
                             ActivityShareView(items: [url])
@@ -196,6 +208,7 @@ struct SphereViewer360Sheet: View {
                 .padding(.bottom, 24)
             }
         }
+        .fontDesign(settings.fontStyle.design)
         .onAppear {
             if isPartialSphere {
                 prepareCroppedIfNeeded()
@@ -252,8 +265,8 @@ struct SphereViewer360Sheet: View {
             sliderRow(title: "Front Yaw", value: $straightenYawDeg, range: -180...180, suffix: "°")
         }
         .padding(14)
-        .background(settings.hudGlassBackground, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.9))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.16), lineWidth: 0.5))
     }
 
     private func sliderRow(

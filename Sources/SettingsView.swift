@@ -30,7 +30,7 @@ struct SettingsView: View {
                         sectionHeader("MORE")
                         moreCard
 
-                        Text("Orbis v13.4.1")
+                        Text("Orbis v13.5.0")
                             .font(.system(size: 11 * tScale, weight: .medium))
                             .monospacedDigit()
                             .foregroundStyle(settings.secondaryText.opacity(0.55))
@@ -42,7 +42,13 @@ struct SettingsView: View {
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text("Settings")
+                        .font(.system(size: 16.5 * tScale, weight: .semibold, design: settings.fontStyle.design))
+                        .foregroundStyle(settings.primaryText)
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
                         .font(.system(size: 14 * tScale, weight: .semibold))
@@ -553,6 +559,14 @@ private struct ViewfinderHUDSettingsPage: View {
         }
         .navigationTitle("Viewfinder")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text("Viewfinder")
+                    .font(.system(size: 16.5 * tScale, weight: .semibold, design: settings.fontStyle.design))
+                    .foregroundStyle(settings.primaryText)
+            }
+        }
         .fontDesign(settings.fontStyle.design)
     }
 }
@@ -677,6 +691,14 @@ private struct ProcessingStorageSettingsPage: View {
         }
         .navigationTitle("Storage & Processing")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text("Storage & Processing")
+                    .font(.system(size: 16.5 * tScale, weight: .semibold, design: settings.fontStyle.design))
+                    .foregroundStyle(settings.primaryText)
+            }
+        }
         .fontDesign(settings.fontStyle.design)
     }
 }

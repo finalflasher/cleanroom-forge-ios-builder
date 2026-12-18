@@ -343,6 +343,7 @@ struct CaptureView: View {
         }
         .sheet(isPresented: $showGallery, onDismiss: { loadLatestThumbnail() }) {
             GalleryView()
+                .presentationBackground(.ultraThinMaterial)
         }
         .sheet(isPresented: $showSettings) {
             SettingsView()
@@ -350,6 +351,7 @@ struct CaptureView: View {
         }
         .sheet(isPresented: $showQueueSheet) {
             StitchQueueSheet()
+                .presentationBackground(.ultraThinMaterial)
         }
         .fontDesign(settings.fontStyle.design)
     }
@@ -624,15 +626,15 @@ struct CaptureView: View {
                         .foregroundStyle(accentGold)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 8)
-                        .background(settings.elevatedSurface, in: Capsule())
-                        .overlay(Capsule().stroke(accentGold.opacity(0.5), lineWidth: 0.9))
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.5))
                     }
                     .padding(.top, 4)
                 }
             }
             .padding(26)
-            .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(settings.tonalBorder, lineWidth: 1))
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.16), lineWidth: 0.5))
         }
     }
 
