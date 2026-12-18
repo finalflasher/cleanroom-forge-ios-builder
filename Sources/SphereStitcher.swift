@@ -557,7 +557,7 @@ enum SphereStitcher {
                     appleGM = CGImageSourceCopyAuxiliaryDataInfoAtIndex(src, 0, kCGImageAuxiliaryDataTypeHDRGainMap) != nil
                 }
                 var hr: Float = 1.0
-                if let ci = CIImage(data: data, options: [.expandToHDR: true]) {
+                if #available(iOS 18.0, *), let ci = CIImage(data: data, options: [.expandToHDR: true]) {
                     hr = ci.contentHeadroom
                 }
                 return String(format: "isoGM=%@ appleGM=%@ hr=%.2fx", isoGM ? "Y" : "N", appleGM ? "Y" : "N", hr)
