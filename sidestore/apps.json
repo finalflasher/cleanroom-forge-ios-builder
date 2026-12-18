@@ -20,6 +20,14 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "14.2.0",
+          "date": "2026-12-18T17:07:48Z",
+          "localizedDescription": "True 3-Stop Dual-Path HDR (-3 EV bracket, 8.0 linear Apple EDR Gain Map + Filmic SDR highlight compression) plus multi-core SIFT, 8K LUT export & code cleanup.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.2.0/Orbis.ipa",
+          "size": 4324707,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "14.1.3",
           "date": "2026-12-18T16:49:27Z",
           "localizedDescription": "Wider 31\u00d731 / 32% outer-rim Parallax-Aware Center-Priority Trim keeps ultra-close foreground edges intact across all scenes.",
@@ -466,14 +474,23 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "14.1.3",
-      "versionDate": "2026-12-18T16:49:27Z",
-      "versionDescription": "Wider 31\u00d731 / 32% outer-rim Parallax-Aware Center-Priority Trim keeps ultra-close foreground edges intact across all scenes.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.1.3/Orbis.ipa",
-      "size": 4324087
+      "version": "14.2.0",
+      "versionDate": "2026-12-18T17:07:48Z",
+      "versionDescription": "True 3-Stop Dual-Path HDR (-3 EV bracket, 8.0 linear Apple EDR Gain Map + Filmic SDR highlight compression) plus multi-core SIFT, 8K LUT export & code cleanup.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.2.0/Orbis.ipa",
+      "size": 4324707
     }
   ],
   "news": [
+    {
+      "title": "Orbis v14.2.0 \u2014 True 3-Stop Dual-Path HDR & Max Speed",
+      "identifier": "orbis-v14-2-0",
+      "caption": "Zero overexposed lamps/windows in SDR, true 8.0 high-nit Apple EDR Gain Map, plus multi-core SIFT & 8K LUT speedups.",
+      "date": "2026-12-18T17:07:48Z",
+      "tintColor": "#545458",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v14.1.3 \u2014 Wider Close-Range Parallax Trim",
       "identifier": "orbis-v14-1-3",
