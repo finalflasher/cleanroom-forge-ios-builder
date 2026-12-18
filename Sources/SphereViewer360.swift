@@ -833,7 +833,8 @@ struct SceneKitSphereView: UIViewRepresentable {
             guard !gyroActive else { return }
             let t = gesture.translation(in: gesture.view)
             gesture.setTranslation(.zero, in: gesture.view)
-            yaw += Float(t.x) * 0.0045
+            // Dragging right moves the 360° scene right (natural pan direction)
+            yaw -= Float(t.x) * 0.0045
             pitch = max(-.pi * 0.48, min(.pi * 0.48, pitch + Float(t.y) * 0.0045))
         }
 

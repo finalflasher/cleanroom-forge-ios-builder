@@ -30,7 +30,7 @@ struct SettingsView: View {
                         sectionHeader("MORE")
                         moreCard
 
-                        Text("Orbis v14.2.2")
+                        Text("Orbis v14.2.3")
                             .font(.system(size: 11 * tScale, weight: .medium))
                             .monospacedDigit()
                             .foregroundStyle(settings.secondaryText.opacity(0.55))
@@ -393,6 +393,33 @@ struct SettingsView: View {
                 )
             }
             .buttonStyle(.plain)
+
+            Divider().overlay(settings.dividerColor)
+
+            HStack(spacing: 14 * uScale) {
+                Image(systemName: "hand.tap.fill")
+                    .font(.system(size: 15 * uScale, weight: .semibold))
+                    .foregroundStyle(settings.accentForeground)
+                    .frame(width: 34 * uScale, height: 34 * uScale)
+                    .background(settings.accentColor, in: RoundedRectangle(cornerRadius: 10 * uScale, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Show Touch Points")
+                        .font(.system(size: 14 * tScale, weight: .semibold))
+                        .foregroundStyle(settings.primaryText)
+                    Text("Testing overlay for taps & swipes")
+                        .font(.system(size: 11 * tScale, weight: .medium))
+                        .foregroundStyle(settings.secondaryText)
+                }
+
+                Spacer()
+
+                Toggle("", isOn: $settings.showTouchIndicator)
+                    .labelsHidden()
+                    .tint(settings.accentColor)
+            }
+            .padding(.horizontal, 15 * uScale)
+            .padding(.vertical, 10 * uScale)
 
             Divider().overlay(settings.dividerColor)
 

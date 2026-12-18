@@ -431,6 +431,9 @@ final class AppSettings: ObservableObject {
     @AppStorage("spherehdr_show_ghost_preview") var showGhostPreview: Bool = true {
         willSet { objectWillChange.send() }
     }
+    @AppStorage("spherehdr_show_touch_indicator") var showTouchIndicator: Bool = false {
+        willSet { objectWillChange.send() }
+    }
     @AppStorage("spherehdr_capture_detail_mode") var captureDetailModeRaw: String = CaptureDetailMode.mp12.rawValue {
         willSet { objectWillChange.send() }
     }

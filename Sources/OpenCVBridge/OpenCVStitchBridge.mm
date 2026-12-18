@@ -948,9 +948,18 @@ bool runGyroStabilizedDetailStitch(
     report(0.70, @"5/6 Exposure & GraphCut seam routing…");
 
     // 2-pass global luminance GainCompensator + damped per-channel WB matching (±8% clamp)
-    cv::Ptr<cv::detail::ExposureCompensator> compensator =
+    cv::Ptr<cv::detail::GainCompensator> gainComp =
         cv::makePtr<cv::detail::GainCompensator>(2);
+    cv::Ptr<cv::detail::ExposureCompensator> compensator = gainComp;
     compensator->feed(corners, imagesWarped, masksWarped);
+    {
+        std::vector<double> gs = gainComp->gains();
+        if (!gs.empty()) {
+            double gMin = gs[0], gMax = gs[0];
+            for (double gv : gs) { gMin = std::min(gMin, gv); gMax = std::max(gMax, gv); }
+            diag([NSString stringWithFormat:@"GainComp: range=[%.2f..%.2f]", gMin, gMax]);
+        }
+    }
 
     // Apply exposure compensation to seam images FIRST so GraphCut sees true color/parallax differences
     // (not artificial exposure steps!) AND compute damped per-channel WB gains for balcony-vs-room tint matching.
@@ -1156,9 +1165,14 @@ bool runGyroStabilizedDetailStitch(
                 }
             }
 
+            // v14.2.3: Wider moving-object/TV/parallax rim yield (41x41 dilation, L1>52, outer<=42%)
+            // Keeps moving TV screens & edge foreground objects whole in whichever frame centers them!
             std::vector<cv::Mat> parallaxRimWarped(nUsed);
-            cv::Mat parallaxDilateK = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(31, 31));
+            cv::Mat parallaxDilateK = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(41, 41));
+            int parallaxFramesCount = 0;
+            long long parallaxTrimmedPx = 0, totalOrigMaskPx = 0;
             for (int i = 0; i < nUsed; i++) {
+                totalOrigMaskPx += cv::countNonZero(origMasks[i]);
                 cv::Mat pMask = cv::Mat::zeros(origMasks[i].size(), CV_8U);
                 cv::Mat outerAllowed = cv::Mat::zeros(origMasks[i].size(), CV_8U);
                 cv::Point rel = corners[i] - seamRoi.tl();
@@ -1178,13 +1192,13 @@ bool runGyroStabilizedDetailStitch(
                         if (mp[x] == 0) continue;
                         float d = dp[x];
                         float bd = bdp[x];
-                        if (d < 0.38f && bd > d + 0.06f) {
+                        if (d < 0.42f && bd > d + 0.05f) {
                             oap[x] = 255;
-                            if (d < 0.32f && bd > d + 0.12f) {
+                            if (d < 0.34f && bd > d + 0.10f) {
                                 float diff = std::abs(bp[x][0] - bbp[x][0])
                                            + std::abs(bp[x][1] - bbp[x][1])
                                            + std::abs(bp[x][2] - bbp[x][2]);
-                                if (diff > 66.0f) {
+                                if (diff > 52.0f) {
                                     pmp[x] = 255;
                                     anyParallax = true;
                                 }
@@ -1196,8 +1210,15 @@ bool runGyroStabilizedDetailStitch(
                     cv::Mat dilatedP;
                     cv::dilate(pMask, dilatedP, parallaxDilateK);
                     parallaxRimWarped[i] = dilatedP & outerAllowed;
+                    int cnt = cv::countNonZero(parallaxRimWarped[i]);
+                    if (cnt > 0) {
+                        parallaxFramesCount++;
+                        parallaxTrimmedPx += cnt;
+                    }
                 }
             }
+            double pTrimPct = (totalOrigMaskPx > 0) ? (100.0 * (double)parallaxTrimmedPx / (double)totalOrigMaskPx) : 0.0;
+            diag([NSString stringWithFormat:@"ParallaxTrim: frames=%d/%d trimmed=%.2f%%", parallaxFramesCount, nUsed, pTrimPct]);
 
             // Gentle 3% overlap-safe rim trim (max 12px) avoids distorted 0.5x border edges without chopping close objects
             int trimPx = std::max(2, std::min(12, (int)std::round(std::min(seamImgs[0].cols, seamImgs[0].rows) * 0.03)));
