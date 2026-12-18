@@ -368,7 +368,7 @@ bool runGyroStabilizedDetailStitch(
     };
 
     const double workMegapix = 0.90;
-    const double seamMegapix = (numImages > 24) ? 0.10 : 0.10;
+    const double seamMegapix = (numImages > 24) ? 0.12 : 0.15;
 
     // 1. High-density rotation-invariant SIFT (3000 keypoints, 0.025 contrast) + CLAHE grayscale pre-pass
     report(0.16, @"1/6 Extracting SIFT features…");
@@ -1315,10 +1315,19 @@ bool runGyroStabilizedDetailStitch(
                 const float *wp = gW[l].ptr<float>(y);
                 for (int x = 0; x < band.cols; x++) {
                     float w = wp[x];
-                    // Frequency-split mask: crisp single-frame cut on detail levels (0-2) to kill parallax double-edges
-                    // (laptop bezel, cove lip, door edge) while keeping levels 3-6 ultra-wide (~160px) for invisible lighting!
-                    if (l <= 2) {
+                    // v14.1.1 Graduated Frequency-Split Mask:
+                    // - l=0..1 (fine edges): sharp cut (0.42-0.58) kills double-edges
+                    // - l=2 (mid shading): smooth transition (0.25-0.75) kills vertical brightness lines on walls/sky/roads
+                    // - l=3 (mid-low): gentle taper (0.15-0.85) prevents dark ghost halos next to thin objects (branches/poles/fans)
+                    // - l=4..6: full ~160px Burt-Adelson lighting blend
+                    if (l <= 1) {
                         float t = std::max(0.0f, std::min(1.0f, (w - 0.42f) / 0.16f));
+                        w = t * t * (3.0f - 2.0f * t);
+                    } else if (l == 2) {
+                        float t = std::max(0.0f, std::min(1.0f, (w - 0.25f) / 0.50f));
+                        w = t * t * (3.0f - 2.0f * t);
+                    } else if (l == 3) {
+                        float t = std::max(0.0f, std::min(1.0f, (w - 0.15f) / 0.70f));
                         w = t * t * (3.0f - 2.0f * t);
                     }
                     if (w > 1e-6f) {
