@@ -459,21 +459,28 @@ final class CameraManager: NSObject, ObservableObject {
             if hdrMode == .bracket3 && maxBracket >= 3 && !isShaky, let device = self.currentDevice {
                 let bracketed: [AVCaptureBracketedStillImageSettings]
                 if self.lockedExposureEnabled, let baseDur = self.lockedBaseDuration, let baseISO = self.lockedBaseISO {
-                    // v14.2.0: -3.0 EV dark highlight bracket captures unclipped bulbs, windows & sunlight (+3 stops!)
+                    // v14.2.1: Clean -2.0 / 0.0 / +2.0 EV hardware-locked bracket (zero -3EV HEVC ISP dead-zone!)
                     let offsets: [Float] = (burstFrames >= 4 && maxBracket >= 4)
-                        ? [-3.0, 0.0, 0.0, 2.0]
-                        : [-3.0, 0.0, 2.0]
+                        ? [-2.0, 0.0, 0.0, 2.0]
+                        : [-2.0, 0.0, 2.0]
                     let pairs = offsets.map {
                         self.makeManualBracketSetting(device: device, baseDuration: baseDur, baseISO: baseISO, evOffset: $0)
                     }
                     self.activeBiases = pairs.map { $0.actualEV }
                     bracketed = pairs.map { $0.setting }
+                    let shMs = CMTimeGetSeconds(baseDur) * 1000.0
+                    let evStr = self.activeBiases.map { String(format: "%+.2f", $0) }.joined(separator: ",")
+                    StitchDebugLog.shared.logCapture(String(format: "Cap[LOCK] lens=%@ ISO=%.0f sh=%.1fms EV=[%@] fPos=%.2f",
+                        device.deviceType.rawValue, baseISO, shMs, evStr, device.lensPosition))
                 } else {
                     let minBias = device.minExposureTargetBias
                     let maxBias = device.maxExposureTargetBias
-                    let lowB = max(minBias, baseEV - 3.0)
+                    let lowB = max(minBias, baseEV - 2.0)
                     let midB = max(minBias, min(maxBias, baseEV))
                     let highB = min(maxBias, baseEV + 2.0)
+                    let shMs = CMTimeGetSeconds(device.exposureDuration) * 1000.0
+                    StitchDebugLog.shared.logCapture(String(format: "Cap[AUTO] lens=%@ ISO=%.0f sh=%.1fms EV=[%+.1f,%+.1f,%+.1f]",
+                        device.deviceType.rawValue, device.iso, shMs, lowB, midB, highB))
                     let biases: [Float] = (burstFrames >= 4 && maxBracket >= 4)
                         ? [lowB, midB, midB, highB]
                         : [lowB, midB, highB]

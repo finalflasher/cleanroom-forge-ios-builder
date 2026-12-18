@@ -366,6 +366,11 @@ bool runGyroStabilizedDetailStitch(
             progressBlock(pct, stage);
         }
     };
+    auto diag = [&](NSString *msg) {
+        if (progressBlock) {
+            progressBlock(-1.0, msg);
+        }
+    };
 
     const double workMegapix = 0.90;
     const double seamMegapix = (numImages > 24) ? 0.12 : 0.15;
@@ -411,6 +416,21 @@ bool runGyroStabilizedDetailStitch(
         cv::resize(srcImg, (*seamImgsPtr)[i], cv::Size(), seamScale, seamScale, cv::INTER_LINEAR_EXACT);
     });
     if (g_cancelStitch.load()) { outStatusCode = -99; return false; }
+    {
+        int minKP = INT_MAX, maxKP = 0;
+        long sumKP = 0;
+        for (int i = 0; i < numImages; i++) {
+            int k = (int)features[i].keypoints.size();
+            minKP = std::min(minKP, k);
+            maxKP = std::max(maxKP, k);
+            sumKP += k;
+        }
+        int avgKP = (numImages > 0) ? (int)(sumKP / numImages) : 0;
+        diag([NSString stringWithFormat:@"SIFT: frames=%d kp(min/avg/max)=%d/%d/%d work=%dx%d seam=%dx%d",
+              numImages, minKP, avgKP, maxKP,
+              features[0].img_size.width, features[0].img_size.height,
+              seamImgs[0].cols, seamImgs[0].rows]);
+    }
 
     // 2. Build Gyro-Guided N×N Neighbor Match Mask
     if (g_cancelStitch.load()) { outStatusCode = -99; return false; }
@@ -459,6 +479,7 @@ bool runGyroStabilizedDetailStitch(
     double expectedWorkFocal = 0.5 * workW / std::tan(avgHFov * 0.5);
 
     std::vector<cv::Mat> gyroCam2World(numImages);
+    int rawValidPairs = 0, gyroRejectedPairs = 0;
     if (hasValidGyros) {
         for (int i = 0; i < numImages; i++) {
             gyroCam2World[i] = gyroToCam2World(gyros[i]);
@@ -468,12 +489,14 @@ bool runGyroStabilizedDetailStitch(
         for (auto &m : pairwiseMatches) {
             if (m.src_img_idx < 0 || m.dst_img_idx < 0 || m.src_img_idx == m.dst_img_idx) continue;
             if (m.confidence <= 0.0 || m.H.empty()) continue;
+            if (m.src_img_idx < m.dst_img_idx) rawValidPairs++;
 
             cv::Mat R_gyro_rel = gyroCam2World[m.dst_img_idx].t() * gyroCam2World[m.src_img_idx];
             cv::Mat R_cv;
             if (homographyToRotation(m.H, expectedWorkFocal, 0.0, 0.0, R_cv)) {
                 double err3D = rotationGeodesicAngleRad(R_cv, R_gyro_rel);
                 if (err3D > maxDiscrepancy3DRad) {
+                    if (m.src_img_idx < m.dst_img_idx) gyroRejectedPairs++;
                     m.confidence = 0.0;
                     m.num_inliers = 0;
                     m.matches.clear();
@@ -491,6 +514,25 @@ bool runGyroStabilizedDetailStitch(
             features, pairwiseMatches,
             gyroCam2World, hasValidGyros, expectedWorkFocal
         );
+    }
+    {
+        int keptPairs = 0;
+        int loopInliers = 0;
+        double loopConf = 0.0;
+        for (const auto &m : pairwiseMatches) {
+            if (m.src_img_idx >= 0 && m.src_img_idx < m.dst_img_idx && m.confidence > 0.36) {
+                keptPairs++;
+            }
+            if ((m.src_img_idx == 0 && m.dst_img_idx == numImages - 1) ||
+                (m.src_img_idx == numImages - 1 && m.dst_img_idx == 0)) {
+                if (m.confidence > loopConf) {
+                    loopConf = m.confidence;
+                    loopInliers = m.num_inliers;
+                }
+            }
+        }
+        diag([NSString stringWithFormat:@"Match: raw=%d gyroRej=%d kept(>0.36)=%d visionIn=%zu loop(0<->%d)=%d(c=%.2f)",
+              rawValidPairs, gyroRejectedPairs, keptPairs, visionPairs.size(), numImages - 1, loopInliers, loopConf]);
     }
 
     // Precompute CoreMotion Gyro -> OpenCV 3D rotations BEFORE bundle adjustment for true Gyro-First solving!
@@ -586,12 +628,15 @@ bool runGyroStabilizedDetailStitch(
             }
         }
 
-        const double maxPoseDeviationRad = 9.0 * M_PI / 180.0;
+        // v14.2.1: Tighter 4.5-deg Gyro-Anchored Loop Lock prevents vertical 360° loop-closure drift steps!
+        const double maxPoseDeviationRad = 4.5 * M_PI / 180.0;
         usedFullImgs.reserve(numImages);
         usedSeamImgs.reserve(numImages);
         usedFullSizes.reserve(numImages);
         cameras.reserve(numImages);
 
+        double maxDevDeg = 0.0, sumDevDeg = 0.0;
+        int solvedUsedCount = 0, gyroFallbackCount = 0;
         for (int i = 0; i < numImages; i++) {
             usedFullImgs.push_back(fullImgs[i]);
             usedSeamImgs.push_back(seamImgs[i]);
@@ -611,9 +656,18 @@ bool runGyroStabilizedDetailStitch(
                 cv::Mat R64;
                 best.cameras[pos].R.convertTo(R64, CV_64F);
                 cv::Mat R_aligned = R_sift2cv * R64;
-                if (rotationGeodesicAngleRad(R_aligned, R_gyro_cv[i]) <= maxPoseDeviationRad) {
+                double devRad = rotationGeodesicAngleRad(R_aligned, R_gyro_cv[i]);
+                double devDeg = devRad * 180.0 / M_PI;
+                maxDevDeg = std::max(maxDevDeg, devDeg);
+                sumDevDeg += devDeg;
+                if (devRad <= maxPoseDeviationRad) {
                     finalR64 = R_aligned;
+                    solvedUsedCount++;
+                } else {
+                    gyroFallbackCount++;
                 }
+            } else {
+                gyroFallbackCount++;
             }
             finalR64.convertTo(cam.R, CV_32F);
             cameras.push_back(cam);
@@ -621,6 +675,7 @@ bool runGyroStabilizedDetailStitch(
 
         // v14.1.0: Gravity-Locked Auto-Horizon (locks global panorama equator strictly to Earth gravity
         // without altering any relative inter-frame SIFT/Vision rotations: R_i^T * R_j is invariant!)
+        double horizonLevelDeg = 0.0;
         cv::Vec3d sumWorldUp(0.0, 0.0, 0.0);
         for (int i = 0; i < numImages; i++) {
             cv::Mat camR64;
@@ -642,6 +697,7 @@ bool runGyroStabilizedDetailStitch(
             double cosA = clampDouble(uAvg.dot(targetUp), -1.0, 1.0);
             double angle = std::atan2(sinA, cosA);
             if (sinA > 1e-6 && angle <= 20.0 * M_PI / 180.0) {
+                horizonLevelDeg = angle * 180.0 / M_PI;
                 cv::Vec3d rotVec = (axis / sinA) * angle;
                 cv::Mat R_level64;
                 cv::Rodrigues(rotVec, R_level64);
@@ -652,6 +708,10 @@ bool runGyroStabilizedDetailStitch(
                 }
             }
         }
+        double avgDevDeg = (solvedUsedCount + gyroFallbackCount > 0) ? (sumDevDeg / std::max(1, (int)best.indices.size())) : 0.0;
+        diag([NSString stringWithFormat:@"Pose: solved=%d/%d gyroFallback=%d focal=%.1f->%.1f(x%.2f) gyroDev(avg/max)=%.2f/%.2f° horizon=%.2f°",
+              solvedUsedCount, numImages, gyroFallbackCount, expectedWorkFocal, warpedImageScale,
+              warpedImageScale / std::max(1.0, expectedWorkFocal), avgDevDeg, maxDevDeg, horizonLevelDeg]);
     } else {
         const std::vector<int> &indices = best.indices;
         cameras = std::move(best.cameras);
@@ -862,6 +922,21 @@ bool runGyroStabilizedDetailStitch(
         }
     } catch (...) {
         // Safely fall back to pure rigid spherical warp if APAP encounters any edge case
+    }
+
+    {
+        int apapActive = 0;
+        float apapMaxPx = 0.0f;
+        for (int u = 0; u < nUsed; u++) {
+            if (meshActive[u]) {
+                apapActive++;
+                double mxX = 0, mxY = 0;
+                cv::minMaxLoc(cv::abs(meshDxNorm[u]), nullptr, &mxX);
+                cv::minMaxLoc(cv::abs(meshDyNorm[u]), nullptr, &mxY);
+                apapMaxPx = std::max(apapMaxPx, (float)std::hypot(mxX * sizes[u].width, mxY * sizes[u].height));
+            }
+        }
+        diag([NSString stringWithFormat:@"APAP: active=%d/%d maxSeamDisp=%.2fpx", apapActive, nUsed, apapMaxPx]);
     }
 
     // 5. Smooth Global Gain Compensation + High-Res Center-Biased GraphCut Seam Finder (0.22 MP)
@@ -1157,6 +1232,19 @@ bool runGyroStabilizedDetailStitch(
     if (g_cancelStitch.load()) { outStatusCode = -99; return false; }
     // Clean Parallax-Aware Seam Cutting on true exposure+WB-matched APAP-aligned frames (zero synthetic halo corruption!):
     // GraphCut(COST_COLOR_GRAD) routes naturally AROUND parallax-mismatched fan blades & cove edges!
+    {
+        float wbMin = 1.0f, wbMax = 1.0f;
+        for (int i = 0; i < nUsed; i++) {
+            for (int c = 0; c < 3; c++) {
+                wbMin = std::min(wbMin, wbGains[i][c]);
+                wbMax = std::max(wbMax, wbGains[i][c]);
+            }
+        }
+        cv::Rect sr = cv::detail::resultRoi(corners, sizes);
+        diag([NSString stringWithFormat:@"Exposure/WB: wbRange=[%.2f..%.2f] seamRoi=%dx%d finder=%@",
+              wbMin, wbMax, sr.width, sr.height, (nUsed > 24) ? @"DP" : @"GraphCut"]);
+    }
+    double seamT0 = (double)cv::getTickCount();
     cv::Ptr<cv::detail::SeamFinder> seamFinder;
     if (nUsed > 24) {
         seamFinder = cv::makePtr<cv::detail::DpSeamFinder>(cv::detail::DpSeamFinder::COLOR_GRAD);
@@ -1164,6 +1252,8 @@ bool runGyroStabilizedDetailStitch(
         seamFinder = cv::makePtr<cv::detail::GraphCutSeamFinder>(cv::detail::GraphCutSeamFinderBase::COST_COLOR_GRAD);
     }
     seamFinder->find(imagesWarpedF, corners, masksWarped);
+    double seamMs = ((double)cv::getTickCount() - seamT0) * 1000.0 / cv::getTickFrequency();
+    diag([NSString stringWithFormat:@"SeamDone: %.0fms", seamMs]);
     if (g_cancelStitch.load()) { outStatusCode = -99; return false; }
 
     imagesWarped.clear();

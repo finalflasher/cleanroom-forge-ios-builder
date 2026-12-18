@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import UserNotifications
 import CoreLocation
+import ImageIO
 import simd
 
 enum SphereStitcher {
@@ -140,7 +141,8 @@ enum SphereStitcher {
             rgbaFrames.reserveCapacity(shots.count)
             gyroFloats.reserveCapacity(shots.count * 9)
 
-            for shot in shots {
+            var shotSummaryParts: [String] = []
+            for (idx, shot) in shots.enumerated() {
                 rgbaFrames.append(hdrBufferToRGBA8(shot.hdrBuffer))
                 widths.append(NSNumber(value: shot.hdrBuffer.width))
                 heights.append(NSNumber(value: shot.hdrBuffer.height))
@@ -152,7 +154,14 @@ enum SphereStitcher {
                     b.up.x, b.up.y, b.up.z,
                     b.forward.x, b.forward.y, b.forward.z
                 ])
+                let yawD = b.yaw * 180.0 / .pi
+                let pitchD = b.pitch * 180.0 / .pi
+                let rollD = b.roll * 180.0 / .pi
+                let fovD = shot.hFovRad * 180.0 / .pi
+                shotSummaryParts.append(String(format: "#%d(%dx%d y=%.0f° p=%.0f° r=%.0f° fov=%.0f°)",
+                    idx, shot.hdrBuffer.width, shot.hdrBuffer.height, yawD, pitchD, rollD, fovD))
             }
+            StitchDebugLog.shared.log("Shots: " + shotSummaryParts.joined(separator: " | "))
 
             let gyroData = gyroFloats.withUnsafeBufferPointer { Data(buffer: $0) }
 
@@ -197,6 +206,10 @@ enum SphereStitcher {
                 outRoiY: &roiY,
                 outStatusCode: &statusCode,
                 progressBlock: { pct, stage in
+                    if pct < 0 {
+                        StitchDebugLog.shared.log("OpenCV[DIAG]: \(stage)")
+                        return
+                    }
                     StitchDebugLog.shared.log("OpenCV \(Int(pct * 100))%: \(stage)")
                     let mapped = 0.08 + pct * 0.76
                     Task { @MainActor in
@@ -491,6 +504,38 @@ enum SphereStitcher {
                 StitchDebugLog.shared.finishRun(success: false, summary: "Cancelled before EDR export")
                 return nil
             }
+            // Sample stitched linear HDR distribution (every 64th pixel -> <3ms at 8K)
+            do {
+                let sampleStride = max(1, totalPixels / 65536)
+                var lums: [Float] = []
+                lums.reserveCapacity(totalPixels / sampleStride + 1)
+                var maxLin: Float = 0
+                var above1 = 0
+                var above2 = 0
+                var sampled = 0
+                var i = 0
+                while i < totalPixels {
+                    let o = i * 3
+                    let r = linearRGB[o], g = linearRGB[o + 1], b = linearRGB[o + 2]
+                    let pk = max(r, max(g, b))
+                    let lm = 0.2126 * r + 0.7152 * g + 0.0722 * b
+                    lums.append(lm)
+                    if pk > maxLin { maxLin = pk }
+                    if pk > 1.02 { above1 += 1 }
+                    if pk > 2.0 { above2 += 1 }
+                    sampled += 1
+                    i += sampleStride
+                }
+                lums.sort()
+                let p50 = lums.isEmpty ? 0 : lums[lums.count / 2]
+                let p99 = lums.isEmpty ? 0 : lums[min(lums.count - 1, (lums.count * 99) / 100)]
+                let pct1 = Double(above1) * 100.0 / Double(max(1, sampled))
+                let pct2 = Double(above2) * 100.0 / Double(max(1, sampled))
+                StitchDebugLog.shared.log(String(format: "StitchedHDR: isEDR=%@ p50=%.3f p99=%.3f maxLin=%.2f >1.0=%.2f%% >2.0=%.2f%% bounds=(%d..%d,%d..%d)",
+                    isEDR ? "true" : "false", p50, p99, maxLin, pct1, pct2,
+                    bounds.minX, bounds.maxX, bounds.minY, bounds.maxY))
+            }
+
             StitchDebugLog.shared.log("Encoding Apple EDR Gain Map & GPS (\(outW)×\(outH))")
             await MainActor.run { progress(0.94, "Encoding Apple EDR Gain Map & GPS…") }
             var finalHDR: HDRBuffer? = HDRBuffer(width: outW, height: outH, rgb: linearRGB, isEDR: isEDR)
@@ -501,6 +546,20 @@ enum SphereStitcher {
                 lastErrorMessage = "Failed to encode Apple EDR Gain Map."
                 StitchDebugLog.shared.finishRun(success: false, summary: "EDR Gain Map encoding failed")
                 return nil
+            }
+            // Live-verify ISO HDR Gain Map presence inside exported JPEG bytes
+            do {
+                var hasGainMap = false
+                if let src = CGImageSourceCreateWithData(bundle.gainMapJPEG as CFData, nil),
+                   CGImageSourceCopyAuxiliaryDataInfoAtIndex(src, 0, kCGImageAuxiliaryDataTypeHDRGainMap) != nil {
+                    hasGainMap = true
+                }
+                let kb = Double(bundle.gainMapJPEG.count) / 1024.0
+                let edrBpc = bundle.edr.cgImage?.bitsPerComponent ?? 0
+                let edrCS = (bundle.edr.cgImage?.colorSpace?.name as String?) ?? "?"
+                StitchDebugLog.shared.log(String(format: "ExportHDR: jpeg=%.0fKB hasGainMap=%@ edrPreview=%dx%d(bpc=%d,%@)",
+                    kb, hasGainMap ? "YES" : "NO",
+                    bundle.edr.cgImage?.width ?? 0, bundle.edr.cgImage?.height ?? 0, edrBpc, edrCS))
             }
             // Drop massive 402MB–1.6GB linear float buffer immediately after export unless needed for partial-sphere flat crop
             if enableAutoCap || outW > 8192 {

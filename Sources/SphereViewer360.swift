@@ -3,6 +3,7 @@ import SwiftUI
 import SceneKit
 import CoreMotion
 import QuartzCore
+import Metal
 
 struct SphereViewer360Sheet: View {
     let edrImage: UIImage
@@ -469,7 +470,31 @@ private enum SphereTransformEngine {
     }
 }
 
-/// True EDR Flat HDR viewer with pinch-to-zoom & pan using SwiftUI .allowedDynamicRange(.high)!
+/// True EDR UIImageView wrapper guaranteeing iOS 17+ preferredImageDynamicRange = .high for >1.0 XDR highlights
+private struct FlatHDRImageView: UIViewRepresentable {
+    let image: UIImage
+
+    func makeUIView(context: Context) -> UIImageView {
+        let iv = UIImageView(image: image)
+        iv.contentMode = .scaleAspectFit
+        iv.backgroundColor = .clear
+        if #available(iOS 17.0, *) {
+            iv.preferredImageDynamicRange = .high
+        }
+        return iv
+    }
+
+    func updateUIView(_ uiView: UIImageView, context: Context) {
+        if uiView.image !== image {
+            uiView.image = image
+        }
+        if #available(iOS 17.0, *) {
+            uiView.preferredImageDynamicRange = .high
+        }
+    }
+}
+
+/// True EDR Flat HDR viewer with pinch-to-zoom & pan using UIImageView.preferredImageDynamicRange = .high!
 private struct ZoomableFlatHDRView: View {
     let image: UIImage
     @State private var scale: CGFloat = 1.0
@@ -479,10 +504,7 @@ private struct ZoomableFlatHDRView: View {
 
     var body: some View {
         GeometryReader { geo in
-            Image(uiImage: image)
-                .resizable()
-                .allowedDynamicRange(.high)
-                .scaledToFit()
+            FlatHDRImageView(image: image)
                 .frame(width: geo.size.width, height: geo.size.height)
                 .scaleEffect(scale)
                 .offset(offset)
@@ -535,18 +557,62 @@ struct SceneKitSphereView: UIViewRepresentable {
         scnView.backgroundColor = .black
         scnView.antialiasingMode = .multisampling4X
 
+        var layerCSName = "default"
         if let metalLayer = scnView.layer as? CAMetalLayer {
             metalLayer.wantsExtendedDynamicRangeContent = true
             metalLayer.pixelFormat = .rgba16Float
+            if let extP3 = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3) {
+                metalLayer.colorspace = extP3
+                layerCSName = "extendedLinearDisplayP3"
+            }
         }
 
         let scene = SCNScene()
         scnView.scene = scene
 
+        // v14.2.1: Upload true 16-bit float RGBA16Float MTLTexture directly from extendedLinearP3 CGImage
+        // so real >1.0..6.0 XDR highlights reach the iPhone XDR display without SceneKit clamping to 1.0 SDR!
+        var uploadedMTLTex: MTLTexture? = nil
+        if let device = scnView.device,
+           let cg = image.cgImage,
+           cg.bitsPerComponent == 16,
+           cg.bitsPerPixel == 64,
+           cg.bitmapInfo.contains(.floatComponents),
+           let rawCF = cg.dataProvider?.data {
+            let desc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .rgba16Float,
+                width: cg.width,
+                height: cg.height,
+                mipmapped: false
+            )
+            desc.usage = [.shaderRead]
+            desc.storageMode = .shared
+            if let tex = device.makeTexture(descriptor: desc),
+               let ptr = CFDataGetBytePtr(rawCF) {
+                tex.replace(
+                    region: MTLRegionMake2D(0, 0, cg.width, cg.height),
+                    mipmapLevel: 0,
+                    withBytes: ptr,
+                    bytesPerRow: cg.bytesPerRow
+                )
+                uploadedMTLTex = tex
+            }
+        }
+
+        let scr = UIScreen.main
+        if let tex = uploadedMTLTex {
+            StitchDebugLog.shared.log(String(format: "Viewer360: tex=MTL_RGBA16F(%dx%d) layerCS=%@ camWantsHDR=false screenEDR=%.2fx/%.2fx",
+                tex.width, tex.height, layerCSName, scr.currentEDRHeadroom, scr.potentialEDRHeadroom))
+        } else {
+            let bpc = image.cgImage?.bitsPerComponent ?? 0
+            StitchDebugLog.shared.log(String(format: "Viewer360: tex=UIImage(bpc=%d) layerCS=%@ camWantsHDR=false screenEDR=%.2fx/%.2fx",
+                bpc, layerCSName, scr.currentEDRHeadroom, scr.potentialEDRHeadroom))
+        }
+
         let sphere = SCNSphere(radius: 10.0)
         sphere.segmentCount = 96
         let mat = SCNMaterial()
-        mat.diffuse.contents = image
+        mat.diffuse.contents = uploadedMTLTex ?? image
         mat.isDoubleSided = true
         mat.cullMode = .front
         mat.lightingModel = .constant
@@ -562,7 +628,9 @@ struct SceneKitSphereView: UIViewRepresentable {
         cam.fieldOfView = 75
         cam.zNear = 0.1
         cam.zFar = 50
-        cam.wantsHDR = true
+        // CRITICAL: cam.wantsHDR = false disables SceneKit's SDR filmic tonemapper so >1.0 linear floats
+        // pass straight through the extendedLinearDisplayP3 rgba16Float CAMetalLayer to the XDR screen!
+        cam.wantsHDR = false
         cam.wantsExposureAdaptation = false
         cameraNode.camera = cam
         cameraNode.position = SCNVector3(0, 0, 0)

@@ -1,5 +1,7 @@
 // v12.5.0 build 33
 import Foundation
+import Darwin
+import os
 import CoreMotion
 import simd
 import UIKit
@@ -944,12 +946,13 @@ struct RawCaptureSession: Codable, Identifiable, Equatable {
 }
 
 
-// MARK: - In-App Stitch Debug Logger (Live + Disk-Persisted, 1-Tap Copy in Settings)
+// MARK: - In-App Stitch Debug Logger (Full Device, Camera, HDR, OpenCV & EDR Telemetry)
 final class StitchDebugLog {
     static let shared = StitchDebugLog()
 
     private let lock = NSLock()
     private var entries: [String] = []
+    private var captureEvents: [String] = []
     private var lastRunLog: String = "No stitch run recorded yet."
 
     private var logFileURL: URL {
@@ -970,12 +973,104 @@ final class StitchDebugLog {
         try? text.write(to: logFileURL, atomically: true, encoding: .utf8)
     }
 
+    static func deviceModelIdentifier() -> String {
+        var sys = utsname()
+        uname(&sys)
+        return withUnsafePointer(to: &sys.machine) {
+            $0.withMemoryRebound(to: CChar.self, capacity: 1) { String(cString: $0) }
+        }
+    }
+
+    static func collectDeviceSnapshot() -> [String] {
+        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let bld = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+        let model = deviceModelIdentifier()
+        let pi = ProcessInfo.processInfo
+        let cores = pi.activeProcessorCount
+        let physGB = Double(pi.physicalMemory) / (1024.0 * 1024.0 * 1024.0)
+        let availMB = Double(os_proc_available_memory()) / (1024.0 * 1024.0)
+        let thermal: String
+        switch pi.thermalState {
+        case .nominal: thermal = "nominal"
+        case .fair: thermal = "fair"
+        case .serious: thermal = "serious"
+        case .critical: thermal = "critical"
+        @unknown default: thermal = "unknown"
+        }
+        let lowPower = pi.isLowPowerModeEnabled ? "ON" : "OFF"
+        var freeDiskGB = -1.0
+        if let vals = try? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+            .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
+           let cap = vals.volumeAvailableCapacityForImportantUsage {
+            freeDiskGB = Double(cap) / (1024.0 * 1024.0 * 1024.0)
+        }
+        var iosVer = "?"
+        var battStr = "?"
+        var edrStr = "?"
+        var brightStr = "?"
+        let gatherUI = {
+            let dev = UIDevice.current
+            iosVer = dev.systemVersion
+            let prevMon = dev.isBatteryMonitoringEnabled
+            dev.isBatteryMonitoringEnabled = true
+            let lvl = dev.batteryLevel
+            let st: String
+            switch dev.batteryState {
+            case .charging: st = "chg"
+            case .full: st = "full"
+            case .unplugged: st = "bat"
+            default: st = "?"
+            }
+            battStr = lvl >= 0 ? String(format: "%.0f%%(%@)", lvl * 100, st) : "?"
+            if !prevMon { dev.isBatteryMonitoringEnabled = false }
+            let scr = UIScreen.main
+            edrStr = String(format: "cur=%.2fx/pot=%.2fx", scr.currentEDRHeadroom, scr.potentialEDRHeadroom)
+            brightStr = String(format: "%.0f%%", scr.brightness * 100)
+        }
+        if Thread.isMainThread {
+            gatherUI()
+        } else {
+            DispatchQueue.main.sync(execute: gatherUI)
+        }
+        let s = AppSettings.shared
+        return [
+            String(format: "Device: %@ | iOS %@ | App v%@ (b%@) | Cores: %d | RAM: %.1fGB (avail %.0fMB) | Disk: %.1fGB",
+                   model, iosVer, ver, bld, cores, physGB, availMB, freeDiskGB),
+            "Env: thermal=\(thermal) | LPM=\(lowPower) | batt=\(battStr) | bright=\(brightStr) | screenEDR=\(edrStr)",
+            "Settings: HDR=\(s.enableHDR) | detail=\(s.captureDetailModeRaw) | night=\(s.adaptiveNightFusion) | brain=\(s.cameraBrainModeRaw) | autoCap=\(s.autoCapPoles) | GPS=\(s.tagGPSLocation) | BG=\(s.backgroundProcessing)"
+        ]
+    }
+
+    func logCapture(_ message: String) {
+        lock.lock()
+        let ts = String(format: "%.1fs", Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 10000))
+        captureEvents.append("[\(ts)] \(message)")
+        if captureEvents.count > 64 {
+            captureEvents.removeFirst(captureEvents.count - 64)
+        }
+        lock.unlock()
+    }
+
+    func clearCaptureEvents() {
+        lock.lock()
+        captureEvents.removeAll(keepingCapacity: true)
+        lock.unlock()
+    }
+
     func beginRun(engine: StitchingEngine, frameCount: Int, width: Int, height: Int, density: SphereTargetDensity) {
+        let deviceLines = Self.collectDeviceSnapshot()
         lock.lock()
         entries.removeAll(keepingCapacity: true)
         let ts = ISO8601DateFormatter().string(from: Date())
         entries.append("=== Orbis Stitch Log (\(ts)) ===")
+        entries.append(contentsOf: deviceLines)
         entries.append("Engine: \(engine.title) | Frames: \(frameCount) | Target: \(width)×\(height) | Dots: \(density.title)")
+        if !captureEvents.isEmpty {
+            entries.append("--- Capture & Bracket Telemetry (\(captureEvents.count) events) ---")
+            entries.append(contentsOf: captureEvents)
+            entries.append("--- Stitch Pipeline ---")
+            captureEvents.removeAll(keepingCapacity: true)
+        }
         persistLocked()
         lock.unlock()
     }
@@ -989,7 +1084,11 @@ final class StitchDebugLog {
     }
 
     func finishRun(success: Bool, summary: String) {
+        let availMB = Double(os_proc_available_memory()) / (1024.0 * 1024.0)
+        let thermal = ProcessInfo.processInfo.thermalState
+        let thStr = (thermal == .nominal ? "nominal" : thermal == .fair ? "fair" : thermal == .serious ? "serious" : "critical")
         lock.lock()
+        entries.append(String(format: "EndState: availRAM=%.0fMB | thermal=%@", availMB, thStr))
         entries.append("Result: \(success ? "SUCCESS" : "FAILED") — \(summary)")
         persistLocked()
         lock.unlock()

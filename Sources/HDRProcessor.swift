@@ -329,10 +329,21 @@ enum HDRProcessor {
             }
         }
 
+        // Precompute 0 EV base pixel peak map so -2 EV highlight recovery is strictly gated on 0 EV clipping
+        // (guarantees overlapping weights in [0.68..0.96] -> mathematically ZERO grey holes / dead zones around lamps!)
+        var basePeakMap = [Float](repeating: 0, count: count)
+        baseBuf.rgb.withUnsafeBufferPointer { bsrc in
+            for i in 0..<count {
+                let o = i * 3
+                basePeakMap[i] = max(bsrc[o], max(bsrc[o + 1], bsrc[o + 2]))
+            }
+        }
+
         var sumR = [Float](repeating: 0, count: count)
         var sumG = [Float](repeating: 0, count: count)
         var sumB = [Float](repeating: 0, count: count)
         var sumW = [Float](repeating: 0, count: count)
+        var darkActiveCount = 0
 
         for (idx, entry) in decoded.enumerated() {
             let curBuf = alignedBuffers[idx]
@@ -341,47 +352,63 @@ enum HDRProcessor {
             let g = scalarGains[idx]
 
             curBuf.rgb.withUnsafeBufferPointer { src in
-                for i in 0..<count {
-                    let o = i * 3
-                    let r = src[o]
-                    let gg = src[o + 1]
-                    let b = src[o + 2]
-                    let lum = 0.2126 * r + 0.7152 * gg + 0.0722 * b
-                    let peak = max(r, max(gg, b))
+                basePeakMap.withUnsafeBufferPointer { bp in
+                    for i in 0..<count {
+                        let o = i * 3
+                        let r = src[o]
+                        let gg = src[o + 1]
+                        let b = src[o + 2]
+                        let peak = max(r, max(gg, b))
+                        let basePeak = bp[i]
 
-                    // C1-smooth channel-max weighting: zero -2EV dark sensor noise in black TVs, zero bulb halos!
-                    let wHat: Float
-                    if ev < -0.5 {
-                        // Dark (-2 EV) shot: 0 weight in deep shadows (<0.06) so dark TV screens stay 100% clean
-                        wHat = smoothstep(0.06, 0.30, peak)
-                    } else if ev > 0.5 {
-                        // Bright (+2 EV) shot: strong in shadows, smoothly fades to 0 before any channel clips
-                        let fade = 1.0 - smoothstep(0.48, 0.84, peak)
-                        wHat = 0.0005 + 0.92 * fade
-                    } else {
-                        // Base (0 EV) shot: smooth midtone/shadow anchor
-                        let midDiff = (lum - 0.38) / 0.44
-                        let gauss = 0.25 + 0.85 * expf(-midDiff * midDiff)
-                        // Hand off smoothly to -3 EV highlight bracket before 0 EV clips
-                        let highlightRoll = 1.0 - smoothstep(0.60, 0.90, peak)
-                        wHat = 0.001 + gauss * highlightRoll
+                        let wHat: Float
+                        if ev < -0.5 {
+                            // Dark (-2 EV) shot: activates ONLY where 0 EV is bright/clipping (basePeak > 0.68)
+                            let gate = smoothstep(0.68, 0.92, basePeak)
+                            let darkValid = smoothstep(0.08, 0.24, peak)
+                            wHat = gate * darkValid * 1.6
+                            if wHat > 0.15 { darkActiveCount += 1 }
+                        } else if ev > 0.5 {
+                            // Bright (+2 EV) shot: clean shadow lift where 0 EV is dark (basePeak < 0.42)
+                            let shadowGate = 1.0 - smoothstep(0.14, 0.42, basePeak)
+                            let notClipped = 1.0 - smoothstep(0.55, 0.85, peak)
+                            wHat = 0.0005 + 0.90 * shadowGate * notClipped
+                        } else {
+                            // Base (0 EV) shot: rock-solid anchor everywhere; smoothly hands off to -2 EV only at [0.78..0.97]
+                            let highlightRoll = 1.0 - 0.96 * smoothstep(0.78, 0.97, basePeak)
+                            wHat = 0.04 + 0.96 * highlightRoll
+                        }
+
+                        sumR[i] += (r * g) * wHat
+                        sumG[i] += (gg * g) * wHat
+                        sumB[i] += (b * g) * wHat
+                        sumW[i] += wHat
                     }
-
-                    sumR[i] += (r * g) * wHat
-                    sumG[i] += (gg * g) * wHat
-                    sumB[i] += (b * g) * wHat
-                    sumW[i] += wHat
                 }
             }
         }
 
         var merged = [Float](repeating: 0, count: count * 3)
+        var maxLin: Float = 0
+        var aboveOneCount = 0
         for i in 0..<count {
             let invW = 1.0 / max(0.0001, sumW[i])
-            merged[i * 3]     = min(8.0, max(0.0, sumR[i] * invW))
-            merged[i * 3 + 1] = min(8.0, max(0.0, sumG[i] * invW))
-            merged[i * 3 + 2] = min(8.0, max(0.0, sumB[i] * invW))
+            let mr = min(6.0, max(0.0, sumR[i] * invW))
+            let mg = min(6.0, max(0.0, sumG[i] * invW))
+            let mb = min(6.0, max(0.0, sumB[i] * invW))
+            merged[i * 3]     = mr
+            merged[i * 3 + 1] = mg
+            merged[i * 3 + 2] = mb
+            let pk = max(mr, max(mg, mb))
+            if pk > maxLin { maxLin = pk }
+            if pk > 1.02 { aboveOneCount += 1 }
         }
+
+        let gainStr = scalarGains.map { String(format: "%.2f", $0) }.joined(separator: ",")
+        let pctHDR = Double(aboveOneCount) * 100.0 / Double(max(1, count))
+        let pctDark = Double(darkActiveCount) * 100.0 / Double(max(1, count))
+        StitchDebugLog.shared.logCapture(String(format: "HDRMerge: gains=[%@] maxLin=%.2f >1.0=%.2f%% darkRec=%.2f%%",
+            gainStr, maxLin, pctHDR, pctDark))
 
         return HDRBuffer(width: w, height: h, rgb: merged, isEDR: true)
     }
@@ -453,12 +480,12 @@ enum HDRProcessor {
                                     contrastGain = (lum * 0.60 + shadowAnchor * 0.40) / lum
                                 }
 
-                                let hr = min(8.0, r0 * contrastGain)
-                                let hg = min(8.0, g0 * contrastGain)
-                                let hb = min(8.0, b0 * contrastGain)
+                                let hr = min(6.0, r0 * contrastGain)
+                                let hg = min(6.0, g0 * contrastGain)
+                                let hb = min(6.0, b0 * contrastGain)
                                 let hLum = 0.2126 * hr + 0.7152 * hg + 0.0722 * hb
 
-                                // True physical high-nit HDR output (>1.0..8.0 linear Extended P3 -> Apple Gain Map)
+                                // True physical high-nit HDR output (>1.0..6.0 linear Extended P3 -> Apple Gain Map & Metal EDR)
                                 if let hp = hdrPtr {
                                     hp[d]     = Float16(hr)
                                     hp[d + 1] = Float16(hg)
@@ -466,10 +493,10 @@ enum HDRProcessor {
                                     hp[d + 3] = Float16(1.0)
                                 }
 
-                                // C1-smooth Reinhard-Filmic SDR highlight compression (knee = 0.55, headroom = 0.43 -> [0..0.96])
-                                if hLum > 0.55 {
-                                    let excess = hLum - 0.55
-                                    let mappedLum = 0.55 + 0.43 * (excess / (excess + 0.43))
+                                // C1-smooth Reinhard-Filmic SDR highlight compression (knee = 0.60, headroom = 0.38 -> [0..0.96])
+                                if hLum > 0.60 {
+                                    let excess = hLum - 0.60
+                                    let mappedLum = 0.60 + 0.38 * (excess / (excess + 0.38))
                                     let scale = mappedLum / max(0.0001, hLum)
                                     var sr = hr * scale
                                     var sg = hg * scale
@@ -614,7 +641,9 @@ enum HDRProcessor {
                 let previewHDRCI = (previewScale < 1.0)
                     ? hdrCI.transformed(by: CGAffineTransform(scaleX: previewScale, y: previewScale))
                     : hdrCI
-                let edrCG = ctx.createCGImage(previewHDRCI, from: previewRect, format: .RGB10, colorSpace: hlg2100) ?? sdrCG
+                // v14.2.1: True 16-bit float Extended Linear Display P3 CGImage preserves real >1.0..6.0 XDR radiance
+                // for BOTH SceneKit Metal RGBA16Float texture upload and Flat HDR UIImageView(.high)!
+                let edrCG = ctx.createCGImage(previewHDRCI, from: previewRect, format: .RGBAh, colorSpace: extendedLinearP3) ?? sdrCG
                 edrUI = UIImage(cgImage: edrCG)
             } else {
                 edrUI = sdrUI
