@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "13.3.0",
+          "buildVersion": "41",
+          "date": "2026-12-18T07:52:58Z",
+          "localizedDescription": "\u2022 Pause Camera & Haptics in Gallery/Sheets: Stops rear camera preview and dot-alignment vibration whenever Gallery, Settings, Stitch Queue, or 360\u00b0 Viewer is open.\n\u2022 Clean Dark Reflections: GainCompensator(2) + 4-band MultiBandBlender + non-negative clamp eliminates dark/warm blotches on glossy TV screens.\n\u2022 Stronger Partition Alignment: Boosted Edge-Barrier (0.55) & \u00b126px stiff 4\u00d74 APAP mesh keeps close indoor pillars & shelves crisp.\n\u2022 Streak-Free Auto-Cap & Fast Startup: 5\u00d7 wider circular pole blur + 24px feathering removes floor streaks, and parallel raw-session saving cuts 2% buffering wait.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.3.0/Orbis.ipa",
+          "size": 4236324,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "13.2.0",
           "buildVersion": "40",
           "date": "2026-12-18T07:27:14Z",
@@ -308,14 +317,24 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "13.2.0",
-      "versionDate": "2026-12-18T07:27:14Z",
-      "versionDescription": "\u2022 True Hardware-Locked HDR 3\u00d7 Brackets: Fixed AVFoundation auto-bracket re-metering when Light Lock is ON \u2014 now locks Shot #1's exact shutter speed & ISO across every dot (including Night Burst).\n\u2022 2-Pass R/G/B ChannelsCompensator(2): Matches both brightness and color tint across seams without blocky patches.\n\u2022 5-Band MultiBandBlender: Deeper Laplacian pyramid feathering for seamless transitions on flat walls and glossy tiles.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.2.0/Orbis.ipa",
-      "size": 4236972
+      "version": "13.3.0",
+      "versionDate": "2026-12-18T07:52:58Z",
+      "versionDescription": "\u2022 Pause Camera & Haptics in Gallery/Sheets: Stops rear camera preview and dot-alignment vibration whenever Gallery, Settings, Stitch Queue, or 360\u00b0 Viewer is open.\n\u2022 Clean Dark Reflections: GainCompensator(2) + 4-band MultiBandBlender + non-negative clamp eliminates dark/warm blotches on glossy TV screens.\n\u2022 Stronger Partition Alignment: Boosted Edge-Barrier (0.55) & \u00b126px stiff 4\u00d74 APAP mesh keeps close indoor pillars & shelves crisp.\n\u2022 Streak-Free Auto-Cap & Fast Startup: 5\u00d7 wider circular pole blur + 24px feathering removes floor streaks, and parallel raw-session saving cuts 2% buffering wait.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.3.0/Orbis.ipa",
+      "size": 4236324
     }
   ],
   "news": [
+    {
+      "title": "Orbis v13.3.0 \u2014 Zero Background Vibration & Cleaner Reflections",
+      "identifier": "orbis-v13-3-0",
+      "caption": "Pauses camera & haptics in Gallery/Viewer, fixes dark TV reflection blotches, removes floor streaks & speeds up stitch startup.",
+      "date": "2026-12-18T07:52:58Z",
+      "tintColor": "#3A3A3C",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v13.2.0 \u2014 True Locked HDR 3\u00d7 & Seamless Lighting",
       "identifier": "orbis-v13-2-0",
