@@ -26,6 +26,8 @@ static std::atomic<bool> g_cancelStitch{false};
 #endif
 
 #import "OpenCVStitchBridge.h"
+#import <Vision/Vision.h>
+#import <CoreGraphics/CoreGraphics.h>
 
 namespace {
 
@@ -777,17 +779,17 @@ bool runGyroStabilizedDetailStitch(
                 for (int x = 0; x < kGridN; x++) {
                     float w = accW[u].at<float>(y, x);
                     if (w > 0.5f) {
-                        // Stronger Tikhonov damping (w + 4.0) keeps straight ceiling coves & door frames laser-straight
-                        dxM.at<float>(y, x) = accDx[u].at<float>(y, x) / (w + 4.0f);
-                        dyM.at<float>(y, x) = accDy[u].at<float>(y, x) / (w + 4.0f);
+                        // Balanced Tikhonov damping (w + 1.5) closes real 8-15px vertical steps while keeping lines straight
+                        dxM.at<float>(y, x) = accDx[u].at<float>(y, x) / (w + 1.5f);
+                        dyM.at<float>(y, x) = accDy[u].at<float>(y, x) / (w + 1.5f);
                         anyData = true;
                     }
                 }
             }
             if (!anyData) continue;
 
-            // 6 passes of stiff Laplacian smoothing guarantees C1 smoothness & ZERO kinks/bends on straight lines!
-            for (int iter = 0; iter < 6; iter++) {
+            // 3 passes of C1 Laplacian smoothing: preserves straight coves/doors without over-damping real alignment
+            for (int iter = 0; iter < 3; iter++) {
                 cv::Mat nx = dxM.clone(), ny = dyM.clone();
                 for (int y = 0; y < kGridN; y++) {
                     for (int x = 0; x < kGridN; x++) {
@@ -802,7 +804,7 @@ bool runGyroStabilizedDetailStitch(
                             }
                         }
                         if (cnt > 0) {
-                            float selfW = (accW[u].at<float>(y, x) > 0.5f) ? 0.45f : 0.10f;
+                            float selfW = (accW[u].at<float>(y, x) > 0.5f) ? 0.55f : 0.15f;
                             nx.at<float>(y, x) = selfW * dxM.at<float>(y, x) + (1.0f - selfW) * (sx / cnt);
                             ny.at<float>(y, x) = selfW * dyM.at<float>(y, x) + (1.0f - selfW) * (sy / cnt);
                         }
@@ -918,11 +920,11 @@ bool runGyroStabilizedDetailStitch(
                 float rG = (float)(sumRef[i][1] / sumSelf[i][1]);
                 float rR = (float)(sumRef[i][2] / sumSelf[i][2]);
                 float meanR = std::max(0.5f, (rB + rG + rR) / 3.0f);
-                // Pure chroma/WB balance normalized to luminance, clamped strictly to [0.92, 1.08]
+                // Pure chroma/WB balance normalized to luminance, clamped to [0.86, 1.14] for mixed warm/cool room lighting
                 wbGains[i] = cv::Vec3f(
-                    std::max(0.92f, std::min(1.08f, rB / meanR)),
-                    std::max(0.92f, std::min(1.08f, rG / meanR)),
-                    std::max(0.92f, std::min(1.08f, rR / meanR))
+                    std::max(0.86f, std::min(1.14f, rB / meanR)),
+                    std::max(0.86f, std::min(1.14f, rG / meanR)),
+                    std::max(0.86f, std::min(1.14f, rR / meanR))
                 );
             }
         }
@@ -959,11 +961,94 @@ bool runGyroStabilizedDetailStitch(
                     covCount(r) += one16;
                 }
             }
-            int trimPx = std::max(2, std::min(10, (int)std::round(std::min(seamImgs[0].cols, seamImgs[0].rows) * 0.03)));
+            // 4c. Apple Vision Human Protection: detect edge-clipped people so GraphCut never slices a person in half
+            std::vector<cv::Mat> edgeHumanWarped(nUsed);
+            @autoreleasepool {
+                for (int i = 0; i < nUsed; i++) {
+                    if (g_cancelStitch.load()) break;
+                    const cv::Mat &srcBgr = usedSeamImgs[i];
+                    if (srcBgr.empty() || srcBgr.cols < 32 || srcBgr.rows < 32) continue;
+                    cv::Mat srcRgba;
+                    cv::cvtColor(srcBgr, srcRgba, cv::COLOR_BGR2RGBA);
+                    if (!srcRgba.isContinuous()) srcRgba = srcRgba.clone();
+                    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+                    CGContextRef ctx = CGBitmapContextCreate(
+                        srcRgba.data, (size_t)srcRgba.cols, (size_t)srcRgba.rows, 8, (size_t)srcRgba.step,
+                        cs, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big
+                    );
+                    CGImageRef cgImg = ctx ? CGBitmapContextCreateImage(ctx) : nullptr;
+                    if (ctx) CGContextRelease(ctx);
+                    if (cs) CGColorSpaceRelease(cs);
+                    if (!cgImg) continue;
+
+                    VNDetectHumanRectanglesRequest *req = [[VNDetectHumanRectanglesRequest alloc] init];
+                    req.upperBodyOnly = NO;
+                    VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:cgImg options:@{}];
+                    NSError *vnErr = nil;
+                    [handler performRequests:@[req] error:&vnErr];
+                    CGImageRelease(cgImg);
+
+                    if (!vnErr && req.results.count > 0) {
+                        cv::Mat hMask = cv::Mat::zeros(srcBgr.size(), CV_8U);
+                        bool hasEdgeHuman = false;
+                        for (VNHumanObservation *obs in req.results) {
+                            if (obs.confidence < 0.55f) continue;
+                            CGRect bb = obs.boundingBox;
+                            bool nearEdge = (bb.origin.x < 0.16 || (bb.origin.x + bb.size.width) > 0.84 ||
+                                             bb.origin.y < 0.08 || (bb.origin.y + bb.size.height) > 0.92);
+                            if (!nearEdge) continue;
+                            float padX = 0.04f, padY = 0.04f;
+                            int x0 = std::max(0, (int)std::floor((bb.origin.x - padX) * srcBgr.cols));
+                            int x1 = std::min(srcBgr.cols, (int)std::ceil((bb.origin.x + bb.size.width + padX) * srcBgr.cols));
+                            int y0 = std::max(0, (int)std::floor((1.0 - (bb.origin.y + bb.size.height) - padY) * srcBgr.rows));
+                            int y1 = std::min(srcBgr.rows, (int)std::ceil((1.0 - bb.origin.y + padY) * srcBgr.rows));
+                            if (x1 > x0 && y1 > y0) {
+                                cv::rectangle(hMask, cv::Rect(x0, y0, x1 - x0, y1 - y0), cv::Scalar(255), cv::FILLED);
+                                hasEdgeHuman = true;
+                            }
+                        }
+                        if (hasEdgeHuman) {
+                            cv::Mat_<float> K;
+                            cameras[i].K().convertTo(K, CV_32F);
+                            K(0, 0) *= seamWorkAspect; K(0, 2) *= seamWorkAspect;
+                            K(1, 1) *= seamWorkAspect; K(1, 2) *= seamWorkAspect;
+                            cv::Mat hWarped;
+                            warper->warp(hMask, K, cameras[i].R, cv::INTER_NEAREST, cv::BORDER_CONSTANT, hWarped);
+                            if (meshActive[i] && !hWarped.empty() && hWarped.size() == origMasks[i].size()) {
+                                cv::Mat sDx, sDy;
+                                cv::resize(meshDxNorm[i], sDx, hWarped.size(), 0, 0, cv::INTER_LINEAR);
+                                cv::resize(meshDyNorm[i], sDy, hWarped.size(), 0, 0, cv::INTER_LINEAR);
+                                cv::Mat sMapX(hWarped.size(), CV_32F), sMapY(hWarped.size(), CV_32F);
+                                float wF = (float)hWarped.cols, hF = (float)hWarped.rows;
+                                for (int y = 0; y < hWarped.rows; y++) {
+                                    float *mx = sMapX.ptr<float>(y), *my = sMapY.ptr<float>(y);
+                                    const float *dxp = sDx.ptr<float>(y), *dyp = sDy.ptr<float>(y);
+                                    for (int x = 0; x < hWarped.cols; x++) {
+                                        mx[x] = (float)x - dxp[x] * wF;
+                                        my[x] = (float)y - dyp[x] * hF;
+                                    }
+                                }
+                                cv::Mat hRemap;
+                                cv::remap(hWarped, hRemap, sMapX, sMapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, cv::Scalar(0));
+                                hWarped = hRemap;
+                            }
+                            if (!hWarped.empty() && hWarped.size() == origMasks[i].size()) {
+                                edgeHumanWarped[i] = hWarped;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 10% overlap-safe rim trim pushes seams away from distorted 0.5x ultra-wide borders (zero holes via covCount)
+            int trimPx = std::max(4, std::min(48, (int)std::round(std::min(seamImgs[0].cols, seamImgs[0].rows) * 0.10)));
             cv::Mat trimKernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(trimPx * 2 + 1, trimPx * 2 + 1));
             for (int i = 0; i < nUsed; i++) {
                 cv::Mat eroded;
                 cv::erode(origMasks[i], eroded, trimKernel);
+                if (!edgeHumanWarped[i].empty() && edgeHumanWarped[i].size() == eroded.size()) {
+                    eroded.setTo(0, edgeHumanWarped[i] > 0);
+                }
                 cv::Point rel = corners[i] - seamRoi.tl();
                 cv::Rect r = cv::Rect(rel.x, rel.y, origMasks[i].cols, origMasks[i].rows) & cv::Rect(0, 0, covCount.cols, covCount.rows);
                 if (r.width > 0 && r.height > 0) {
