@@ -238,7 +238,8 @@ BundleAttemptResult tryBundleAdjustPass(
     std::vector<cv::detail::ImageFeatures> featuresCopy,
     std::vector<cv::detail::MatchesInfo> matchesCopy,
     double confThresh,
-    double expectedWorkFocal
+    double expectedWorkFocal,
+    const std::vector<cv::Mat> *gyroInitR = nullptr
 ) {
     BundleAttemptResult res;
     res.indices = cv::detail::leaveBiggestComponent(featuresCopy, matchesCopy, (float)confThresh);
@@ -247,20 +248,42 @@ BundleAttemptResult tryBundleAdjustPass(
         return res;
     }
 
-    cv::Ptr<cv::detail::Estimator> estimator = cv::makePtr<cv::detail::HomographyBasedEstimator>();
-    if (!(*estimator)(featuresCopy, matchesCopy, res.cameras)) {
-        res.statusCode = (int)cv::Stitcher::ERR_HOMOGRAPHY_EST_FAIL;
-        return res;
+    if (gyroInitR != nullptr && !gyroInitR->empty()) {
+        // True Gyro-First initialization: start BundleAdjusterRay from exact CoreMotion 3D sensor rotations
+        // + calibrated hardware focal length so close indoor parallax can never crush or drift adjacent frames!
+        res.cameras.resize(res.indices.size());
+        for (size_t k = 0; k < res.indices.size(); k++) {
+            int origIdx = res.indices[k];
+            cv::detail::CameraParams cam;
+            cam.focal = expectedWorkFocal;
+            cam.aspect = 1.0;
+            cam.ppx = featuresCopy[k].img_size.width * 0.5;
+            cam.ppy = featuresCopy[k].img_size.height * 0.5;
+            cam.t = cv::Mat::zeros(3, 1, CV_32F);
+            cv::Mat R32;
+            if (origIdx >= 0 && origIdx < (int)gyroInitR->size()) {
+                (*gyroInitR)[origIdx].convertTo(R32, CV_32F);
+            } else {
+                R32 = cv::Mat::eye(3, 3, CV_32F);
+            }
+            cam.R = R32;
+            res.cameras[k] = cam;
+        }
+    } else {
+        cv::Ptr<cv::detail::Estimator> estimator = cv::makePtr<cv::detail::HomographyBasedEstimator>();
+        if (!(*estimator)(featuresCopy, matchesCopy, res.cameras)) {
+            res.statusCode = (int)cv::Stitcher::ERR_HOMOGRAPHY_EST_FAIL;
+            return res;
+        }
+        for (auto &cam : res.cameras) {
+            cv::Mat R32;
+            cam.R.convertTo(R32, CV_32F);
+            cam.R = R32;
+            cam.aspect = 1.0;
+        }
     }
 
-    for (auto &cam : res.cameras) {
-        cv::Mat R32;
-        cam.R.convertTo(R32, CV_32F);
-        cam.R = R32;
-        cam.aspect = 1.0;
-    }
-
-    // Pass A: Estimate rotations + focal lengths
+    // Pass A: Estimate fine rotations + tightly sensor-anchored focal length
     cv::Ptr<cv::detail::BundleAdjusterBase> adjuster = cv::makePtr<cv::detail::BundleAdjusterRay>();
     adjuster->setConfThresh(confThresh);
     cv::Mat_<uchar> refineMask = cv::Mat::zeros(3, 3, CV_8U);
@@ -272,12 +295,14 @@ BundleAttemptResult tryBundleAdjustPass(
         return res;
     }
 
-    // Lock ONE single shared median focal length across all shots
+    // Lock ONE single shared median focal length tightly within +-5% of calibrated hardware FOV (when gyro-anchored)
+    const double minF = expectedWorkFocal * (gyroInitR ? 0.95 : 0.80);
+    const double maxF = expectedWorkFocal * (gyroInitR ? 1.05 : 1.24);
     std::vector<double> focals;
     focals.reserve(res.cameras.size());
     for (const auto &cam : res.cameras) {
         double f = cam.focal;
-        if (std::isfinite(f) && f >= expectedWorkFocal * 0.80 && f <= expectedWorkFocal * 1.24) {
+        if (std::isfinite(f) && f >= minF && f <= maxF) {
             focals.push_back(f);
         }
     }
@@ -288,6 +313,7 @@ BundleAttemptResult tryBundleAdjustPass(
             ? focals[focals.size() / 2]
             : (focals[focals.size() / 2 - 1] + focals[focals.size() / 2]) * 0.5;
     }
+    sharedF = std::max(minF, std::min(maxF, sharedF));
     res.sharedFocal = sharedF;
 
     for (auto &cam : res.cameras) {
@@ -495,21 +521,45 @@ bool runGyroStabilizedDetailStitch(
         );
     }
 
-    // 3. 3-Pass Confidence Cascade (0.78 -> 0.54 -> 0.36) + Single Locked Shared Focal Length
+    // Precompute CoreMotion Gyro -> OpenCV 3D rotations BEFORE bundle adjustment for true Gyro-First solving!
+    std::vector<cv::Mat> R_gyro_cv;
+    if (hasValidGyros) {
+        cv::Vec3d sumHorizFwd(0, 0, 0);
+        for (int i = 0; i < numImages; i++) {
+            sumHorizFwd += cv::Vec3d(gyros[i].fwd[0], gyros[i].fwd[1], 0.0);
+        }
+        cv::Vec3d zAxis = (cv::norm(sumHorizFwd) > 1e-4) ? normalizeVec(sumHorizFwd) : cv::Vec3d(0, 1, 0);
+        cv::Vec3d yAxis(0, 0, -1); // CoreMotion +Z (world up) -> OpenCV -Y
+        cv::Vec3d xAxis = normalizeVec(yAxis.cross(zAxis));
+        zAxis = normalizeVec(xAxis.cross(yAxis));
+
+        cv::Mat R_cm2cv = cv::Mat::zeros(3, 3, CV_64F);
+        R_cm2cv.at<double>(0, 0) = xAxis[0]; R_cm2cv.at<double>(0, 1) = xAxis[1]; R_cm2cv.at<double>(0, 2) = xAxis[2];
+        R_cm2cv.at<double>(1, 0) = yAxis[0]; R_cm2cv.at<double>(1, 1) = yAxis[1]; R_cm2cv.at<double>(1, 2) = yAxis[2];
+        R_cm2cv.at<double>(2, 0) = zAxis[0]; R_cm2cv.at<double>(2, 1) = zAxis[1]; R_cm2cv.at<double>(2, 2) = zAxis[2];
+
+        R_gyro_cv.resize(numImages);
+        for (int i = 0; i < numImages; i++) {
+            R_gyro_cv[i] = R_cm2cv * gyroCam2World[i];
+        }
+    }
+    const std::vector<cv::Mat> *gyroInitPtr = hasValidGyros ? &R_gyro_cv : nullptr;
+
+    // 3. 3-Pass Confidence Cascade (0.78 -> 0.54 -> 0.36) + Gyro-First Locked Shared Focal Length
     if (g_cancelStitch.load()) { outStatusCode = -99; return false; }
-    report(0.44, @"3/6 Locking shared focal & 3D poses…");
+    report(0.44, @"3/6 Locking Gyro + focal & 3D poses…");
 
     double highConf = (numImages >= 10) ? 0.78 : 0.65;
-    BundleAttemptResult best = tryBundleAdjustPass(features, pairwiseMatches, highConf, expectedWorkFocal);
+    BundleAttemptResult best = tryBundleAdjustPass(features, pairwiseMatches, highConf, expectedWorkFocal, gyroInitPtr);
 
     if (!best.ok || (int)best.indices.size() < numImages) {
-        BundleAttemptResult second = tryBundleAdjustPass(features, pairwiseMatches, 0.54, expectedWorkFocal);
+        BundleAttemptResult second = tryBundleAdjustPass(features, pairwiseMatches, 0.54, expectedWorkFocal, gyroInitPtr);
         if (second.ok && (!best.ok || second.indices.size() > best.indices.size())) {
             best = std::move(second);
         }
     }
     if (!best.ok || (int)best.indices.size() < numImages) {
-        BundleAttemptResult third = tryBundleAdjustPass(features, pairwiseMatches, 0.36, expectedWorkFocal);
+        BundleAttemptResult third = tryBundleAdjustPass(features, pairwiseMatches, 0.36, expectedWorkFocal, gyroInitPtr);
         if (third.ok && (!best.ok || third.indices.size() > best.indices.size())) {
             best = std::move(third);
         }
@@ -528,24 +578,6 @@ bool runGyroStabilizedDetailStitch(
     float warpedImageScale = (float)((best.ok && best.sharedFocal > 10.0) ? best.sharedFocal : expectedWorkFocal);
 
     if (hasValidGyros) {
-        cv::Vec3d sumHorizFwd(0, 0, 0);
-        for (int i = 0; i < numImages; i++) {
-            sumHorizFwd += cv::Vec3d(gyros[i].fwd[0], gyros[i].fwd[1], 0.0);
-        }
-        cv::Vec3d zAxis = (cv::norm(sumHorizFwd) > 1e-4) ? normalizeVec(sumHorizFwd) : cv::Vec3d(0, 1, 0);
-        cv::Vec3d yAxis(0, 0, -1); // CoreMotion +Z (world up) -> OpenCV -Y
-        cv::Vec3d xAxis = normalizeVec(yAxis.cross(zAxis));
-        zAxis = normalizeVec(xAxis.cross(yAxis));
-
-        cv::Mat R_cm2cv = cv::Mat::zeros(3, 3, CV_64F);
-        R_cm2cv.at<double>(0, 0) = xAxis[0]; R_cm2cv.at<double>(0, 1) = xAxis[1]; R_cm2cv.at<double>(0, 2) = xAxis[2];
-        R_cm2cv.at<double>(1, 0) = yAxis[0]; R_cm2cv.at<double>(1, 1) = yAxis[1]; R_cm2cv.at<double>(1, 2) = yAxis[2];
-        R_cm2cv.at<double>(2, 0) = zAxis[0]; R_cm2cv.at<double>(2, 1) = zAxis[1]; R_cm2cv.at<double>(2, 2) = zAxis[2];
-
-        std::vector<cv::Mat> R_gyro_cv(numImages);
-        for (int i = 0; i < numImages; i++) {
-            R_gyro_cv[i] = R_cm2cv * gyroCam2World[i];
-        }
 
         std::vector<int> solvedPos(numImages, -1);
         cv::Mat R_sift2cv = cv::Mat::eye(3, 3, CV_64F);
@@ -572,7 +604,7 @@ bool runGyroStabilizedDetailStitch(
                 cv::Mat R64;
                 best.cameras[pos].R.convertTo(R64, CV_64F);
                 cv::Mat R_aligned = R_sift2cv * R64;
-                if (rotationGeodesicAngleRad(R_aligned, R_gyro_cv[idx]) <= 14.0 * M_PI / 180.0) {
+                if (rotationGeodesicAngleRad(R_aligned, R_gyro_cv[idx]) <= 6.0 * M_PI / 180.0) {
                     M_inlier += R_gyro_cv[idx] * R64.t();
                     inlierCount++;
                 }
@@ -582,7 +614,7 @@ bool runGyroStabilizedDetailStitch(
             }
         }
 
-        const double maxPoseDeviationRad = 18.0 * M_PI / 180.0;
+        const double maxPoseDeviationRad = 6.0 * M_PI / 180.0;
         usedFullImgs.reserve(numImages);
         usedSeamImgs.reserve(numImages);
         usedFullSizes.reserve(numImages);

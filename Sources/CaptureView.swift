@@ -173,7 +173,26 @@ struct CaptureView: View {
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
 
-            // Pro Material You Camera HUD (Top = read-only telemetry; Bottom = 100% thumb-reachable controls)
+            // Subtle cinematic vignette behind bottom HUD so frosted glass controls float cleanly
+            VStack {
+                LinearGradient(
+                    colors: [Color.black.opacity(0.32), Color.clear],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 110)
+                Spacer()
+                LinearGradient(
+                    colors: [Color.clear, Color.black.opacity(0.62)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 270)
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+
+            // Pro Minimal Camera HUD (Top = airy telemetry; Bottom = sleek frosted-glass console)
             let uScale = CGFloat(max(0.8, min(1.3, settings.uiScale)))
             let tScale = CGFloat(max(0.8, min(1.4, settings.uiTextScale)))
             VStack(spacing: 0) {
@@ -221,36 +240,40 @@ struct CaptureView: View {
                 Spacer()
 
                 Text(statusLine)
-                    .font(.system(size: 12 * min(1.3, tScale), weight: .semibold))
-                    .foregroundStyle(isTooShakyWarning ? warnAmber : settings.primaryText.opacity(0.92))
-                    .shadow(color: .black.opacity(0.75), radius: 4, y: 1)
-                    .padding(.bottom, 14 * uScale + max(0, (uScale - 1.0) * 26))
+                    .font(.system(size: 11.5 * min(1.25, tScale), weight: .medium))
+                    .tracking(0.2)
+                    .foregroundStyle(isTooShakyWarning ? warnAmber : Color.white.opacity(0.92))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.5))
+                    .padding(.bottom, 10 * uScale + max(0, (uScale - 1.0) * 22))
 
                 if showEVSlider {
                     evSliderBar
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 10)
+                        .padding(.horizontal, 18)
+                        .padding(.bottom, 8)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
-                // Thumb-Reachable Quick Pill Row: Lens + Auto/Hybrid/Manual + EV
-                HStack(spacing: 8 * uScale) {
+                // Minimal Frosted Quick Row: Lens + Mode + EV
+                HStack(spacing: 7 * uScale) {
                     lensSwitcherPill
                     brainModeBadge
                     evQuickBadge
                 }
-                .scaleEffect(min(1.18, uScale), anchor: .bottom)
-                .padding(.horizontal, 12)
-                .padding(.bottom, 11 * uScale)
+                .scaleEffect(min(1.15, uScale), anchor: .bottom)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 9 * uScale)
 
                 topGlassBar
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 14 * uScale)
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 12 * uScale)
 
                 bottomDeck
                     .scaleEffect(uScale, anchor: .bottom)
-                    .padding(.horizontal, 22)
-                    .padding(.bottom, 20)
+                    .padding(.horizontal, 26)
+                    .padding(.bottom, 16)
             }
 
             // Foreground Stitching Overlay
@@ -354,21 +377,19 @@ struct CaptureView: View {
         } label: {
             let tScale = CGFloat(max(0.8, min(1.4, settings.uiTextScale)))
             HStack(spacing: 5) {
-                Image(systemName: liveBrainDecision.sceneIcon)
-                    .font(.system(size: 11.5 * tScale, weight: .semibold))
-                Text(settings.cameraBrainMode == .manual ? "MANUAL" : (settings.cameraBrainMode == .hybrid ? "SMART AUTO" : "AUTO"))
-                    .font(.system(size: 11.5 * tScale, weight: .bold))
+                Circle()
+                    .fill(isHybrid ? warnAmber : (isManual ? Color.white.opacity(0.45) : Color.white))
+                    .frame(width: 5, height: 5)
+                Text(settings.cameraBrainMode == .manual ? "MANUAL" : (settings.cameraBrainMode == .hybrid ? "SMART" : "AUTO"))
+                    .font(.system(size: 10.5 * tScale, weight: .semibold))
+                    .tracking(0.6)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
             }
-            .foregroundStyle(isHybrid ? .black : (isManual ? settings.primaryText : settings.accentForeground))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(
-                isHybrid ? warnAmber : (isManual ? settings.hudGlassBackground : accentGold),
-                in: Capsule()
-            )
-            .overlay(Capsule().stroke(settings.tonalBorder, lineWidth: 0.8))
+            .foregroundStyle(Color.white.opacity(0.95))
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().stroke(Color.white.opacity(isHybrid ? 0.28 : 0.16), lineWidth: 0.5))
         }
         .buttonStyle(.plain)
     }
@@ -388,20 +409,24 @@ struct CaptureView: View {
             }
         } label: {
             let tScale = CGFloat(max(0.8, min(1.4, settings.uiTextScale)))
-            HStack(spacing: 4) {
+            let evActive = abs(camera.evBias) > 0.05 || showEVSlider
+            HStack(spacing: 3.5) {
                 Image(systemName: "plusminus")
-                    .font(.system(size: 11.5 * tScale, weight: .bold))
+                    .font(.system(size: 10 * tScale, weight: .semibold))
                 Text(String(format: "%+.1f", camera.evBias))
-                    .font(.system(size: 11.5 * tScale, weight: .bold).monospacedDigit())
+                    .font(.system(size: 10.5 * tScale, weight: .semibold).monospacedDigit())
             }
-            .foregroundStyle(abs(camera.evBias) > 0.05 || showEVSlider ? settings.accentForeground : settings.primaryText)
+            .foregroundStyle(evActive ? .black : Color.white.opacity(0.92))
             .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(
-                (abs(camera.evBias) > 0.05 || showEVSlider) ? accentGold : settings.hudGlassBackground,
-                in: Capsule()
-            )
-            .overlay(Capsule().stroke(settings.tonalBorder, lineWidth: 0.8))
+            .padding(.vertical, 6)
+            .background {
+                if evActive {
+                    Capsule().fill(Color.white)
+                } else {
+                    Capsule().fill(.ultraThinMaterial)
+                }
+            }
+            .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.5))
         }
         .buttonStyle(.plain)
     }
@@ -642,12 +667,12 @@ struct CaptureView: View {
             }
         }
         .padding(.horizontal, 11)
-        .padding(.vertical, 5)
-        .background(settings.hudGlassBackground, in: Capsule())
+        .padding(.vertical, 6)
+        .background(.ultraThinMaterial, in: Capsule())
         .overlay(
             Capsule().stroke(
-                settings.showStabilityGraph ? stabilityColor.opacity(0.45) : settings.tonalBorder,
-                lineWidth: 0.8
+                settings.showStabilityGraph ? stabilityColor.opacity(0.42) : Color.white.opacity(0.16),
+                lineWidth: 0.5
             )
         )
         .animation(.easeInOut(duration: 0.22), value: stabilityColor)
@@ -665,16 +690,16 @@ struct CaptureView: View {
         let remaining = targets.filter { !$0.isCaptured }.count
         if shots.isEmpty {
             return isAlignedOnFirstDot
-                ? "Dot aligned · Tap capture button to start"
-                : "Align circle with any dot to unlock capture"
+                ? "Aligned · Tap shutter to start"
+                : "Align reticle with any dot"
         }
         if shots.count == 1 {
-            return "1 of \(totalTargets) captured · Align dots (Auto-capture ON)"
+            return "1 / \(totalTargets) · Pan to next dot"
         }
         if remaining == 0 {
-            return "All targets captured · Tap ✓ to stitch"
+            return "Complete · Tap ✓ to stitch"
         }
-        return "\(capturedCount) of \(totalTargets) captured · Tap ✓ to stitch or ✕ to clear"
+        return "\(capturedCount) / \(totalTargets) · Tap ✓ to stitch"
     }
 
     private func cycleResolution() {
@@ -714,7 +739,7 @@ struct CaptureView: View {
                         .foregroundStyle(hdrMode == .standard ? settings.secondaryText : settings.primaryText)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 11)
+                .padding(.vertical, 9.5)
             }
             .buttonStyle(.plain)
 
@@ -727,7 +752,7 @@ struct CaptureView: View {
                     .font(.system(size: textSize, weight: .bold).monospacedDigit())
                     .foregroundStyle(accentGold)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 11)
+                    .padding(.vertical, 9.5)
             }
             .buttonStyle(.plain)
 
@@ -746,7 +771,7 @@ struct CaptureView: View {
                     .font(.system(size: iconSize, weight: .semibold))
                     .foregroundStyle(autoLockExposure ? accentGold : settings.secondaryText)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 11)
+                    .padding(.vertical, 9.5)
             }
             .buttonStyle(.plain)
 
@@ -759,7 +784,7 @@ struct CaptureView: View {
                     .font(.system(size: iconSize, weight: .semibold))
                     .foregroundStyle(settings.primaryText)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 11)
+                    .padding(.vertical, 9.5)
             }
             .buttonStyle(.plain)
 
@@ -772,13 +797,13 @@ struct CaptureView: View {
                     .font(.system(size: iconSize, weight: .semibold))
                     .foregroundStyle(accentGold)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 11)
+                    .padding(.vertical, 9.5)
             }
             .buttonStyle(.plain)
         }
-        .background(settings.hudGlassBackground, in: Capsule())
-        .overlay(Capsule().stroke(settings.tonalBorder, lineWidth: 0.7))
-        .shadow(color: .black.opacity(0.28), radius: 10, y: 4)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.22), radius: 12, y: 4)
     }
 
     private var lensSwitcherPill: some View {
@@ -797,16 +822,16 @@ struct CaptureView: View {
                     }
                 } label: {
                     Text(lens.rawValue)
-                        .font(.system(size: 12, weight: .bold).monospacedDigit())
-                        .foregroundStyle(selected ? settings.accentForeground : settings.primaryText.opacity(0.85))
-                        .frame(width: 46, height: 32)
-                        .background(selected ? accentGold : Color.clear, in: Capsule())
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(selected ? .black : Color.white.opacity(0.88))
+                        .frame(width: 40, height: 24)
+                        .background(selected ? Color.white : Color.clear, in: Capsule())
                 }
             }
         }
-        .padding(3)
-        .background(settings.hudGlassBackground, in: Capsule())
-        .overlay(Capsule().stroke(settings.tonalBorder, lineWidth: 0.8))
+        .padding(2.5)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.5))
     }
 
     private var modeStrip: some View {
@@ -947,12 +972,15 @@ struct CaptureView: View {
                         .font(.system(size: 16, weight: .bold))
                         .foregroundStyle(shots.isEmpty ? .white.opacity(0.25) : .white)
                         .frame(width: 44, height: 44)
-                        .background(
-                            shots.isEmpty ? Color.red.opacity(0.18) : Color.red,
-                            in: Circle()
-                        )
+                        .background {
+                            if shots.isEmpty {
+                                Circle().fill(.ultraThinMaterial).opacity(0.55)
+                            } else {
+                                Circle().fill(Color.red.opacity(0.82))
+                            }
+                        }
                         .overlay(
-                            Circle().stroke(Color.white.opacity(shots.isEmpty ? 0.08 : 0.25), lineWidth: 1)
+                            Circle().stroke(Color.white.opacity(shots.isEmpty ? 0.12 : 0.28), lineWidth: 0.6)
                         )
                 }
                 .disabled(shots.isEmpty || camera.isCapturing)
@@ -1272,8 +1300,8 @@ private struct MiniRadarGlobe: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
-        .background(glassColor, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(borderColor, lineWidth: 0.85))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.16), lineWidth: 0.5))
     }
 }
 

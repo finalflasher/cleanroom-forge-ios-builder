@@ -289,7 +289,7 @@ enum SphereStitcher {
                                     let (r, g, b, a) = sampleBilinear(cand, sy)
                                     if a >= 0.5 {
                                         let edgeDist = min(cand, Float(pw - 1) - cand)
-                                        let w = max(0.05, min(1.0, edgeDist / 16.0))
+                                        let w = max(0.02, min(1.0, edgeDist / 96.0))
                                         sumR += r * w; sumG += g * w; sumB += b * w; sumW += w
                                     }
                                 }
@@ -388,6 +388,69 @@ enum SphereStitcher {
 
             // Free stitched OpenCV RGBA buffer immediately (~128–250 MB) BEFORE pole-capping & EDR export!
             panoRGBAOpt = nil
+
+            // Seamless 360° Horizontal Wraparound Guard (eliminates any 1-2px vertical seam line at -180°/+180°!)
+            if !isPartialSphere && outW > 128 {
+                let maxBridge = 14
+                for y in 0..<outH {
+                    let row = y * outW
+                    // 1) Bridge any tiny horizontal gap across the x=0 <-> x=outW-1 wraparound boundary
+                    if validMask[row] == 0 || validMask[row + outW - 1] == 0 {
+                        var leftValid = -1
+                        var rightValid = -1
+                        for k in 0..<maxBridge {
+                            if validMask[row + k] == 1 { rightValid = k; break }
+                        }
+                        for k in 0..<maxBridge {
+                            if validMask[row + outW - 1 - k] == 1 { leftValid = k; break }
+                        }
+                        if leftValid >= 0 && rightValid >= 0 && (leftValid + rightValid) > 0 && (leftValid + rightValid) <= maxBridge {
+                            let lIdx = (row + outW - 1 - leftValid) * 3
+                            let rIdx = (row + rightValid) * 3
+                            let lR = linearRGB[lIdx], lG = linearRGB[lIdx + 1], lB = linearRGB[lIdx + 2]
+                            let rR = linearRGB[rIdx], rG = linearRGB[rIdx + 1], rB = linearRGB[rIdx + 2]
+                            let totalSpan = Float(leftValid + rightValid + 1)
+                            for s in 1..<(leftValid + rightValid + 1) {
+                                let t = Float(s) / totalSpan
+                                let xPos = (outW - 1 - leftValid + s) % outW
+                                let px = row + xPos
+                                let o = px * 3
+                                linearRGB[o]     = lR * (1 - t) + rR * t
+                                linearRGB[o + 1] = lG * (1 - t) + rG * t
+                                linearRGB[o + 2] = lB * (1 - t) + rB * t
+                                validMask[px] = 1
+                            }
+                        }
+                    }
+
+                    // 2) Smooth +-36px cosine seam equalizer across x=0 <-> x=outW-1 so zero vertical step remains
+                    if validMask[row] == 1 && validMask[row + outW - 1] == 1 {
+                        let r0 = row * 3
+                        let l0 = (row + outW - 1) * 3
+                        let dR = linearRGB[l0]     - linearRGB[r0]
+                        let dG = linearRGB[l0 + 1] - linearRGB[r0 + 1]
+                        let dB = linearRGB[l0 + 2] - linearRGB[r0 + 2]
+                        let feather = 36
+                        for k in 0..<feather {
+                            let w = 0.5 * (1.0 + cosf(Float(k) / Float(feather) * .pi)) * 0.5
+                            let rightPx = row + k
+                            if validMask[rightPx] == 1 {
+                                let o = rightPx * 3
+                                linearRGB[o]     = max(0, linearRGB[o]     + dR * w)
+                                linearRGB[o + 1] = max(0, linearRGB[o + 1] + dG * w)
+                                linearRGB[o + 2] = max(0, linearRGB[o + 2] + dB * w)
+                            }
+                            let leftPx = row + outW - 1 - k
+                            if validMask[leftPx] == 1 {
+                                let o = leftPx * 3
+                                linearRGB[o]     = max(0, linearRGB[o]     - dR * w)
+                                linearRGB[o + 1] = max(0, linearRGB[o + 1] - dG * w)
+                                linearRGB[o + 2] = max(0, linearRGB[o + 2] - dB * w)
+                            }
+                        }
+                    }
+                }
+            }
 
             // On-Device Sky / Ceiling & Floor Polar Auto-Cap:
             // Smoothly synthesizes natural radial polar gradients from the valid horizon/edge pixels

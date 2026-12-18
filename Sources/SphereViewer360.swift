@@ -91,8 +91,8 @@ struct SphereViewer360Sheet: View {
                         modeChip(title: isPartialSphere ? "Flat Crop" : "Flat HDR", index: 1)
                     }
                     .padding(3)
-                    .background(settings.hudGlassBackground, in: Capsule())
-                    .overlay(Capsule().stroke(settings.tonalBorder, lineWidth: 0.8))
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.5))
 
                     Spacer()
 
