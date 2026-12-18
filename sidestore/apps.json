@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "13.7.0",
+          "buildVersion": "46",
+          "date": "2026-12-18T10:27:32Z",
+          "localizedDescription": "2-band MultiBandBlender (zero TV black blotch), stronger 0.85 Edge-Barrier for straight ceiling coves, and dark-outlier-rejecting Zenith Auto-Cap for spotless ceilings.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.7.0/Orbis.ipa",
+          "size": 4288274,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "13.6.0",
           "buildVersion": "45",
           "date": "2026-12-18T10:16:25Z",
@@ -353,14 +362,23 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360° HDR PhotoSpheres."
         }
       },
-      "version": "13.6.0",
-      "versionDate": "2026-12-18T10:16:25Z",
-      "versionDescription": "Dark smoked frosted glass + crisp white text across the entire app, APAP-first watertight seam routing (zero grey inpaint wall patches), and stiff ±10px APAP to keep ceiling coves & beams straight.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.6.0/Orbis.ipa",
-      "size": 4285120
+      "version": "13.7.0",
+      "versionDate": "2026-12-18T10:27:32Z",
+      "versionDescription": "2-band MultiBandBlender (zero TV black blotch), stronger 0.85 Edge-Barrier for straight ceiling coves, and dark-outlier-rejecting Zenith Auto-Cap for spotless ceilings.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.7.0/Orbis.ipa",
+      "size": 4288274
     }
   ],
   "news": [
+    {
+      "title": "Orbis v13.7.0 — Clean TV, Coves & Zenith",
+      "identifier": "orbis-v13-7-0",
+      "caption": "2-band TV-safe blender, stronger 0.85 edge-barrier for ceiling coves, and dark-outlier-free Zenith Auto-Cap.",
+      "date": "2026-12-18",
+      "tintColor": "#545458",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v13.6.0 — Dark Smoked Glass & Zero-Smudge Seams",
       "identifier": "orbis-v13-6-0",
