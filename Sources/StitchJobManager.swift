@@ -258,16 +258,19 @@ final class StitchJobManager: ObservableObject {
             )
         }
 
+        if saveRaw {
+            Task.detached(priority: .utility) {
+                RawSessionStore.saveSession(
+                    shots: shots,
+                    captureMode: captureMode,
+                    hdrMode: hdrMode,
+                    resolution: resolution
+                )
+            }
+        }
+
         Task {
             let savedItem: DiskQueuedStitchItem? = await Task.detached(priority: .userInitiated) {
-                if saveRaw {
-                    RawSessionStore.saveSession(
-                        shots: shots,
-                        captureMode: captureMode,
-                        hdrMode: hdrMode,
-                        resolution: resolution
-                    )
-                }
                 return Self.writeShotsToQueueDisk(
                     jobID: jobID,
                     rootDir: rootDir,

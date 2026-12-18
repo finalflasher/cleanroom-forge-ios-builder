@@ -50,6 +50,11 @@ struct CaptureView: View {
 
     // Sheets & Toast
     @State private var showGallery = false
+    private var isOverlayPresented: Bool {
+        showGallery || showSettings || showQueueSheet
+            || (jobManager.completedResultToOpen != nil)
+            || (jobManager.currentJob != nil && !(jobManager.currentJob?.isMinimized ?? true))
+    }
     @State private var showSettings = false
     @State private var showQueueSheet = false
     @State private var toastText: String?
@@ -286,6 +291,15 @@ struct CaptureView: View {
         .onChange(of: settings.targetDensityRaw) { _, _ in
             if shots.isEmpty {
                 regenerateTargets()
+            }
+        }
+        .onChange(of: isOverlayPresented) { _, paused in
+            camera.setPaused(paused)
+            if paused {
+                holdProgress = 0
+                isTooShakyWarning = false
+                lockedTargetID = nil
+                isAlignedOnFirstDot = false
             }
         }
         .onReceive(alignmentTimer) { now in
@@ -996,10 +1010,13 @@ struct CaptureView: View {
         }
         let resPlan = (burstFrames: liveBrainDecision.burstFrames, isShaky: liveBrainDecision.isShaky)
 
-        let hasBlockingModal = (jobManager.currentJob != nil && !(jobManager.currentJob?.isMinimized ?? true))
-        guard !camera.isCapturing, !hasBlockingModal, !targets.isEmpty else {
+        guard !camera.isCapturing, !isOverlayPresented, !targets.isEmpty else {
             holdProgress = 0
             isTooShakyWarning = false
+            if isOverlayPresented {
+                lockedTargetID = nil
+                isAlignedOnFirstDot = false
+            }
             return
         }
 

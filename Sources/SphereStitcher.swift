@@ -569,7 +569,7 @@ enum SphereStitcher {
             return cur
         }
 
-        let blurRadius = max(24, width / 64)
+        let blurRadius = max(48, width / 12)
         topR = blurCircular(topR, radius: blurRadius)
         topG = blurCircular(topG, radius: blurRadius)
         topB = blurCircular(topB, radius: blurRadius)
@@ -586,7 +586,7 @@ enum SphereStitcher {
         let nadirB = avgBotB * 0.82
 
         let midY = height / 2
-        let featherPx = 6
+        let featherPx = 24
         for y in 0..<height {
             let row = y * width
             for x in 0..<width {
@@ -621,7 +621,8 @@ enum SphereStitcher {
                     let edgeY = botY[x] >= 0 ? botY[x] : midY
                     let span = Float(max(1, (height - 1) - edgeY))
                     let dist = max(0, min(1, Float(y - edgeY) / span))
-                    let smooth = dist * dist * (3 - 2 * dist)
+                    let fastDist = powf(dist, 0.65)
+                    let smooth = fastDist * fastDist * (3 - 2 * fastDist)
                     rgb[o]     = botR[x] * (1 - smooth) + nadirR * smooth
                     rgb[o + 1] = botG[x] * (1 - smooth) + nadirG * smooth
                     rgb[o + 2] = botB[x] * (1 - smooth) + nadirB * smooth

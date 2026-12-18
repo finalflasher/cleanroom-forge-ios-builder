@@ -667,7 +667,7 @@ bool runGyroStabilizedDetailStitch(
     // 2-pass per-channel R/G/B ChannelsCompensator(2) matches both exposure and color tint cleanly
     // without 32x32 blocky patches; 5-band MultiBandBlender smoothly feathers wide gradients across seams.
     cv::Ptr<cv::detail::ExposureCompensator> compensator =
-        cv::makePtr<cv::detail::ChannelsCompensator>(2);
+        cv::makePtr<cv::detail::GainCompensator>(2);
     compensator->feed(corners, imagesWarped, masksWarped);
 
     // Center-weighted seam bias: gently erode the outermost distorted 0.5x rim ONLY where another frame covers it
@@ -763,7 +763,7 @@ bool runGyroStabilizedDetailStitch(
             std::vector<cv::Mat> ch;
             cv::split(imgF, ch);
             for (int c = 0; c < 3; c++) {
-                ch[c] = ch[c] + edgeBoost * 0.35f;
+                ch[c] = ch[c] + edgeBoost * 0.55f;
             }
             cv::merge(ch, imgF);
             imgF.copyTo(seamGuideF[i]);
@@ -832,7 +832,7 @@ bool runGyroStabilizedDetailStitch(
     // Crisp 2-band MultiBandBlender keeps straight lines laser-sharp without blurry double-ghosting
     cv::Ptr<cv::detail::Blender> blender = cv::detail::Blender::createDefault(cv::detail::Blender::MULTI_BAND, false);
     if (auto *mb = dynamic_cast<cv::detail::MultiBandBlender *>(blender.get())) {
-        mb->setNumBands(5);
+        mb->setNumBands(4);
     }
     blender->prepare(composeCorners, composeSizes);
 
@@ -904,7 +904,7 @@ bool runGyroStabilizedDetailStitch(
             }
         }
 
-        const float maxClampPx = 18.0f;
+        const float maxClampPx = 26.0f;
         for (int u = 0; u < nUsed; u++) {
             cv::Mat dxM = cv::Mat::zeros(kGridN, kGridN, CV_32F);
             cv::Mat dyM = cv::Mat::zeros(kGridN, kGridN, CV_32F);
@@ -1032,6 +1032,7 @@ bool runGyroStabilizedDetailStitch(
 
     cv::Mat result16S, resultMask;
     blender->blend(result16S, resultMask);
+    cv::max(result16S, 0, result16S);
     result16S.convertTo(outPanoBGR, CV_8U);
 
     if (!outPanoBGR.empty() && !resultMask.empty() && resultMask.size() == unionCoverage.size()) {

@@ -405,6 +405,21 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
+    func setPaused(_ paused: Bool) {
+        sessionQueue.async { [weak self] in
+            guard let self = self else { return }
+            if paused {
+                if self.session.isRunning {
+                    self.session.stopRunning()
+                }
+            } else {
+                if !self.session.isRunning && self.currentDevice != nil {
+                    self.session.startRunning()
+                }
+            }
+        }
+    }
+
     func stop() {
         DispatchQueue.main.async {
             self.telemetryTimer?.invalidate()
