@@ -366,7 +366,7 @@ bool runGyroStabilizedDetailStitch(
     };
 
     const double workMegapix = 0.90;
-    const double seamMegapix = (numImages > 24) ? 0.12 : ((numImages > 14) ? 0.10 : 0.15);
+    const double seamMegapix = (numImages > 24) ? 0.14 : ((numImages > 12) ? 0.22 : 0.35);
 
     // 1. High-density rotation-invariant SIFT (3000 keypoints, 0.025 contrast) + CLAHE grayscale pre-pass
     report(0.16, @"1/6 Extracting SIFT features…");
@@ -694,10 +694,10 @@ bool runGyroStabilizedDetailStitch(
         imagesWarped[i].convertTo(imagesWarpedF[i], CV_32F);
     }
 
-    // 4b. Stiff Micro-APAP 4x4 Mesh (scale-invariant normalized displacement, max ±10px at compose res)
+    // 4b. Stiff Micro-APAP 6x6 Mesh (scale-invariant normalized displacement, max ±18px at compose res)
     // Computed and applied BEFORE SeamFinder so GraphCut/DpSeamFinder routes seams on ALREADY-ALIGNED frames
     // with 100% watertight masks (zero seam holes, zero blurry inpaint patches, zero bent ceiling lines!).
-    const int kGridN = 5; // 4x4 cells = 5x5 control vertices
+    const int kGridN = 7; // 6x6 cells = 7x7 control vertices
     std::vector<cv::Mat> meshDxNorm(nUsed), meshDyNorm(nUsed);
     std::vector<bool> meshActive(nUsed, false);
     try {
@@ -736,10 +736,10 @@ bool runGyroStabilizedDetailStitch(
             accDx[u].at<float>(y1, x1) += dx * w11; accDy[u].at<float>(y1, x1) += dy * w11; accW[u].at<float>(y1, x1) += w11;
         };
 
-        // Reference width ratio: ~1200px per frame at compose scale -> ±28px max outlier rejection, ±10px smooth clamp
+        // Reference width ratio: ~1200px per frame at compose scale -> ±40px max outlier rejection, ±18px smooth clamp
         float refW = (float)std::max(100, sizes[0].width);
-        const float maxParallaxSeam = 28.0f * (refW / 1200.0f);
-        const float maxClampSeam    = 10.0f * (refW / 1200.0f);
+        const float maxParallaxSeam = 40.0f * (refW / 1200.0f);
+        const float maxClampSeam    = 18.0f * (refW / 1200.0f);
 
         for (const auto &m : pairwiseMatches) {
             if (m.src_img_idx < 0 || m.dst_img_idx < 0 || m.src_img_idx >= m.dst_img_idx) continue;
@@ -932,6 +932,11 @@ bool runGyroStabilizedDetailStitch(
         imagesWarped[i].convertTo(imgF, CV_32FC3);
         cv::multiply(imgF, cv::Scalar(wbGains[i][0], wbGains[i][1], wbGains[i][2]), imgF);
         cv::min(cv::max(imgF, 0.0f), 255.0f, imgF);
+        // Perceptual gamma lift (0.55) ONLY for GraphCut seam routing (never touches final colors):
+        // makes dark-area parallax mismatches (laptop screen/bezel, TV corner, shadow cove) equally costly as bright walls.
+        imgF *= (1.0f / 255.0f);
+        cv::pow(imgF, 0.55, imgF);
+        imgF *= 255.0f;
         imgF.copyTo(imagesWarpedF[i]);
     }
 
