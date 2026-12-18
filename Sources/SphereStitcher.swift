@@ -390,7 +390,7 @@ enum SphereStitcher {
             panoRGBAOpt = nil
 
             // Seamless 360° Horizontal Wraparound Guard (eliminates any 1-2px vertical seam line at -180°/+180°!)
-            if !isPartialSphere && outW > 128 {
+            if (maxValidX - minValidX) > (outW * 9) / 10 && outW > 128 {
                 let maxBridge = 14
                 for y in 0..<outH {
                     let row = y * outW
