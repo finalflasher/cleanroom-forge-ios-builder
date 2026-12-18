@@ -30,7 +30,7 @@ struct SettingsView: View {
                         sectionHeader("MORE")
                         moreCard
 
-                        Text("Orbis v13.6.0")
+                        Text("Orbis v13.7.0")
                             .font(.system(size: 11 * tScale, weight: .medium))
                             .monospacedDigit()
                             .foregroundStyle(settings.secondaryText.opacity(0.55))

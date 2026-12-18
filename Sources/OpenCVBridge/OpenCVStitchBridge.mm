@@ -930,7 +930,7 @@ bool runGyroStabilizedDetailStitch(
             // Amplify sharp straight structural edges (laptop bezels, TV frames, AC edges, ceiling coves)
             // so GraphCut pays a steep gradient penalty to cross them and routes seams through flat walls instead.
             cv::Mat edgeBoost;
-            cv::threshold(gradMag, edgeBoost, 22.0, 200.0, cv::THRESH_TOZERO);
+            cv::threshold(gradMag, edgeBoost, 16.0, 220.0, cv::THRESH_TOZERO);
             cv::min(edgeBoost, 200.0f, edgeBoost);
             // Widen architectural edges (door frames, corners, bezels) by 5x5 so DpSeamFinder/GraphCut
             // routes seams cleanly through flat walls/tiles instead of hugging high-contrast edges.
@@ -961,7 +961,7 @@ bool runGyroStabilizedDetailStitch(
             std::vector<cv::Mat> ch;
             cv::split(imgF, ch);
             for (int c = 0; c < 3; c++) {
-                ch[c] = ch[c] + edgeBoost * 0.55f;
+                ch[c] = ch[c] + edgeBoost * 0.85f;
             }
             cv::merge(ch, imgF);
             imgF.copyTo(seamGuideF[i]);
@@ -1030,7 +1030,7 @@ bool runGyroStabilizedDetailStitch(
     // Crisp 2-band MultiBandBlender keeps straight lines laser-sharp without blurry double-ghosting
     cv::Ptr<cv::detail::Blender> blender = cv::detail::Blender::createDefault(cv::detail::Blender::MULTI_BAND, false);
     if (auto *mb = dynamic_cast<cv::detail::MultiBandBlender *>(blender.get())) {
-        mb->setNumBands(4);
+        mb->setNumBands(2);
     }
     blender->prepare(composeCorners, composeSizes);
 

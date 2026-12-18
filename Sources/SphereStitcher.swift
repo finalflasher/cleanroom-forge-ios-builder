@@ -603,8 +603,36 @@ enum SphereStitcher {
         let avgBotG = botCount > 0 ? sumBotG / botCount : 0.05
         let avgBotB = botCount > 0 ? sumBotB / botCount : 0.06
 
+        // Compute clean zenith color from upper-50% brightest valid top-edge samples
+        // (ignores dark ceiling fan blades / curtains so zenith never forms a grey circle on white ceilings!)
+        var topSamples: [(luma: Float, r: Float, g: Float, b: Float)] = []
+        topSamples.reserveCapacity(width)
+        for x in 0..<width where topY[x] >= 0 {
+            let luma = 0.2126 * topR[x] + 0.7152 * topG[x] + 0.0722 * topB[x]
+            topSamples.append((luma, topR[x], topG[x], topB[x]))
+        }
+        var cleanTopR = avgTopR, cleanTopG = avgTopG, cleanTopB = avgTopB
+        if topSamples.count >= 8 {
+            topSamples.sort { $0.luma < $1.luma }
+            let startIdx = topSamples.count / 2
+            var sr: Float = 0, sg: Float = 0, sb: Float = 0
+            for i in startIdx..<topSamples.count {
+                sr += topSamples[i].r; sg += topSamples[i].g; sb += topSamples[i].b
+            }
+            let cnt = Float(topSamples.count - startIdx)
+            cleanTopR = sr / cnt; cleanTopG = sg / cnt; cleanTopB = sb / cnt
+        }
+        let cleanTopLuma = 0.2126 * cleanTopR + 0.7152 * cleanTopG + 0.0722 * cleanTopB
+
         for x in 0..<width {
-            if topY[x] < 0 { topR[x] = avgTopR; topG[x] = avgTopG; topB[x] = avgTopB }
+            if topY[x] < 0 {
+                topR[x] = cleanTopR; topG[x] = cleanTopG; topB[x] = cleanTopB
+            } else {
+                let colLuma = 0.2126 * topR[x] + 0.7152 * topG[x] + 0.0722 * topB[x]
+                if colLuma < cleanTopLuma * 0.65 {
+                    topR[x] = cleanTopR; topG[x] = cleanTopG; topB[x] = cleanTopB
+                }
+            }
             if botY[x] < 0 { botR[x] = avgBotR; botG[x] = avgBotG; botB[x] = avgBotB }
         }
 
@@ -640,9 +668,9 @@ enum SphereStitcher {
         botG = blurCircular(botG, radius: blurRadius)
         botB = blurCircular(botB, radius: blurRadius)
 
-        let zenithR = min(1.0, avgTopR * 0.96 + 0.006)
-        let zenithG = min(1.0, avgTopG * 0.97 + 0.006)
-        let zenithB = min(1.0, avgTopB * 1.00 + 0.008)
+        let zenithR = min(1.0, cleanTopR)
+        let zenithG = min(1.0, cleanTopG)
+        let zenithB = min(1.0, cleanTopB)
 
         let nadirR = avgBotR * 0.82
         let nadirG = avgBotG * 0.82
