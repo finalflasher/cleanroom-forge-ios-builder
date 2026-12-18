@@ -19,6 +19,7 @@ final class MotionManager: ObservableObject {
     private var velocityWorld = SIMD3<Float>(0, 0, 0)
     private var positionWorld = SIMD3<Float>(0, 0, 0)
     private var lastMotionTime: TimeInterval = 0
+    private var wasDrifting: Bool = false
 
     init() {
         queue.name = "com.finalflasher.spherehdr.motion"
@@ -29,6 +30,7 @@ final class MotionManager: ObservableObject {
         queue.addOperation { [weak self] in
             self?.velocityWorld = SIMD3<Float>(0, 0, 0)
             self?.positionWorld = SIMD3<Float>(0, 0, 0)
+            self?.wasDrifting = false
         }
         DispatchQueue.main.async {
             self.nodalDriftCm = 0
@@ -86,7 +88,8 @@ final class MotionManager: ObservableObject {
             }
 
             let driftCm = min(60.0, simd_length(self.positionWorld) * 100.0)
-            let drifting = driftCm > 10.5
+            let drifting = self.wasDrifting ? (driftCm > 4.5) : (driftCm > 7.5)
+            self.wasDrifting = drifting
 
             DispatchQueue.main.async {
                 if !self.hasReceivedUpdate {

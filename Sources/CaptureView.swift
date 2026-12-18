@@ -235,6 +235,20 @@ struct CaptureView: View {
                         .padding(.horizontal, 16)
                         .padding(.top, 8)
                         .transition(.opacity)
+                } else if motion.isNodalDrifting && !shots.isEmpty && !camera.isCapturing {
+                    HStack(spacing: 6) {
+                        Image(systemName: "scope")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("Pivot around lens")
+                            .font(.system(size: 11.5 * min(1.3, tScale), weight: .semibold, design: .rounded))
+                    }
+                    .foregroundStyle(warnAmber)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .smokedGlassBackground(Capsule(), darkness: 0.40)
+                    .overlay(Capsule().stroke(warnAmber.opacity(0.45), lineWidth: 0.7))
+                    .padding(.top, 8)
+                    .transition(.scale(scale: 0.92).combined(with: .opacity))
                 }
 
                 Spacer()
@@ -646,28 +660,19 @@ struct CaptureView: View {
 
     private var smartTelemetryPill: some View {
         HStack(spacing: 8) {
-            if motion.isNodalDrifting && !shots.isEmpty {
-                Image(systemName: "scope")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(warnAmber)
-                Text("TURN IN PLACE · DON'T STEP")
-                    .font(.system(size: 10, weight: .bold).monospacedDigit())
-                    .foregroundStyle(warnAmber)
-            } else {
-                Circle()
-                    .fill(stabilityColor)
-                    .frame(width: 6, height: 6)
-                Text("\(camera.shutterLabel) · \(camera.activeFPS)fps")
-                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(settings.primaryText)
+            Circle()
+                .fill(stabilityColor)
+                .frame(width: 6, height: 6)
+            Text("\(camera.shutterLabel) · \(camera.activeFPS)fps")
+                .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                .foregroundStyle(settings.primaryText)
 
-                if settings.showStabilityGraph {
-                    Divider()
-                        .frame(height: 11)
-                        .overlay(settings.dividerColor)
-                    MiniStabilityGraph(samples: shakeHistory, style: settings.stabilityGraphStyle)
-                        .frame(width: 60, height: 16)
-                }
+            if settings.showStabilityGraph {
+                Divider()
+                    .frame(height: 11)
+                    .overlay(settings.dividerColor)
+                MiniStabilityGraph(samples: shakeHistory, style: settings.stabilityGraphStyle)
+                    .frame(width: 60, height: 16)
             }
         }
         .padding(.horizontal, 11)

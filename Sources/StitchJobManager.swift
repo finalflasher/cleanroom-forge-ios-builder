@@ -1,4 +1,5 @@
 import Foundation
+import Accelerate
 import SwiftUI
 import ActivityKit
 import CoreLocation
@@ -814,40 +815,79 @@ final class StitchJobManager: ObservableObject {
             return nil
         }
 
-        var metas: [RawFrameMeta] = []
-        for (idx, shot) in shots.enumerated() {
-            let fname = String(format: "qframe_%02d.edr16", idx)
-            let fURL = dir.appendingPathComponent(fname)
-            let rgb = shot.hdrBuffer.rgb
-            var f16 = [Float16](repeating: 0, count: rgb.count)
-            for i in 0..<rgb.count {
-                f16[i] = Float16(rgb[i])
+        // v14.1.0: Bounded 4-way parallel vImage SIMD Float32->Float16 + fast LZ4 disk buffering
+        let lock = NSLock()
+        let sem = DispatchSemaphore(value: 4)
+        var metasByIdx = [RawFrameMeta?](repeating: nil, count: shots.count)
+
+        DispatchQueue.concurrentPerform(iterations: shots.count) { idx in
+            sem.wait()
+            defer { sem.signal() }
+            autoreleasepool {
+                let shot = shots[idx]
+                let fname = String(format: "qframe_%02d.edr16", idx)
+                let fURL = dir.appendingPathComponent(fname)
+                let w = shot.hdrBuffer.width
+                let h = shot.hdrBuffer.height
+                let rgb = shot.hdrBuffer.rgb
+                let count = rgb.count
+                var f16 = [UInt16](repeating: 0, count: count)
+
+                if count == w * h * 3 && w > 0 && h > 0 {
+                    rgb.withUnsafeBytes { srcRaw in
+                        f16.withUnsafeMutableBytes { dstRaw in
+                            guard let srcBase = srcRaw.baseAddress, let dstBase = dstRaw.baseAddress else { return }
+                            var srcBuf = vImage_Buffer(
+                                data: UnsafeMutableRawPointer(mutating: srcBase),
+                                height: vImagePixelCount(h),
+                                width: vImagePixelCount(w * 3),
+                                rowBytes: w * 3 * MemoryLayout<Float>.size
+                            )
+                            var dstBuf = vImage_Buffer(
+                                data: dstBase,
+                                height: vImagePixelCount(h),
+                                width: vImagePixelCount(w * 3),
+                                rowBytes: w * 3 * MemoryLayout<UInt16>.size
+                            )
+                            vImageConvert_PlanarFtoPlanar16F(&srcBuf, &dstBuf, vImage_Flags(kvImageNoFlags))
+                        }
+                    }
+                } else {
+                    for i in 0..<count {
+                        f16[i] = Float16(rgb[i]).bitPattern
+                    }
+                }
+
+                let rawData = f16.withUnsafeBytes { Data($0) }
+                let compressed: Data
+                if let comp = try? (rawData as NSData).compressed(using: .lz4) as Data {
+                    compressed = comp
+                } else {
+                    compressed = rawData
+                }
+                do {
+                    try compressed.write(to: fURL, options: .atomic)
+                } catch {
+                    return
+                }
+                let meta = RawFrameMeta(
+                    index: idx,
+                    targetID: shot.targetID,
+                    width: w,
+                    height: h,
+                    isEDR: shot.hdrBuffer.isEDR,
+                    basis: shot.basis,
+                    hFovRad: shot.hFovRad,
+                    vFovRad: shot.vFovRad,
+                    timestamp: shot.timestamp,
+                    filename: fname
+                )
+                lock.lock()
+                metasByIdx[idx] = meta
+                lock.unlock()
             }
-            let rawData = f16.withUnsafeBytes { Data($0) }
-            let compressed: Data
-            if let comp = try? (rawData as NSData).compressed(using: .lzfse) as Data {
-                compressed = comp
-            } else {
-                compressed = rawData
-            }
-            do {
-                try compressed.write(to: fURL, options: .atomic)
-            } catch {
-                continue
-            }
-            metas.append(RawFrameMeta(
-                index: idx,
-                targetID: shot.targetID,
-                width: shot.hdrBuffer.width,
-                height: shot.hdrBuffer.height,
-                isEDR: shot.hdrBuffer.isEDR,
-                basis: shot.basis,
-                hFovRad: shot.hFovRad,
-                vFovRad: shot.vFovRad,
-                timestamp: shot.timestamp,
-                filename: fname
-            ))
         }
+        let metas = metasByIdx.compactMap { $0 }
 
         guard !metas.isEmpty else {
             try? fm.removeItem(at: dir)
@@ -872,42 +912,71 @@ final class StitchJobManager: ObservableObject {
 
     nonisolated private static func readShotsFromQueueDisk(item: DiskQueuedStitchItem, rootDir: URL) -> [CapturedShot] {
         let dir = rootDir.appendingPathComponent(item.id.uuidString, isDirectory: true)
-        var out: [CapturedShot] = []
-        for meta in item.frames.sorted(by: { $0.index < $1.index }) {
-            let fURL = dir.appendingPathComponent(meta.filename)
-            guard let diskData = try? Data(contentsOf: fURL) else { continue }
-            let expectedFloats = meta.width * meta.height * 3
-            let expectedBytes = expectedFloats * MemoryLayout<Float16>.size
+        let sortedFrames = item.frames.sorted(by: { $0.index < $1.index })
+        let lock = NSLock()
+        let sem = DispatchSemaphore(value: 4)
+        var outByIdx = [CapturedShot?](repeating: nil, count: sortedFrames.count)
 
-            let rawData: Data
-            if diskData.count == expectedBytes {
-                rawData = diskData
-            } else if let decomp = try? (diskData as NSData).decompressed(using: .lzfse) as Data,
-                      decomp.count == expectedBytes {
-                rawData = decomp
-            } else {
-                continue
-            }
+        DispatchQueue.concurrentPerform(iterations: sortedFrames.count) { pos in
+            sem.wait()
+            defer { sem.signal() }
+            autoreleasepool {
+                let meta = sortedFrames[pos]
+                let fURL = dir.appendingPathComponent(meta.filename)
+                guard let diskData = try? Data(contentsOf: fURL) else { return }
+                let expectedFloats = meta.width * meta.height * 3
+                let expectedBytes = expectedFloats * MemoryLayout<UInt16>.size
 
-            var rgb = [Float](repeating: 0, count: expectedFloats)
-            rawData.withUnsafeBytes { ptr in
-                let f16Ptr = ptr.bindMemory(to: Float16.self)
-                for i in 0..<expectedFloats {
-                    rgb[i] = Float(f16Ptr[i])
+                let rawData: Data
+                if diskData.count == expectedBytes {
+                    rawData = diskData
+                } else if let decomp = try? (diskData as NSData).decompressed(using: .lz4) as Data,
+                          decomp.count == expectedBytes {
+                    rawData = decomp
+                } else if let decomp = try? (diskData as NSData).decompressed(using: .lzfse) as Data,
+                          decomp.count == expectedBytes {
+                    rawData = decomp
+                } else {
+                    return
                 }
+
+                var rgb = [Float](repeating: 0, count: expectedFloats)
+                if meta.width > 0 && meta.height > 0 {
+                    rawData.withUnsafeBytes { srcRaw in
+                        rgb.withUnsafeMutableBytes { dstRaw in
+                            guard let srcBase = srcRaw.baseAddress, let dstBase = dstRaw.baseAddress else { return }
+                            var srcBuf = vImage_Buffer(
+                                data: UnsafeMutableRawPointer(mutating: srcBase),
+                                height: vImagePixelCount(meta.height),
+                                width: vImagePixelCount(meta.width * 3),
+                                rowBytes: meta.width * 3 * MemoryLayout<UInt16>.size
+                            )
+                            var dstBuf = vImage_Buffer(
+                                data: dstBase,
+                                height: vImagePixelCount(meta.height),
+                                width: vImagePixelCount(meta.width * 3),
+                                rowBytes: meta.width * 3 * MemoryLayout<Float>.size
+                            )
+                            vImageConvert_Planar16FtoPlanarF(&srcBuf, &dstBuf, vImage_Flags(kvImageNoFlags))
+                        }
+                    }
+                }
+                let buf = HDRBuffer(width: meta.width, height: meta.height, rgb: rgb, isEDR: meta.isEDR)
+                let shot = CapturedShot(
+                    targetID: meta.targetID,
+                    hdrBuffer: buf,
+                    basis: meta.basis,
+                    hFovRad: meta.hFovRad,
+                    vFovRad: meta.vFovRad,
+                    isHDR: meta.isEDR,
+                    timestamp: meta.timestamp
+                )
+                lock.lock()
+                outByIdx[pos] = shot
+                lock.unlock()
             }
-            let buf = HDRBuffer(width: meta.width, height: meta.height, rgb: rgb, isEDR: meta.isEDR)
-            out.append(CapturedShot(
-                targetID: meta.targetID,
-                hdrBuffer: buf,
-                basis: meta.basis,
-                hFovRad: meta.hFovRad,
-                vFovRad: meta.vFovRad,
-                isHDR: meta.isEDR,
-                timestamp: meta.timestamp
-            ))
         }
-        return out
+        return outByIdx.compactMap { $0 }
     }
 
     nonisolated private static func deleteQueueDiskFolder(jobID: UUID, rootDir: URL) {

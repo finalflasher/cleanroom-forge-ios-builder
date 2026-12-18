@@ -649,6 +649,40 @@ bool runGyroStabilizedDetailStitch(
             finalR64.convertTo(cam.R, CV_32F);
             cameras.push_back(cam);
         }
+
+        // v14.1.0: Gravity-Locked Auto-Horizon (locks global panorama equator strictly to Earth gravity
+        // without altering any relative inter-frame SIFT/Vision rotations: R_i^T * R_j is invariant!)
+        cv::Vec3d sumWorldUp(0.0, 0.0, 0.0);
+        for (int i = 0; i < numImages; i++) {
+            cv::Mat camR64;
+            cameras[i].R.convertTo(camR64, CV_64F);
+            cv::Mat dR = camR64 * R_gyro_cv[i].t();
+            // Map true gravity-UP (0, -1, 0) through residual drift dR
+            cv::Vec3d uWorld(
+                -dR.at<double>(0, 1),
+                -dR.at<double>(1, 1),
+                -dR.at<double>(2, 1)
+            );
+            sumWorldUp += uWorld;
+        }
+        if (cv::norm(sumWorldUp) > 1e-4) {
+            cv::Vec3d uAvg = normalizeVec(sumWorldUp);
+            const cv::Vec3d targetUp(0.0, -1.0, 0.0);
+            cv::Vec3d axis = uAvg.cross(targetUp);
+            double sinA = cv::norm(axis);
+            double cosA = clampDouble(uAvg.dot(targetUp), -1.0, 1.0);
+            double angle = std::atan2(sinA, cosA);
+            if (sinA > 1e-6 && angle <= 20.0 * M_PI / 180.0) {
+                cv::Vec3d rotVec = (axis / sinA) * angle;
+                cv::Mat R_level64;
+                cv::Rodrigues(rotVec, R_level64);
+                cv::Mat R_level32;
+                R_level64.convertTo(R_level32, CV_32F);
+                for (int i = 0; i < numImages; i++) {
+                    cameras[i].R = R_level32 * cameras[i].R;
+                }
+            }
+        }
     } else {
         const std::vector<int> &indices = best.indices;
         cameras = std::move(best.cameras);
@@ -1193,7 +1227,9 @@ bool runGyroStabilizedDetailStitch(
         cv::bitwise_or(unionCoverage(validRect), maskWarped(srcRect), unionCoverage(validRect));
 
         // masksWarped[i] was computed AFTER APAP on already-aligned frames -> 100% watertight, zero gaps!
+        // v14.1.0: 5x5 Gaussian anti-aliasing smooths tiny upscaled binary stair-steps (<3ms/frame).
         cv::resize(masksWarped[i], seamMask, maskWarped.size(), 0, 0, cv::INTER_LINEAR);
+        cv::GaussianBlur(seamMask, seamMask, cv::Size(5, 5), 1.2);
         cv::threshold(seamMask, seamMask, 128, 255, cv::THRESH_BINARY);
         cv::dilate(seamMask, dilatedMask, tinyFullResKernel);
         cv::Mat activeSeam = dilatedMask & maskWarped;
