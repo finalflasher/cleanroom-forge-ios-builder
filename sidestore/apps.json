@@ -20,6 +20,14 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "14.1.2",
+          "date": "2026-12-18T16:36:34Z",
+          "localizedDescription": "Universal Parallax-Aware Center-Priority Trim keeps close foreground objects (tables, railings, boulders, laptops) 100% intact by favoring the centered frame.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.1.2/Orbis.ipa",
+          "size": 4323919,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "14.1.1",
           "date": "2026-12-18T16:16:00Z",
           "localizedDescription": "Graduated frequency-split pyramid removes mid-band brightness lines & thin-object ghost halos (branches, poles, fans), plus sharper 0.15 MP GraphCut seam routing.",
@@ -450,14 +458,23 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "14.1.1",
-      "versionDate": "2026-12-18T16:16:00Z",
-      "versionDescription": "Graduated frequency-split pyramid removes mid-band brightness lines & thin-object ghost halos (branches, poles, fans), plus sharper 0.15 MP GraphCut seam routing.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.1.1/Orbis.ipa",
-      "size": 4260310
+      "version": "14.1.2",
+      "versionDate": "2026-12-18T16:36:34Z",
+      "versionDescription": "Universal Parallax-Aware Center-Priority Trim keeps close foreground objects (tables, railings, boulders, laptops) 100% intact by favoring the centered frame.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.1.2/Orbis.ipa",
+      "size": 4323919
     }
   ],
   "news": [
+    {
+      "title": "Orbis v14.1.2 \u2014 Parallax-Aware Center-Priority Trim",
+      "identifier": "orbis-v14-1-2",
+      "caption": "Keeps close foreground objects intact across all locations by automatically preferring the centered frame over clipped outer edges.",
+      "date": "2026-12-18T16:36:34Z",
+      "tintColor": "#545458",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v14.1.1 \u2014 Zero Ghost Halos & Invisible Shading",
       "identifier": "orbis-v14-1-1",
