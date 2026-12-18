@@ -1,5 +1,5 @@
 {
-  "name": "SphereHDR Official Repo",
+  "name": "Orbis Repo",
   "subtitle": "360\u00b0 True EDR PhotoSphere Camera for iPhone",
   "description": "Official SideStore & AltStore update source for SphereHDR by finalflasher.",
   "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=125",
@@ -10,7 +10,7 @@
   ],
   "apps": [
     {
-      "name": "SphereHDR",
+      "name": "Orbis",
       "bundleIdentifier": "com.finalflasher.spherehdr",
       "developerName": "finalflasher",
       "subtitle": "360\u00b0 True EDR PhotoSphere Camera",
@@ -19,6 +19,15 @@
       "tintColor": "#FFD60A",
       "category": "photo-video",
       "versions": [
+        {
+          "version": "13.0.0",
+          "buildVersion": "37",
+          "date": "2026-12-18T06:35:51Z",
+          "localizedDescription": "\u2022 Renamed to Orbis across Home Screen, Settings, Live Activities, and Lock Screen widgets (same bundle ID for seamless 1-tap SideStore updates).\n\u2022 No-Bleed Sharp Seam: eliminated low-res dilated mask overlap so dark door frames and edges no longer smudge onto light walls/tiles at 8K\u201316K.\n\u2022 Wide Edge-Barrier Seam Routing: dilated 5x5 Sobel edge penalty keeps seams centered in flat walls/tiles and away from door frames and corners.\n\u2022 Local Block Exposure Compensation (BlocksGainCompensator 32x32): smooths glossy tile reflections and indoor light bands across stitch boundaries.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.0.0/Orbis.ipa",
+          "size": 4229184,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "12.6.2",
           "buildVersion": "36",
@@ -272,14 +281,24 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "12.6.2",
-      "versionDate": "2026-12-17T19:31:22Z",
-      "versionDescription": "\u2022 Transparent Lock Screen Live Activity banner: switched from solid dark tint to native translucent clear glass so your wallpaper shines through.\n\u2022 Optically centered Lock Screen 360\u00b0 circular widget: balanced the trailing degree symbol so '360' sits dead-center directly under the camera icon.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v12.6.2/SphereHDR.ipa",
-      "size": 4228537
+      "version": "13.0.0",
+      "versionDate": "2026-12-18T06:35:51Z",
+      "versionDescription": "\u2022 Renamed to Orbis across Home Screen, Settings, Live Activities, and Lock Screen widgets (same bundle ID for seamless 1-tap SideStore updates).\n\u2022 No-Bleed Sharp Seam: eliminated low-res dilated mask overlap so dark door frames and edges no longer smudge onto light walls/tiles at 8K\u201316K.\n\u2022 Wide Edge-Barrier Seam Routing: dilated 5x5 Sobel edge penalty keeps seams centered in flat walls/tiles and away from door frames and corners.\n\u2022 Local Block Exposure Compensation (BlocksGainCompensator 32x32): smooths glossy tile reflections and indoor light bands across stitch boundaries.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.0.0/Orbis.ipa",
+      "size": 4229184
     }
   ],
   "news": [
+    {
+      "title": "Meet Orbis v13.0.0 \u2014 Cleaner Seams",
+      "identifier": "orbis-v13-0-0",
+      "caption": "SphereHDR is now Orbis! Includes No-Bleed Sharp Seams, Wide Edge-Barrier seam routing, and 32\u00d732 local block exposure compensation for cleaner indoor stitches.",
+      "date": "2026-12-18T06:35:51Z",
+      "tintColor": "#F4D35E",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=125",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "SphereHDR v12.6.2 \u2014 Glass Live Activity & Centered 360\u00b0",
       "identifier": "spherehdr-v12-6-2",
