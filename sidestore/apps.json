@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "13.4.1",
+          "buildVersion": "43",
+          "date": "2026-12-18T08:49:07Z",
+          "localizedDescription": "\u2022 Zero Dark Shadow Banding: New Piecewise sRGB-Shadow + Log-EDR curve gives ~8\u00d7 shadow precision, eliminating posterized black/brown/green blobs on black TV screens and wardrobes.\n\u2022 Fixed Gyro-First Bundle Adjustment: Corrected BundleAdjusterRay optical center (ppx=0, ppy=0) for razor-sharp door frames and ceiling moldings.\n\u2022 Frosted Glass Polish: Top Processing/Ready capsule, EV slider, and Settings sheet + cards now use cohesive .ultraThinMaterial frosted glass.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.4.1/Orbis.ipa",
+          "size": 4247552,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "13.4.0",
           "buildVersion": "42",
           "date": "2026-12-18T08:34:48Z",
@@ -326,14 +335,24 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "13.4.0",
-      "versionDate": "2026-12-18T08:34:48Z",
-      "versionDescription": "\u2022 True Gyro-First Bundle Adjustment: Starts 3D pose solving directly from iPhone CoreMotion Gyro (\u00b15% focal lock, \u22646\u00b0 refinement) so close indoor partitions never squish and ceiling beams stay aligned.\n\u2022 Seamless 360\u00b0 Wraparound: Circular crack bridge + \u00b136px cosine seam equalizer eliminates vertical -180\u00b0/+180\u00b0 lines.\n\u2022 Modern Minimal UI Revamp: Frosted .ultraThinMaterial glass controls, 0.5pt hairline borders, monochrome pro badges, cinematic vignette, and cleaner status cues.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.4.0/Orbis.ipa",
-      "size": 4246722
+      "version": "13.4.1",
+      "versionDate": "2026-12-18T08:49:07Z",
+      "versionDescription": "\u2022 Zero Dark Shadow Banding: New Piecewise sRGB-Shadow + Log-EDR curve gives ~8\u00d7 shadow precision, eliminating posterized black/brown/green blobs on black TV screens and wardrobes.\n\u2022 Fixed Gyro-First Bundle Adjustment: Corrected BundleAdjusterRay optical center (ppx=0, ppy=0) for razor-sharp door frames and ceiling moldings.\n\u2022 Frosted Glass Polish: Top Processing/Ready capsule, EV slider, and Settings sheet + cards now use cohesive .ultraThinMaterial frosted glass.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.4.1/Orbis.ipa",
+      "size": 4247552
     }
   ],
   "news": [
+    {
+      "title": "Orbis v13.4.1 \u2014 Smooth Dark Shadows & Full Frosted Glass",
+      "identifier": "orbis-v13-4-1",
+      "caption": "Eliminates black-TV shadow banding, fixes Gyro-First sub-pixel alignment, and brings frosted glass to the Processing pill & Settings.",
+      "date": "2026-12-18T08:49:07Z",
+      "tintColor": "#3A3A3C",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v13.4.0 \u2014 Gyro-First Precision & Minimal Glass UI",
       "identifier": "orbis-v13-4-0",
