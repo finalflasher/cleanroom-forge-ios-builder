@@ -17,7 +17,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                settings.surfaceBackground.ignoresSafeArea()
+                Color.black.opacity(0.18).ignoresSafeArea()
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20 * uScale) {
@@ -30,7 +30,7 @@ struct SettingsView: View {
                         sectionHeader("MORE")
                         moreCard
 
-                        Text("Orbis v13.4.0")
+                        Text("Orbis v13.4.1")
                             .font(.system(size: 11 * tScale, weight: .medium))
                             .monospacedDigit()
                             .foregroundStyle(settings.secondaryText.opacity(0.55))
@@ -115,8 +115,8 @@ struct SettingsView: View {
                     .foregroundStyle(settings.primaryText)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(settings.elevatedSurface, in: Capsule())
-                    .overlay(Capsule().stroke(settings.tonalBorder, lineWidth: 0.7))
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.5))
                 }
             }
             .padding(14 * uScale)
@@ -137,8 +137,8 @@ struct SettingsView: View {
             .tint(settings.toggleTintColor)
             .padding(14 * uScale)
         }
-        .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.75))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
     }
 
     private var overlapDotsRow: some View {
@@ -316,8 +316,8 @@ struct SettingsView: View {
                     .foregroundStyle(settings.primaryText)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(settings.elevatedSurface, in: Capsule())
-                    .overlay(Capsule().stroke(settings.tonalBorder, lineWidth: 0.7))
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.5))
                 }
             }
             .padding(14 * uScale)
@@ -353,8 +353,8 @@ struct SettingsView: View {
             }
             .padding(14 * uScale)
         }
-        .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.75))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
     }
 
     // MARK: - 4. More Card (Viewfinder, Storage, Copy Log)
@@ -405,8 +405,8 @@ struct SettingsView: View {
             }
             .buttonStyle(.plain)
         }
-        .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.75))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
     }
 
     private func subPanelRow(icon: String, title: String, value: String) -> some View {
@@ -454,7 +454,7 @@ private struct ViewfinderHUDSettingsPage: View {
 
     var body: some View {
         ZStack {
-            settings.surfaceBackground.ignoresSafeArea()
+            Color.black.opacity(0.18).ignoresSafeArea()
             ScrollView {
                 VStack(spacing: 18 * uScale) {
                     VStack(spacing: 0) {
@@ -524,8 +524,8 @@ private struct ViewfinderHUDSettingsPage: View {
                             }
                         }
                     }
-                    .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.75))
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
 
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
@@ -545,8 +545,8 @@ private struct ViewfinderHUDSettingsPage: View {
                             .tint(settings.accentColor)
                     }
                     .padding(14 * uScale)
-                    .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.75))
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
                 }
                 .padding(16)
             }
@@ -571,7 +571,7 @@ private struct ProcessingStorageSettingsPage: View {
     var body: some View {
         let liveSupported = jobManager.areLiveActivitiesSupported
         ZStack {
-            settings.surfaceBackground.ignoresSafeArea()
+            Color.black.opacity(0.18).ignoresSafeArea()
             ScrollView {
                 VStack(spacing: 18 * uScale) {
                     VStack(spacing: 0) {
@@ -626,8 +626,8 @@ private struct ProcessingStorageSettingsPage: View {
                         .tint(settings.toggleTintColor)
                         .padding(14 * uScale)
                     }
-                    .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.75))
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
 
                     VStack(spacing: 0) {
                         Toggle(isOn: $settings.saveRawSessions) {
@@ -669,8 +669,8 @@ private struct ProcessingStorageSettingsPage: View {
                         }
                         .padding(14 * uScale)
                     }
-                    .background(settings.cardBackground, in: RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.75))
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
                 }
                 .padding(16)
             }

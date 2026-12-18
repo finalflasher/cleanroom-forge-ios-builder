@@ -257,8 +257,9 @@ BundleAttemptResult tryBundleAdjustPass(
             cv::detail::CameraParams cam;
             cam.focal = expectedWorkFocal;
             cam.aspect = 1.0;
-            cam.ppx = featuresCopy[k].img_size.width * 0.5;
-            cam.ppy = featuresCopy[k].img_size.height * 0.5;
+            // OpenCV BundleAdjusterRay centers keypoints internally and expects ppx = 0, ppy = 0
+            cam.ppx = 0.0;
+            cam.ppy = 0.0;
             cam.t = cv::Mat::zeros(3, 1, CV_32F);
             cv::Mat R32;
             if (origIdx >= 0 && origIdx < (int)gyroInitR->size()) {

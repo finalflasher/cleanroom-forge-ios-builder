@@ -346,6 +346,7 @@ struct CaptureView: View {
         }
         .sheet(isPresented: $showSettings) {
             SettingsView()
+                .presentationBackground(.ultraThinMaterial)
         }
         .sheet(isPresented: $showQueueSheet) {
             StitchQueueSheet()
@@ -464,8 +465,8 @@ struct CaptureView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(settings.hudGlassBackground, in: Capsule())
-        .overlay(Capsule().stroke(settings.tonalBorder, lineWidth: 0.9))
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.5))
     }
 
     // MARK: - Floating Non-Blocking Background Stitch Pill (Dynamic Island Companion)
@@ -485,7 +486,7 @@ struct CaptureView: View {
                                 .font(.system(size: 12.5, weight: .bold))
                                 .monospacedDigit()
                         }
-                        .foregroundStyle(settings.accentForeground)
+                        .foregroundStyle(Color.white)
                     }
                     .buttonStyle(.plain)
 
@@ -494,15 +495,16 @@ struct CaptureView: View {
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(settings.accentForeground.opacity(0.85))
+                            .foregroundStyle(Color.white.opacity(0.75))
                             .padding(3)
                     }
                     .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 15)
                 .padding(.vertical, 7.5)
-                .background(accentGold, in: Capsule())
-                .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 0.6))
+                .shadow(color: .black.opacity(0.28), radius: 10, y: 3)
             )
         } else if job.errorMessage != nil {
             return AnyView(
@@ -519,8 +521,8 @@ struct CaptureView: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 7.5)
-                    .background(settings.hudGlassBackground, in: Capsule())
-                    .overlay(Capsule().stroke(Color.red.opacity(0.6), lineWidth: 1.0))
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Color.red.opacity(0.55), lineWidth: 0.6))
                     .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
                 }
                 .buttonStyle(.plain)
@@ -567,8 +569,8 @@ struct CaptureView: View {
                     }
                     .padding(.horizontal, 15)
                     .padding(.vertical, 7)
-                    .background(settings.hudGlassBackground, in: Capsule())
-                    .overlay(Capsule().stroke(settings.tonalBorder, lineWidth: 0.95))
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.5))
                     .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
                 }
                 .buttonStyle(.plain)

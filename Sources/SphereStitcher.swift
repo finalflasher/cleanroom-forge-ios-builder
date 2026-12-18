@@ -300,9 +300,9 @@ enum SphereStitcher {
                             let sg = sumG / sumW
                             let sb = sumB / sumW
 
-                            var lr = (expf(sr * logDenom) - 1.0) / 5.0
-                            var lg = (expf(sg * logDenom) - 1.0) / 5.0
-                            var lb = (expf(sb * logDenom) - 1.0) / 5.0
+                            var lr = decodeHDRUnit(sr)
+                            var lg = decodeHDRUnit(sg)
+                            var lb = decodeHDRUnit(sb)
                             if !isEDR {
                                 lr = min(1.0, lr); lg = min(1.0, lg); lb = min(1.0, lb)
                             }
@@ -368,9 +368,9 @@ enum SphereStitcher {
                             let bBot: Float = Float(bytes[i01 + 2]) * w01 + Float(bytes[i11 + 2]) * w11
                             let sb: Float = (bTop + bBot) / 255.0
 
-                            var lr = (expf(sr * logDenom) - 1.0) / 5.0
-                            var lg = (expf(sg * logDenom) - 1.0) / 5.0
-                            var lb = (expf(sb * logDenom) - 1.0) / 5.0
+                            var lr = decodeHDRUnit(sr)
+                            var lg = decodeHDRUnit(sg)
+                            var lb = decodeHDRUnit(sb)
                             if !isEDR {
                                 lr = min(1.0, lr); lg = min(1.0, lg); lb = min(1.0, lb)
                             }
@@ -694,21 +694,42 @@ enum SphereStitcher {
         }
     }
 
-    /// Reversible Indigo Log-HDR encoding (k=5.0, maxHDR=6.0 -> +2.6 stops of true EDR headroom preserved through OpenCV!).
+    /// Piecewise sRGB-Shadow + Log-EDR reversible transfer curve:
+    /// Allocates 200/255 levels to [0..1] SDR (zero dark TV/wardrobe shadow banding!)
+    /// while preserving 55/255 smooth log levels for [1..6] (+2.6 stops) True EDR headroom.
+    @inline(__always)
+    private static func encodeHDRUnit(_ linear: Float) -> Float {
+        let x = max(0.0, min(6.0, linear))
+        if x <= 1.0 {
+            let srgb: Float = (x <= 0.0031308) ? (12.92 * x) : (1.055 * powf(x, 1.0 / 2.4) - 0.055)
+            return 0.78 * srgb
+        } else {
+            return 0.78 + 0.22 * (logf(1.0 + (x - 1.0)) / logf(6.0))
+        }
+    }
+
+    @inline(__always)
+    private static func decodeHDRUnit(_ v: Float) -> Float {
+        let u = max(0.0, min(1.0, v))
+        if u <= 0.78 {
+            let s = u / 0.78
+            return (s <= 0.04045) ? (s / 12.92) : powf((s + 0.055) / 1.055, 2.4)
+        } else {
+            let t = (u - 0.78) / 0.22
+            return 1.0 + (expf(t * logf(6.0)) - 1.0)
+        }
+    }
+
     private static func hdrBufferToRGBA8(_ buf: HDRBuffer) -> Data {
         let count = buf.width * buf.height
         var rgba = [UInt8](repeating: 255, count: count * 4)
-        let invLogDenom: Float = 1.0 / logf(1.0 + 5.0 * 6.0)
         buf.rgb.withUnsafeBufferPointer { src in
             for i in 0..<count {
                 let s = i * 3
                 let d = i * 4
-                let r = max(0.0, min(6.0, src[s]))
-                let g = max(0.0, min(6.0, src[s + 1]))
-                let b = max(0.0, min(6.0, src[s + 2]))
-                let er = logf(1.0 + 5.0 * r) * invLogDenom
-                let eg = logf(1.0 + 5.0 * g) * invLogDenom
-                let eb = logf(1.0 + 5.0 * b) * invLogDenom
+                let er = encodeHDRUnit(src[s])
+                let eg = encodeHDRUnit(src[s + 1])
+                let eb = encodeHDRUnit(src[s + 2])
                 rgba[d]     = UInt8(max(0.0, min(255.0, roundf(er * 255.0))))
                 rgba[d + 1] = UInt8(max(0.0, min(255.0, roundf(eg * 255.0))))
                 rgba[d + 2] = UInt8(max(0.0, min(255.0, roundf(eb * 255.0))))
