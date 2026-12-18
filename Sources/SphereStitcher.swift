@@ -728,48 +728,71 @@ enum SphereStitcher {
         }
     }
 
-    /// Piecewise sRGB-Shadow + Log-EDR reversible transfer curve:
-    /// Allocates 200/255 levels to [0..1] SDR (zero dark TV/wardrobe shadow banding!)
-    /// while preserving 55/255 smooth log levels for [1..6] (+2.6 stops) True EDR headroom.
+    /// v14.2.0 Piecewise sRGB-Shadow + Log-EDR reversible transfer curve (+3.0 stops = 8.0 linear headroom):
+    /// Allocates 199/255 levels to [0..1] SDR (zero shadow banding) + 56/255 smooth log levels for [1..8] EDR.
+    private static let log8: Float = logf(8.0)
+
+    private static let decodeHDRLUT: [Float] = {
+        var table = [Float](repeating: 0, count: 1025)
+        let l8 = logf(8.0)
+        for i in 0...1024 {
+            let u = Float(i) / 1024.0
+            if u <= 0.78 {
+                let s = u / 0.78
+                table[i] = (s <= 0.04045) ? (s / 12.92) : powf((s + 0.055) / 1.055, 2.4)
+            } else {
+                let t = (u - 0.78) / 0.22
+                table[i] = expf(t * l8)
+            }
+        }
+        return table
+    }()
+
     @inline(__always)
     private static func encodeHDRUnit(_ linear: Float) -> Float {
-        let x = max(0.0, min(6.0, linear))
+        let x = max(0.0, min(8.0, linear))
         if x <= 1.0 {
             let srgb: Float = (x <= 0.0031308) ? (12.92 * x) : (1.055 * powf(x, 1.0 / 2.4) - 0.055)
             return 0.78 * srgb
         } else {
-            return 0.78 + 0.22 * (logf(1.0 + (x - 1.0)) / logf(6.0))
+            return 0.78 + 0.22 * (logf(x) / log8)
         }
     }
 
     @inline(__always)
     private static func decodeHDRUnit(_ v: Float) -> Float {
-        let u = max(0.0, min(1.0, v))
-        if u <= 0.78 {
-            let s = u / 0.78
-            return (s <= 0.04045) ? (s / 12.92) : powf((s + 0.055) / 1.055, 2.4)
-        } else {
-            let t = (u - 0.78) / 0.22
-            return 1.0 + (expf(t * logf(6.0)) - 1.0)
-        }
+        let f = max(0.0, min(1.0, v)) * 1024.0
+        let i0 = Int(f)
+        if i0 >= 1024 { return decodeHDRLUT[1024] }
+        let frac = f - Float(i0)
+        return decodeHDRLUT[i0] + (decodeHDRLUT[i0 + 1] - decodeHDRLUT[i0]) * frac
     }
 
     private static func hdrBufferToRGBA8(_ buf: HDRBuffer) -> Data {
-        let count = buf.width * buf.height
-        var rgba = [UInt8](repeating: 255, count: count * 4)
+        let w = buf.width
+        let h = buf.height
+        var rgba = Data(count: w * h * 4)
         buf.rgb.withUnsafeBufferPointer { src in
-            for i in 0..<count {
-                let s = i * 3
-                let d = i * 4
-                let er = encodeHDRUnit(src[s])
-                let eg = encodeHDRUnit(src[s + 1])
-                let eb = encodeHDRUnit(src[s + 2])
-                rgba[d]     = UInt8(max(0.0, min(255.0, roundf(er * 255.0))))
-                rgba[d + 1] = UInt8(max(0.0, min(255.0, roundf(eg * 255.0))))
-                rgba[d + 2] = UInt8(max(0.0, min(255.0, roundf(eb * 255.0))))
-                rgba[d + 3] = 255
+            rgba.withUnsafeMutableBytes { dstRaw in
+                guard let srcBase = src.baseAddress,
+                      let dstPtr = dstRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+                DispatchQueue.concurrentPerform(iterations: h) { y in
+                    let rowStart = y * w
+                    let rowEnd = rowStart + w
+                    for i in rowStart..<rowEnd {
+                        let s = i * 3
+                        let d = i * 4
+                        let er = encodeHDRUnit(srcBase[s])
+                        let eg = encodeHDRUnit(srcBase[s + 1])
+                        let eb = encodeHDRUnit(srcBase[s + 2])
+                        dstPtr[d]     = UInt8(max(0.0, min(255.0, er * 255.0 + 0.5)))
+                        dstPtr[d + 1] = UInt8(max(0.0, min(255.0, eg * 255.0 + 0.5)))
+                        dstPtr[d + 2] = UInt8(max(0.0, min(255.0, eb * 255.0 + 0.5)))
+                        dstPtr[d + 3] = 255
+                    }
+                }
             }
         }
-        return Data(rgba)
+        return rgba
     }
 }

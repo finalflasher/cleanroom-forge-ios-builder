@@ -459,9 +459,10 @@ final class CameraManager: NSObject, ObservableObject {
             if hdrMode == .bracket3 && maxBracket >= 3 && !isShaky, let device = self.currentDevice {
                 let bracketed: [AVCaptureBracketedStillImageSettings]
                 if self.lockedExposureEnabled, let baseDur = self.lockedBaseDuration, let baseISO = self.lockedBaseISO {
+                    // v14.2.0: -3.0 EV dark highlight bracket captures unclipped bulbs, windows & sunlight (+3 stops!)
                     let offsets: [Float] = (burstFrames >= 4 && maxBracket >= 4)
-                        ? [-2.0, 0.0, 0.0, 2.0]
-                        : [-2.0, 0.0, 2.0]
+                        ? [-3.0, 0.0, 0.0, 2.0]
+                        : [-3.0, 0.0, 2.0]
                     let pairs = offsets.map {
                         self.makeManualBracketSetting(device: device, baseDuration: baseDur, baseISO: baseISO, evOffset: $0)
                     }
@@ -470,7 +471,7 @@ final class CameraManager: NSObject, ObservableObject {
                 } else {
                     let minBias = device.minExposureTargetBias
                     let maxBias = device.maxExposureTargetBias
-                    let lowB = max(minBias, baseEV - 2.0)
+                    let lowB = max(minBias, baseEV - 3.0)
                     let midB = max(minBias, min(maxBias, baseEV))
                     let highB = min(maxBias, baseEV + 2.0)
                     let biases: [Float] = (burstFrames >= 4 && maxBracket >= 4)

@@ -44,6 +44,16 @@ enum HDRProcessor {
         isAppBackgrounded ? cpuCIContext : gpuCIContext
     }
 
+    private static let linearToP3LUT: [UInt8] = {
+        var table = [UInt8](repeating: 0, count: 4096)
+        for i in 0..<4096 {
+            let c = Float(i) / 4095.0
+            let g: Float = (c <= 0.0031308) ? (12.92 * c) : (1.055 * powf(c, 1.0 / 2.4) - 0.055)
+            table[i] = UInt8(max(0, min(255, Int(g * 255.0 + 0.5))))
+        }
+        return table
+    }()
+
     @inline(__always)
     private static func smoothstep(_ edge0: Float, _ edge1: Float, _ x: Float) -> Float {
         let t = max(0.0, min(1.0, (x - edge0) / max(0.0001, edge1 - edge0)))
@@ -352,7 +362,8 @@ enum HDRProcessor {
                         // Base (0 EV) shot: smooth midtone/shadow anchor
                         let midDiff = (lum - 0.38) / 0.44
                         let gauss = 0.25 + 0.85 * expf(-midDiff * midDiff)
-                        let highlightRoll = 1.0 - smoothstep(0.68, 0.93, peak)
+                        // Hand off smoothly to -3 EV highlight bracket before 0 EV clips
+                        let highlightRoll = 1.0 - smoothstep(0.60, 0.90, peak)
                         wHat = 0.001 + gauss * highlightRoll
                     }
 
@@ -367,9 +378,9 @@ enum HDRProcessor {
         var merged = [Float](repeating: 0, count: count * 3)
         for i in 0..<count {
             let invW = 1.0 / max(0.0001, sumW[i])
-            merged[i * 3]     = min(5.0, max(0.0, sumR[i] * invW))
-            merged[i * 3 + 1] = min(5.0, max(0.0, sumG[i] * invW))
-            merged[i * 3 + 2] = min(5.0, max(0.0, sumB[i] * invW))
+            merged[i * 3]     = min(8.0, max(0.0, sumR[i] * invW))
+            merged[i * 3 + 1] = min(8.0, max(0.0, sumG[i] * invW))
+            merged[i * 3 + 2] = min(8.0, max(0.0, sumB[i] * invW))
         }
 
         return HDRBuffer(width: w, height: h, rgb: merged, isEDR: true)
@@ -400,79 +411,97 @@ enum HDRProcessor {
         let count = w * h
         let isEDR = buffer.isEDR
 
-        @inline(__always)
-        func linearToP3Byte(_ v: Float) -> UInt8 {
-            let c = max(0.0, min(1.0, v))
-            let g: Float = (c <= 0.0031308) ? (12.92 * c) : (1.055 * powf(c, 1.0 / 2.4) - 0.055)
-            return UInt8(max(0, min(255, Int(g * 255.0 + 0.5))))
-        }
-
         let sdrRowBytes = w * 4
         let hdrRowBytes = w * 4 * MemoryLayout<Float16>.size
         var sdrData = Data(count: count * 4)
         var hdrData: Data? = isEDR ? Data(count: count * 4 * MemoryLayout<Float16>.size) : nil
+        let lut = Self.linearToP3LUT
 
-        // Project Indigo / GCam HDR+ Natural Filmic Tone Mapping + True >1.0..6.0 Specular EDR Pop!
+        // v14.2.0 True Dual-Path Apple/Blackmagic HDR + Multi-Core 8K LUT Pipeline:
+        // - HDR layer preserves true physical >1.0..8.0 linear radiance for Apple ISO HDR Gain Map (true high-nit XDR glow!)
+        // - SDR base compresses full [0..8.0] range with C1-smooth Reinhard-Filmic shoulder + gentle highlight chroma roll-off
+        //   so bright bulbs, windows & sunlit skies retain crisp detail in SDR with zero overexposed flat white!
         buffer.rgb.withUnsafeBufferPointer { src in
             sdrData.withUnsafeMutableBytes { sdrRaw in
                 guard let sdrPtr = sdrRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
 
-                let processPixels: (UnsafeMutablePointer<Float16>?) -> Void = { hdrPtr in
-                    for i in 0..<count {
-                        let s = i * 3
-                        let d = i * 4
-                        let r0 = max(0, src[s])
-                        let g0 = max(0, src[s + 1])
-                        let b0 = max(0, src[s + 2])
-
-                        let lum = 0.2126 * r0 + 0.7152 * g0 + 0.0722 * b0
-
-                        var contrastGain: Float = 1.0
-                        if lum > 0.001 && lum < 0.75 {
-                            let shadowAnchor = powf(max(0.0001, lum / 0.18), 1.07) * 0.18
-                            contrastGain = (lum * 0.55 + shadowAnchor * 0.45) / lum
+                let processRows: (UnsafeMutablePointer<Float16>?) -> Void = { hdrPtr in
+                    let srcBase = src.baseAddress!
+                    lut.withUnsafeBufferPointer { lutBuf in
+                        let lutPtr = lutBuf.baseAddress!
+                        @inline(__always)
+                        func toP3Byte(_ v: Float) -> UInt8 {
+                            let idx = Int(max(0.0, min(1.0, v)) * 4095.0 + 0.5)
+                            return lutPtr[idx]
                         }
 
-                        var hr = r0 * contrastGain
-                        var hg = g0 * contrastGain
-                        var hb = b0 * contrastGain
-                        let hLum = 0.2126 * hr + 0.7152 * hg + 0.0722 * hb
-                        if isEDR && hLum > 0.78 {
-                            let t = min(1.0, (hLum - 0.78) / 1.4)
-                            let edrLift = 1.0 + 0.85 * t * t
-                            hr = min(6.0, hr * edrLift)
-                            hg = min(6.0, hg * edrLift)
-                            hb = min(6.0, hb * edrLift)
-                        }
-                        if let hp = hdrPtr {
-                            hp[d]     = Float16(hr)
-                            hp[d + 1] = Float16(hg)
-                            hp[d + 2] = Float16(hb)
-                            hp[d + 3] = Float16(1.0)
-                        }
+                        DispatchQueue.concurrentPerform(iterations: h) { y in
+                            let rowStart = y * w
+                            let rowEnd = rowStart + w
+                            for i in rowStart..<rowEnd {
+                                let s = i * 3
+                                let d = i * 4
+                                let r0 = max(0, srcBase[s])
+                                let g0 = max(0, srcBase[s + 1])
+                                let b0 = max(0, srcBase[s + 2])
 
-                        if hLum > 0.62 {
-                            let mappedLum = 0.62 + 0.36 * (1.0 - exp(-(hLum - 0.62) * 1.15))
-                            let scale = mappedLum / max(0.0001, hLum)
-                            sdrPtr[d]     = linearToP3Byte(hr * scale)
-                            sdrPtr[d + 1] = linearToP3Byte(hg * scale)
-                            sdrPtr[d + 2] = linearToP3Byte(hb * scale)
-                        } else {
-                            sdrPtr[d]     = linearToP3Byte(hr)
-                            sdrPtr[d + 1] = linearToP3Byte(hg)
-                            sdrPtr[d + 2] = linearToP3Byte(hb)
+                                let lum = 0.2126 * r0 + 0.7152 * g0 + 0.0722 * b0
+
+                                var contrastGain: Float = 1.0
+                                if lum > 0.001 && lum < 0.65 {
+                                    let shadowAnchor = powf(max(0.0001, lum / 0.18), 1.06) * 0.18
+                                    contrastGain = (lum * 0.60 + shadowAnchor * 0.40) / lum
+                                }
+
+                                let hr = min(8.0, r0 * contrastGain)
+                                let hg = min(8.0, g0 * contrastGain)
+                                let hb = min(8.0, b0 * contrastGain)
+                                let hLum = 0.2126 * hr + 0.7152 * hg + 0.0722 * hb
+
+                                // True physical high-nit HDR output (>1.0..8.0 linear Extended P3 -> Apple Gain Map)
+                                if let hp = hdrPtr {
+                                    hp[d]     = Float16(hr)
+                                    hp[d + 1] = Float16(hg)
+                                    hp[d + 2] = Float16(hb)
+                                    hp[d + 3] = Float16(1.0)
+                                }
+
+                                // C1-smooth Reinhard-Filmic SDR highlight compression (knee = 0.55, headroom = 0.43 -> [0..0.96])
+                                if hLum > 0.55 {
+                                    let excess = hLum - 0.55
+                                    let mappedLum = 0.55 + 0.43 * (excess / (excess + 0.43))
+                                    let scale = mappedLum / max(0.0001, hLum)
+                                    var sr = hr * scale
+                                    var sg = hg * scale
+                                    var sb = hb * scale
+                                    // Gentle filmic highlight desaturation above 1.2 linear prevents neon-yellow bulb clipping
+                                    if hLum > 1.2 {
+                                        let desat = min(0.32, (hLum - 1.2) / 14.0)
+                                        sr = sr * (1.0 - desat) + mappedLum * desat
+                                        sg = sg * (1.0 - desat) + mappedLum * desat
+                                        sb = sb * (1.0 - desat) + mappedLum * desat
+                                    }
+                                    sdrPtr[d]     = toP3Byte(sr)
+                                    sdrPtr[d + 1] = toP3Byte(sg)
+                                    sdrPtr[d + 2] = toP3Byte(sb)
+                                } else {
+                                    sdrPtr[d]     = toP3Byte(hr)
+                                    sdrPtr[d + 1] = toP3Byte(hg)
+                                    sdrPtr[d + 2] = toP3Byte(hb)
+                                }
+                                sdrPtr[d + 3] = 255
+                            }
                         }
-                        sdrPtr[d + 3] = 255
                     }
                 }
 
                 if isEDR {
                     hdrData?.withUnsafeMutableBytes { hdrRaw in
                         let hdrPtr = hdrRaw.baseAddress?.assumingMemoryBound(to: Float16.self)
-                        processPixels(hdrPtr)
+                        processRows(hdrPtr)
                     }
                 } else {
-                    processPixels(nil)
+                    processRows(nil)
                 }
             }
         }
