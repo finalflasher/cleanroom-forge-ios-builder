@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "13.2.0",
+          "buildVersion": "40",
+          "date": "2026-12-18T07:27:14Z",
+          "localizedDescription": "\u2022 True Hardware-Locked HDR 3\u00d7 Brackets: Fixed AVFoundation auto-bracket re-metering when Light Lock is ON \u2014 now locks Shot #1's exact shutter speed & ISO across every dot (including Night Burst).\n\u2022 2-Pass R/G/B ChannelsCompensator(2): Matches both brightness and color tint across seams without blocky patches.\n\u2022 5-Band MultiBandBlender: Deeper Laplacian pyramid feathering for seamless transitions on flat walls and glossy tiles.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.2.0/Orbis.ipa",
+          "size": 4236972,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "13.1.0",
           "buildVersion": "39",
           "date": "2026-12-18T07:04:05Z",
@@ -299,14 +308,24 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "13.1.0",
-      "versionDate": "2026-12-18T07:04:05Z",
-      "versionDescription": "\u2022 Coarse 4\u00d74 Smooth Mesh Alignment (APAP): aligns tight-room vertical/horizontal parallax (door edges, handles, tile grout) on verified SIFT/Vision inliers with stiff Laplacian smoothing (zero rubbery wobble).\n\u2022 Smooth 4-Band MultiBand + Clean Global GainCompensator: eliminates 32\u00d732 blocky tile glare patches and hard vertical brightness seams while keeping textures crisp.\n\u2022 Fast 0.10 MP GraphCutSeamFinder for up to 24 frames: routes seams cleanly around door handles and corners on standard 22-dot full spheres without hanging.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.1.0/Orbis.ipa",
-      "size": 4231258
+      "version": "13.2.0",
+      "versionDate": "2026-12-18T07:27:14Z",
+      "versionDescription": "\u2022 True Hardware-Locked HDR 3\u00d7 Brackets: Fixed AVFoundation auto-bracket re-metering when Light Lock is ON \u2014 now locks Shot #1's exact shutter speed & ISO across every dot (including Night Burst).\n\u2022 2-Pass R/G/B ChannelsCompensator(2): Matches both brightness and color tint across seams without blocky patches.\n\u2022 5-Band MultiBandBlender: Deeper Laplacian pyramid feathering for seamless transitions on flat walls and glossy tiles.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.2.0/Orbis.ipa",
+      "size": 4236972
     }
   ],
   "news": [
+    {
+      "title": "Orbis v13.2.0 \u2014 True Locked HDR 3\u00d7 & Seamless Lighting",
+      "identifier": "orbis-v13-2-0",
+      "caption": "Hardware-locked manual HDR 3\u00d7 brackets (zero per-dot AE drift!), 2-pass R/G/B color matching & 5-band smooth blending.",
+      "date": "2026-12-18T07:27:14Z",
+      "tintColor": "#3A3A3C",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v13.1.0 \u2014 4\u00d74 APAP Mesh & Smooth Seams",
       "identifier": "orbis-v13-1-0",
