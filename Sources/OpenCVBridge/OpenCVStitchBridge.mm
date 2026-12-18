@@ -368,7 +368,7 @@ bool runGyroStabilizedDetailStitch(
     };
 
     const double workMegapix = 0.90;
-    const double seamMegapix = (numImages > 24) ? 0.12 : ((numImages > 14) ? 0.10 : 0.15);
+    const double seamMegapix = (numImages > 24) ? 0.10 : 0.10;
 
     // 1. High-density rotation-invariant SIFT (3000 keypoints, 0.025 contrast) + CLAHE grayscale pre-pass
     report(0.16, @"1/6 Extracting SIFT features…");
@@ -741,7 +741,7 @@ bool runGyroStabilizedDetailStitch(
         // Reference width ratio: ~1200px per frame at compose scale -> ±28px max outlier rejection, ±10px smooth clamp
         float refW = (float)std::max(100, sizes[0].width);
         const float maxParallaxSeam = 28.0f * (refW / 1200.0f);
-        const float maxClampSeam    = 10.0f * (refW / 1200.0f);
+        const float maxClampSeam    = 12.0f * (refW / 1200.0f);
 
         for (const auto &m : pairwiseMatches) {
             if (m.src_img_idx < 0 || m.dst_img_idx < 0 || m.src_img_idx >= m.dst_img_idx) continue;
@@ -779,17 +779,17 @@ bool runGyroStabilizedDetailStitch(
                 for (int x = 0; x < kGridN; x++) {
                     float w = accW[u].at<float>(y, x);
                     if (w > 0.5f) {
-                        // Stiff Tikhonov damping (w + 4.0) keeps doors, TV, ceiling coves & fan 100% rigid & razor-sharp
-                        dxM.at<float>(y, x) = accDx[u].at<float>(y, x) / (w + 4.0f);
-                        dyM.at<float>(y, x) = accDy[u].at<float>(y, x) / (w + 4.0f);
+                        // Sweet-spot Tikhonov damping (w + 2.5) aligns horizons/edges cleanly while keeping straight lines rigid
+                        dxM.at<float>(y, x) = accDx[u].at<float>(y, x) / (w + 2.5f);
+                        dyM.at<float>(y, x) = accDy[u].at<float>(y, x) / (w + 2.5f);
                         anyData = true;
                     }
                 }
             }
             if (!anyData) continue;
 
-            // 6 passes of stiff Laplacian smoothing guarantees C1 smoothness & zero warp on straight lines
-            for (int iter = 0; iter < 6; iter++) {
+            // 4 passes of C1 Laplacian smoothing keeps horizons, buildings & indoor lines straight without over-damping
+            for (int iter = 0; iter < 4; iter++) {
                 cv::Mat nx = dxM.clone(), ny = dyM.clone();
                 for (int y = 0; y < kGridN; y++) {
                     for (int x = 0; x < kGridN; x++) {
