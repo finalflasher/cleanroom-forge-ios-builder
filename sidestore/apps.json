@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "14.0.6",
+          "buildVersion": "53",
+          "date": "2026-12-18T14:48:46Z",
+          "localizedDescription": "Sweet-spot 4\u00d74 APAP (\u00b112px, w+2.5, 4 passes) for clean universal indoor/outdoor alignment + fast 0.10MP GraphCut seam routing.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.0.6/Orbis.ipa",
+          "size": 4254444,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "14.0.5",
           "buildVersion": "52",
           "date": "2026-12-18T14:30:41Z",
@@ -416,14 +425,24 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "14.0.5",
-      "versionDate": "2026-12-18T14:30:41Z",
-      "versionDescription": "Restores fast ~8\u20139s stitching (removes gamma-lift GraphCut slowdown), stiff 4\u00d74 APAP for razor-sharp doors/TV/fan, and tighter detail sigmoid to kill blade/bezel halos.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.0.5/Orbis.ipa",
-      "size": 4254477
+      "version": "14.0.6",
+      "versionDate": "2026-12-18T14:48:46Z",
+      "versionDescription": "Sweet-spot 4\u00d74 APAP (\u00b112px, w+2.5, 4 passes) for clean universal indoor/outdoor alignment + fast 0.10MP GraphCut seam routing.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.0.6/Orbis.ipa",
+      "size": 4254444
     }
   ],
   "news": [
+    {
+      "title": "Orbis v14.0.6 \u2014 Universal Alignment & Fast 360\u00b0 Seams",
+      "identifier": "orbis-v14-0-6",
+      "caption": "Sweet-spot 4\u00d74 APAP keeps outdoor horizons and indoor edges straight, while 0.10MP GraphCut cuts stitching time across full 360\u00b0 spheres.",
+      "date": "2026-12-18",
+      "tintColor": "#545458",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v14.0.5 \u2014 Fast ~8s Stitching & Razor-Sharp Doors/Fan",
       "identifier": "orbis-v14-0-5",
