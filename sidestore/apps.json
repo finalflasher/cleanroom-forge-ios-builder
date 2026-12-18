@@ -4,7 +4,7 @@
   "description": "Official SideStore & AltStore update source for SphereHDR by finalflasher.",
   "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
   "website": "https://github.com/finalflasher/cleanroom-forge-ios-builder",
-  "tintColor": "#FFD60A",
+  "tintColor": "#545458",
   "featuredApps": [
     "com.finalflasher.spherehdr"
   ],
@@ -16,7 +16,7 @@
       "subtitle": "360\u00b0 True EDR PhotoSphere Camera",
       "localizedDescription": "Google Camera PhotoSphere-style 360\u00b0 HDR camera built for iPhone 16 Pro. Features 1:1 world-locked 100Hz gyroscope guidance, pure auto-capture, Adaptive Night-Mode Multi-Frame Burst Fusion, OpenCV 5.1 C++ AutoStitch, non-blocking background stitching, Raw EDR Sequence Lab, and true Apple ISO HDR Gain-Map + GPano 360\u00b0 export.",
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
-      "tintColor": "#FFD60A",
+      "tintColor": "#545458",
       "category": "photo-video",
       "versions": [
         {
@@ -303,7 +303,7 @@
       "identifier": "orbis-v13-0-1",
       "caption": "Pure monochrome white-on-black Orbis logo with crisp white center dot.",
       "date": "2026-12-18T06:50:02Z",
-      "tintColor": "#1C1C1E",
+      "tintColor": "#3A3A3C",
       "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
       "notify": true,
       "appID": "com.finalflasher.spherehdr"
@@ -313,7 +313,7 @@
       "identifier": "orbis-v13-0-0",
       "caption": "SphereHDR is now Orbis! Includes No-Bleed Sharp Seams, Wide Edge-Barrier seam routing, and 32\u00d732 local block exposure compensation for cleaner indoor stitches.",
       "date": "2026-12-18T06:35:51Z",
-      "tintColor": "#F4D35E",
+      "tintColor": "#3A3A3C",
       "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=125",
       "notify": true,
       "appID": "com.finalflasher.spherehdr"
