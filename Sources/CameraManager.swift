@@ -49,6 +49,9 @@ final class CameraManager: NSObject, ObservableObject {
     private var activeBiases: [Float] = [0.0]
     private var activeHDRMode: HDRMode = .bracket3
     private var activeIsBurstFusion: Bool = false
+    private var lockedExposureEnabled: Bool = false
+    private var lockedBaseDuration: CMTime?
+    private var lockedBaseISO: Float?
 
     func checkPermissionsAndStart() {
         switch AVCaptureDevice.authorizationStatus(for: .video) {
@@ -76,6 +79,11 @@ final class CameraManager: NSObject, ObservableObject {
         DispatchQueue.main.async {
             self.currentLens = lens
             self.isExposureLocked = false
+        }
+        sessionQueue.async { [weak self] in
+            self?.lockedExposureEnabled = false
+            self?.lockedBaseDuration = nil
+            self?.lockedBaseISO = nil
         }
         configureSession(lens: lens)
     }
@@ -168,14 +176,56 @@ final class CameraManager: NSObject, ObservableObject {
                 if locked {
                     if device.isExposureModeSupported(.locked) { device.exposureMode = .locked }
                     if device.isWhiteBalanceModeSupported(.locked) { device.whiteBalanceMode = .locked }
+                    self.lockedExposureEnabled = true
+                    self.lockedBaseDuration = device.exposureDuration
+                    self.lockedBaseISO = device.iso
                 } else {
                     if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
                     if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) { device.whiteBalanceMode = .continuousAutoWhiteBalance }
+                    self.lockedExposureEnabled = false
+                    self.lockedBaseDuration = nil
+                    self.lockedBaseISO = nil
                 }
                 device.unlockForConfiguration()
                 DispatchQueue.main.async { self.isExposureLocked = locked }
             } catch { }
         }
+    }
+
+    /// Builds a hardware-locked manual bracket step so HDR 3x / Burst never re-meters AE per dot.
+    private func makeManualBracketSetting(
+        device: AVCaptureDevice,
+        baseDuration: CMTime,
+        baseISO: Float,
+        evOffset: Float
+    ) -> (setting: AVCaptureManualExposureBracketedStillImageSettings, actualEV: Float) {
+        let minDur = max(1e-6, CMTimeGetSeconds(device.activeFormat.minExposureDuration))
+        let maxFormatDur = CMTimeGetSeconds(device.activeFormat.maxExposureDuration)
+        let maxDur = max(minDur, min(maxFormatDur, 0.25)) // Cap handheld +2 EV shutter at 1/4s; ISO carries remainder
+        let minISO = device.activeFormat.minISO
+        let maxISO = device.activeFormat.maxISO
+
+        let baseDurSec = max(minDur, min(maxDur, CMTimeGetSeconds(baseDuration)))
+        let baseISOClamped = max(minISO, min(maxISO, baseISO))
+
+        let scale = pow(2.0, Double(evOffset))
+        let targetDur = baseDurSec * scale
+        let clampedDur = max(minDur, min(maxDur, targetDur))
+        let remFactor = targetDur / max(1e-7, clampedDur)
+        let clampedISO = max(minISO, min(maxISO, Float(Double(baseISOClamped) * remFactor)))
+
+        let actualRatio = (clampedDur * Double(clampedISO)) / max(1e-9, baseDurSec * Double(baseISOClamped))
+        let actualEV = Float(log2(max(1e-6, actualRatio)))
+        let rawCM = CMTime(seconds: clampedDur, preferredTimescale: 1_000_000_000)
+        let cmDur = CMTimeMaximum(
+            device.activeFormat.minExposureDuration,
+            CMTimeMinimum(device.activeFormat.maxExposureDuration, rawCM)
+        )
+        let setting = AVCaptureManualExposureBracketedStillImageSettings.manualExposureSettings(
+            exposureDuration: cmDur,
+            iso: clampedISO
+        )
+        return (setting, actualEV)
     }
 
     private func startTelemetry() {
@@ -199,7 +249,7 @@ final class CameraManager: NSObject, ObservableObject {
             let shutterCapFPS = Int(round(1.0 / max(1.0 / 60.0, validDur)))
             let measuredFPS = min(maxFPSFromMin, max(15, shutterCapFPS))
 
-            if self.fpsMode == .auto {
+            if self.fpsMode == .auto && !self.lockedExposureEnabled {
                 let currentTarget = self.lastAppliedTargetFPS
                 let wantsSwitch: Int?
                 if currentTarget >= 60 {
@@ -390,19 +440,31 @@ final class CameraManager: NSObject, ObservableObject {
             let codec: AVVideoCodecType = self.photoOutput.availablePhotoCodecTypes.contains(.hevc) ? .hevc : .jpeg
             let baseEV = self.evBias
 
-            // Case 1: HDR 3x Radiance Bracket (centered around user's manual EV bias!)
+            // Case 1: HDR 3x Radiance Bracket (true hardware-locked manual shutter+ISO when Light Lock is ON!)
             if hdrMode == .bracket3 && maxBracket >= 3 && !isShaky, let device = self.currentDevice {
-                let minBias = device.minExposureTargetBias
-                let maxBias = device.maxExposureTargetBias
-                let lowB = max(minBias, baseEV - 2.0)
-                let midB = max(minBias, min(maxBias, baseEV))
-                let highB = min(maxBias, baseEV + 2.0)
-                let biases: [Float] = (burstFrames >= 4 && maxBracket >= 4)
-                    ? [lowB, midB, midB, highB]
-                    : [lowB, midB, highB]
-                self.activeBiases = biases
-                let bracketed = biases.map {
-                    AVCaptureAutoExposureBracketedStillImageSettings.autoExposureSettings(exposureTargetBias: $0)
+                let bracketed: [AVCaptureBracketedStillImageSettings]
+                if self.lockedExposureEnabled, let baseDur = self.lockedBaseDuration, let baseISO = self.lockedBaseISO {
+                    let offsets: [Float] = (burstFrames >= 4 && maxBracket >= 4)
+                        ? [-2.0, 0.0, 0.0, 2.0]
+                        : [-2.0, 0.0, 2.0]
+                    let pairs = offsets.map {
+                        self.makeManualBracketSetting(device: device, baseDuration: baseDur, baseISO: baseISO, evOffset: $0)
+                    }
+                    self.activeBiases = pairs.map { $0.actualEV }
+                    bracketed = pairs.map { $0.setting }
+                } else {
+                    let minBias = device.minExposureTargetBias
+                    let maxBias = device.maxExposureTargetBias
+                    let lowB = max(minBias, baseEV - 2.0)
+                    let midB = max(minBias, min(maxBias, baseEV))
+                    let highB = min(maxBias, baseEV + 2.0)
+                    let biases: [Float] = (burstFrames >= 4 && maxBracket >= 4)
+                        ? [lowB, midB, midB, highB]
+                        : [lowB, midB, highB]
+                    self.activeBiases = biases
+                    bracketed = biases.map {
+                        AVCaptureAutoExposureBracketedStillImageSettings.autoExposureSettings(exposureTargetBias: $0)
+                    }
                 }
                 let settings = AVCapturePhotoBracketSettings(
                     rawPixelFormatType: 0,
@@ -414,15 +476,24 @@ final class CameraManager: NSObject, ObservableObject {
                 return
             }
 
-            // Case 2: Adaptive Night-Mode Multi-Frame Burst Fusion
+            // Case 2: Adaptive Night-Mode Multi-Frame Burst Fusion (respects Light Lock via manual bracket settings)
             let clampedBurst = min(max(1, burstFrames), maxBracket)
             if clampedBurst >= 2 && !isShaky, let device = self.currentDevice {
                 self.activeIsBurstFusion = true
-                let midB = max(device.minExposureTargetBias, min(device.maxExposureTargetBias, baseEV))
-                let biases = [Float](repeating: midB, count: clampedBurst)
-                self.activeBiases = biases
-                let bracketed = biases.map {
-                    AVCaptureAutoExposureBracketedStillImageSettings.autoExposureSettings(exposureTargetBias: $0)
+                let bracketed: [AVCaptureBracketedStillImageSettings]
+                if self.lockedExposureEnabled, let baseDur = self.lockedBaseDuration, let baseISO = self.lockedBaseISO {
+                    let step = self.makeManualBracketSetting(device: device, baseDuration: baseDur, baseISO: baseISO, evOffset: 0.0)
+                    self.activeBiases = [Float](repeating: step.actualEV, count: clampedBurst)
+                    bracketed = (0..<clampedBurst).map { _ in
+                        self.makeManualBracketSetting(device: device, baseDuration: baseDur, baseISO: baseISO, evOffset: 0.0).setting
+                    }
+                } else {
+                    let midB = max(device.minExposureTargetBias, min(device.maxExposureTargetBias, baseEV))
+                    let biases = [Float](repeating: midB, count: clampedBurst)
+                    self.activeBiases = biases
+                    bracketed = biases.map {
+                        AVCaptureAutoExposureBracketedStillImageSettings.autoExposureSettings(exposureTargetBias: $0)
+                    }
                 }
                 let settings = AVCapturePhotoBracketSettings(
                     rawPixelFormatType: 0,

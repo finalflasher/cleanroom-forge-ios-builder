@@ -664,10 +664,10 @@ bool runGyroStabilizedDetailStitch(
     // 5. Smooth Global Gain Compensation + High-Res Center-Biased GraphCut Seam Finder (0.22 MP)
     report(0.70, @"5/6 Exposure & GraphCut seam routing…");
 
-    // Clean global GainCompensator(1) avoids 32x32 blocky glare patches on glossy tiles;
-    // 4-band MultiBandBlender smoothly feathers lighting gradients across seams.
+    // 2-pass per-channel R/G/B ChannelsCompensator(2) matches both exposure and color tint cleanly
+    // without 32x32 blocky patches; 5-band MultiBandBlender smoothly feathers wide gradients across seams.
     cv::Ptr<cv::detail::ExposureCompensator> compensator =
-        cv::makePtr<cv::detail::GainCompensator>(1);
+        cv::makePtr<cv::detail::ChannelsCompensator>(2);
     compensator->feed(corners, imagesWarped, masksWarped);
 
     // Center-weighted seam bias: gently erode the outermost distorted 0.5x rim ONLY where another frame covers it
@@ -832,7 +832,7 @@ bool runGyroStabilizedDetailStitch(
     // Crisp 2-band MultiBandBlender keeps straight lines laser-sharp without blurry double-ghosting
     cv::Ptr<cv::detail::Blender> blender = cv::detail::Blender::createDefault(cv::detail::Blender::MULTI_BAND, false);
     if (auto *mb = dynamic_cast<cv::detail::MultiBandBlender *>(blender.get())) {
-        mb->setNumBands(4);
+        mb->setNumBands(5);
     }
     blender->prepare(composeCorners, composeSizes);
 
