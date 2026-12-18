@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "14.2.1",
+          "buildVersion": "60",
+          "date": "2026-12-18T17:55:16Z",
+          "localizedDescription": "True >1.0 High-Nit Metal EDR 360\u00b0 & Flat HDR, zero grey lamp holes (-2EV base-peak gate), tighter 4.5\u00b0 gyro 360\u00b0 loop lock, and full device/camera/HDR/OpenCV/EDR diagnostic telemetry logs.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.2.1/Orbis.ipa",
+          "size": 4338910,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "14.2.0",
           "date": "2026-12-18T17:07:48Z",
           "localizedDescription": "True 3-Stop Dual-Path HDR (-3 EV bracket, 8.0 linear Apple EDR Gain Map + Filmic SDR highlight compression) plus multi-core SIFT, 8K LUT export & code cleanup.",
@@ -474,14 +483,23 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "14.2.0",
-      "versionDate": "2026-12-18T17:07:48Z",
-      "versionDescription": "True 3-Stop Dual-Path HDR (-3 EV bracket, 8.0 linear Apple EDR Gain Map + Filmic SDR highlight compression) plus multi-core SIFT, 8K LUT export & code cleanup.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.2.0/Orbis.ipa",
-      "size": 4324707
+      "version": "14.2.1",
+      "versionDate": "2026-12-18T17:55:16Z",
+      "versionDescription": "True >1.0 High-Nit Metal EDR 360\u00b0 & Flat HDR, zero grey lamp holes (-2EV base-peak gate), tighter 4.5\u00b0 gyro 360\u00b0 loop lock, and full device/camera/HDR/OpenCV/EDR diagnostic telemetry logs.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.2.1/Orbis.ipa",
+      "size": 4338910
     }
   ],
   "news": [
+    {
+      "title": "Orbis v14.2.1 \u2014 True Metal EDR + Max Telemetry",
+      "identifier": "orbis-v14-2-1",
+      "caption": "Real >1.0 high-nit 360\u00b0 Metal EDR, zero grey lamp holes, 4.5\u00b0 gyro loop lock & full device/pipeline diagnostic logs.",
+      "date": "2026-12-18T17:55:16Z",
+      "tintColor": "#545458",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v14.2.0 \u2014 True 3-Stop Dual-Path HDR & Max Speed",
       "identifier": "orbis-v14-2-0",
