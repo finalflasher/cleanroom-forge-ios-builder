@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "13.6.0",
+          "buildVersion": "45",
+          "date": "2026-12-18T10:16:25Z",
+          "localizedDescription": "Dark smoked frosted glass + crisp white text across the entire app, APAP-first watertight seam routing (zero grey inpaint wall patches), and stiff ±10px APAP to keep ceiling coves & beams straight.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.6.0/Orbis.ipa",
+          "size": 4285120,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "13.5.0",
           "buildVersion": "44",
           "date": "2026-12-18T09:38:04Z",
@@ -344,14 +353,23 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360° HDR PhotoSpheres."
         }
       },
-      "version": "13.5.0",
-      "versionDate": "2026-12-18T09:38:04Z",
-      "versionDescription": "App-wide frosted glass across Stitch Queue, Gallery, Raw Re-Stitch Studio & 360° Viewer, global SF Rounded navigation bar titles across Settings & all sheets, plus APAP-aligned seam masks to eliminate tiny door-edge inpaint smudges.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.5.0/Orbis.ipa",
-      "size": 4273231
+      "version": "13.6.0",
+      "versionDate": "2026-12-18T10:16:25Z",
+      "versionDescription": "Dark smoked frosted glass + crisp white text across the entire app, APAP-first watertight seam routing (zero grey inpaint wall patches), and stiff ±10px APAP to keep ceiling coves & beams straight.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v13.6.0/Orbis.ipa",
+      "size": 4285120
     }
   ],
   "news": [
+    {
+      "title": "Orbis v13.6.0 — Dark Smoked Glass & Zero-Smudge Seams",
+      "identifier": "orbis-v13-6-0",
+      "caption": "Darker smoked frosted glass with crisp white text, APAP-first watertight seams, and straighter ±10px alignment.",
+      "date": "2026-12-18",
+      "tintColor": "#545458",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v13.5.0 — Full Frosted Glass & SF Rounded UI",
       "identifier": "orbis-v13-5-0",
