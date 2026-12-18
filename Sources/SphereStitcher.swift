@@ -3,6 +3,7 @@ import UIKit
 import UserNotifications
 import CoreLocation
 import ImageIO
+import CoreImage
 import simd
 
 enum SphereStitcher {
@@ -504,7 +505,7 @@ enum SphereStitcher {
                 StitchDebugLog.shared.finishRun(success: false, summary: "Cancelled before EDR export")
                 return nil
             }
-            // Sample stitched linear HDR distribution (every 64th pixel -> <3ms at 8K)
+            // Exact full-scan maxLin + >1.0/>2.0 coverage + sampled p50/p99
             do {
                 let sampleStride = max(1, totalPixels / 65536)
                 var lums: [Float] = []
@@ -512,25 +513,24 @@ enum SphereStitcher {
                 var maxLin: Float = 0
                 var above1 = 0
                 var above2 = 0
-                var sampled = 0
-                var i = 0
-                while i < totalPixels {
-                    let o = i * 3
-                    let r = linearRGB[o], g = linearRGB[o + 1], b = linearRGB[o + 2]
-                    let pk = max(r, max(g, b))
-                    let lm = 0.2126 * r + 0.7152 * g + 0.0722 * b
-                    lums.append(lm)
-                    if pk > maxLin { maxLin = pk }
-                    if pk > 1.02 { above1 += 1 }
-                    if pk > 2.0 { above2 += 1 }
-                    sampled += 1
-                    i += sampleStride
+                linearRGB.withUnsafeBufferPointer { ptr in
+                    for i in 0..<totalPixels {
+                        let o = i * 3
+                        let r = ptr[o], g = ptr[o + 1], b = ptr[o + 2]
+                        let pk = max(r, max(g, b))
+                        if pk > maxLin { maxLin = pk }
+                        if pk > 1.02 { above1 += 1 }
+                        if pk > 2.0 { above2 += 1 }
+                        if i % sampleStride == 0 {
+                            lums.append(0.2126 * r + 0.7152 * g + 0.0722 * b)
+                        }
+                    }
                 }
                 lums.sort()
                 let p50 = lums.isEmpty ? 0 : lums[lums.count / 2]
                 let p99 = lums.isEmpty ? 0 : lums[min(lums.count - 1, (lums.count * 99) / 100)]
-                let pct1 = Double(above1) * 100.0 / Double(max(1, sampled))
-                let pct2 = Double(above2) * 100.0 / Double(max(1, sampled))
+                let pct1 = Double(above1) * 100.0 / Double(max(1, totalPixels))
+                let pct2 = Double(above2) * 100.0 / Double(max(1, totalPixels))
                 StitchDebugLog.shared.log(String(format: "StitchedHDR: isEDR=%@ p50=%.3f p99=%.3f maxLin=%.2f >1.0=%.2f%% >2.0=%.2f%% bounds=(%d..%d,%d..%d)",
                     isEDR ? "true" : "false", p50, p99, maxLin, pct1, pct2,
                     bounds.minX, bounds.maxX, bounds.minY, bounds.maxY))
@@ -547,20 +547,28 @@ enum SphereStitcher {
                 StitchDebugLog.shared.finishRun(success: false, summary: "EDR Gain Map encoding failed")
                 return nil
             }
-            // Live-verify ISO HDR Gain Map presence inside exported JPEG bytes
-            do {
-                var hasGainMap = false
-                if let src = CGImageSourceCreateWithData(bundle.gainMapJPEG as CFData, nil),
-                   CGImageSourceCopyAuxiliaryDataInfoAtIndex(src, 0, kCGImageAuxiliaryDataTypeHDRGainMap) != nil {
-                    hasGainMap = true
+            func inspectGainMap(_ data: Data) -> String {
+                var isoGM = false
+                var appleGM = false
+                if let src = CGImageSourceCreateWithData(data as CFData, nil) {
+                    if #available(iOS 18.0, *) {
+                        isoGM = CGImageSourceCopyAuxiliaryDataInfoAtIndex(src, 0, kCGImageAuxiliaryDataTypeISOGainMap) != nil
+                    }
+                    appleGM = CGImageSourceCopyAuxiliaryDataInfoAtIndex(src, 0, kCGImageAuxiliaryDataTypeHDRGainMap) != nil
                 }
-                let kb = Double(bundle.gainMapJPEG.count) / 1024.0
-                let edrBpc = bundle.edr.cgImage?.bitsPerComponent ?? 0
-                let edrCS = (bundle.edr.cgImage?.colorSpace?.name as String?) ?? "?"
-                StitchDebugLog.shared.log(String(format: "ExportHDR: jpeg=%.0fKB hasGainMap=%@ edrPreview=%dx%d(bpc=%d,%@)",
-                    kb, hasGainMap ? "YES" : "NO",
-                    bundle.edr.cgImage?.width ?? 0, bundle.edr.cgImage?.height ?? 0, edrBpc, edrCS))
+                var hr: Float = 1.0
+                if let ci = CIImage(data: data, options: [.expandToHDR: true]) {
+                    hr = ci.contentHeadroom
+                }
+                return String(format: "isoGM=%@ appleGM=%@ hr=%.2fx", isoGM ? "Y" : "N", appleGM ? "Y" : "N", hr)
             }
+            let preGM = inspectGainMap(bundle.gainMapJPEG)
+            let kb = Double(bundle.gainMapJPEG.count) / 1024.0
+            let edrBpc = bundle.edr.cgImage?.bitsPerComponent ?? 0
+            let edrCS = (bundle.edr.cgImage?.colorSpace?.name as String?) ?? "?"
+            StitchDebugLog.shared.log(String(format: "ExportHDR[preGPano]: jpeg=%.0fKB %@ edrPreview=%dx%d(bpc=%d,%@)",
+                kb, preGM,
+                bundle.edr.cgImage?.width ?? 0, bundle.edr.cgImage?.height ?? 0, edrBpc, edrCS))
             // Drop massive 402MB–1.6GB linear float buffer immediately after export unless needed for partial-sphere flat crop
             if enableAutoCap || outW > 8192 {
                 finalHDR = nil
@@ -576,6 +584,8 @@ enum SphereStitcher {
                 engineName: engine.title,
                 location: effectiveLocation
             )
+
+            StitchDebugLog.shared.log("ExportHDR[postGPano]: " + inspectGainMap(gpanoJPEG))
 
             let saved = GPanoMetadataWriter.saveLocally(
                 jpegData: gpanoJPEG,

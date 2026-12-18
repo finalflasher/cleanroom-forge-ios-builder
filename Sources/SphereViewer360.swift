@@ -4,6 +4,7 @@ import SceneKit
 import CoreMotion
 import QuartzCore
 import Metal
+import MetalKit
 
 struct SphereViewer360Sheet: View {
     let edrImage: UIImage
@@ -540,6 +541,9 @@ private struct ZoomableFlatHDRView: View {
     }
 }
 
+/// v14.2.2 Native 120fps Metal (MTKView) Ray-Casted 360° True EDR Sphere Renderer:
+/// Direct RGBA16Float extendedLinearDisplayP3 pipeline with zero SceneKit gamma/tonemap corruption!
+/// Deep rich blacks + real >1.0..8.0x XDR highlights + zero polygon faceting.
 struct SceneKitSphereView: UIViewRepresentable {
     let image: UIImage
     let initialPitchRad: Float
@@ -549,16 +553,22 @@ struct SceneKitSphereView: UIViewRepresentable {
     var yawOffsetDeg: Double = 0
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(initialPitch: initialPitchRad)
+        Coordinator(image: image, initialPitch: initialPitchRad)
     }
 
-    func makeUIView(context: Context) -> SCNView {
-        let scnView = SCNView()
-        scnView.backgroundColor = .black
-        scnView.antialiasingMode = .multisampling4X
+    func makeUIView(context: Context) -> MTKView {
+        let mtkView = MTKView()
+        mtkView.device = MTLCreateSystemDefaultDevice()
+        mtkView.colorPixelFormat = .rgba16Float
+        mtkView.framebufferOnly = true
+        mtkView.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
+        mtkView.preferredFramesPerSecond = 120
+        mtkView.enableSetNeedsDisplay = false
+        mtkView.isPaused = false
+        mtkView.backgroundColor = .black
 
         var layerCSName = "default"
-        if let metalLayer = scnView.layer as? CAMetalLayer {
+        if let metalLayer = mtkView.layer as? CAMetalLayer {
             metalLayer.wantsExtendedDynamicRangeContent = true
             metalLayer.pixelFormat = .rgba16Float
             if let extP3 = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3) {
@@ -567,132 +577,270 @@ struct SceneKitSphereView: UIViewRepresentable {
             }
         }
 
-        let scene = SCNScene()
-        scnView.scene = scene
-
-        // v14.2.1: Upload true 16-bit float RGBA16Float MTLTexture directly from extendedLinearP3 CGImage
-        // so real >1.0..6.0 XDR highlights reach the iPhone XDR display without SceneKit clamping to 1.0 SDR!
-        var uploadedMTLTex: MTLTexture? = nil
-        if let device = scnView.device,
-           let cg = image.cgImage,
-           cg.bitsPerComponent == 16,
-           cg.bitsPerPixel == 64,
-           cg.bitmapInfo.contains(.floatComponents),
-           let rawCF = cg.dataProvider?.data {
-            let desc = MTLTextureDescriptor.texture2DDescriptor(
-                pixelFormat: .rgba16Float,
-                width: cg.width,
-                height: cg.height,
-                mipmapped: false
-            )
-            desc.usage = [.shaderRead]
-            desc.storageMode = .shared
-            if let tex = device.makeTexture(descriptor: desc),
-               let ptr = CFDataGetBytePtr(rawCF) {
-                tex.replace(
-                    region: MTLRegionMake2D(0, 0, cg.width, cg.height),
-                    mipmapLevel: 0,
-                    withBytes: ptr,
-                    bytesPerRow: cg.bytesPerRow
-                )
-                uploadedMTLTex = tex
-            }
-        }
-
-        let scr = UIScreen.main
-        if let tex = uploadedMTLTex {
-            StitchDebugLog.shared.log(String(format: "Viewer360: tex=MTL_RGBA16F(%dx%d) layerCS=%@ camWantsHDR=false screenEDR=%.2fx/%.2fx",
-                tex.width, tex.height, layerCSName, scr.currentEDRHeadroom, scr.potentialEDRHeadroom))
-        } else {
-            let bpc = image.cgImage?.bitsPerComponent ?? 0
-            StitchDebugLog.shared.log(String(format: "Viewer360: tex=UIImage(bpc=%d) layerCS=%@ camWantsHDR=false screenEDR=%.2fx/%.2fx",
-                bpc, layerCSName, scr.currentEDRHeadroom, scr.potentialEDRHeadroom))
-        }
-
-        let sphere = SCNSphere(radius: 10.0)
-        sphere.segmentCount = 96
-        let mat = SCNMaterial()
-        mat.diffuse.contents = uploadedMTLTex ?? image
-        mat.isDoubleSided = true
-        mat.cullMode = .front
-        mat.lightingModel = .constant
-        mat.diffuse.contentsTransform = SCNMatrix4Translate(SCNMatrix4MakeScale(-1, 1, 1), 0.5, 0, 0)
-        mat.diffuse.wrapS = .repeat
-        sphere.materials = [mat]
-
-        let sphereNode = SCNNode(geometry: sphere)
-        scene.rootNode.addChildNode(sphereNode)
-
-        let cameraNode = SCNNode()
-        let cam = SCNCamera()
-        cam.fieldOfView = 75
-        cam.zNear = 0.1
-        cam.zFar = 50
-        // CRITICAL: cam.wantsHDR = false disables SceneKit's SDR filmic tonemapper so >1.0 linear floats
-        // pass straight through the extendedLinearDisplayP3 rgba16Float CAMetalLayer to the XDR screen!
-        cam.wantsHDR = false
-        cam.wantsExposureAdaptation = false
-        cameraNode.camera = cam
-        cameraNode.position = SCNVector3(0, 0, 0)
-        cameraNode.eulerAngles = SCNVector3(initialPitchRad, 0, 0)
-        scene.rootNode.addChildNode(cameraNode)
-        scnView.pointOfView = cameraNode
-
-        context.coordinator.sphereNode = sphereNode
-        context.coordinator.cameraNode = cameraNode
-        context.coordinator.camera = cam
+        context.coordinator.setupMetal(view: mtkView, layerCSName: layerCSName)
+        mtkView.delegate = context.coordinator
 
         let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handlePan(_:)))
         let pinch = UIPinchGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handlePinch(_:)))
-        scnView.addGestureRecognizer(pan)
-        scnView.addGestureRecognizer(pinch)
+        mtkView.addGestureRecognizer(pan)
+        mtkView.addGestureRecognizer(pinch)
 
-        return scnView
+        return mtkView
     }
 
-    func updateUIView(_ uiView: SCNView, context: Context) {
+    func updateUIView(_ uiView: MTKView, context: Context) {
         context.coordinator.setGyroEnabled(useGyro)
-        context.coordinator.sphereNode?.eulerAngles = SCNVector3(
-            Float(pitchOffsetDeg * .pi / 180.0),
-            Float(yawOffsetDeg * .pi / 180.0),
-            Float(rollOffsetDeg * .pi / 180.0)
-        )
+        context.coordinator.rollOffsetRad = Float(rollOffsetDeg * .pi / 180.0)
+        context.coordinator.pitchOffsetRad = Float(pitchOffsetDeg * .pi / 180.0)
+        context.coordinator.yawOffsetRad = Float(yawOffsetDeg * .pi / 180.0)
     }
 
-    static func dismantleUIView(_ uiView: SCNView, coordinator: Coordinator) {
+    static func dismantleUIView(_ uiView: MTKView, coordinator: Coordinator) {
         coordinator.setGyroEnabled(false)
+        uiView.isPaused = true
     }
 
-    final class Coordinator: NSObject {
-        weak var sphereNode: SCNNode?
-        weak var cameraNode: SCNNode?
-        weak var camera: SCNCamera?
+    final class Coordinator: NSObject, MTKViewDelegate {
+        private let image: UIImage
+        private var device: MTLDevice?
+        private var commandQueue: MTLCommandQueue?
+        private var pipelineState: MTLRenderPipelineState?
+        private var texture: MTLTexture?
+        private var isLinearTexture: Float = 1.0
+
         private var yaw: Float = 0
         private var pitch: Float
+        private var fovDeg: Float = 75
         private var gyroActive = false
         private let motion = CMMotionManager()
+        private var gyroMatrix: simd_float3x3 = matrix_identity_float3x3
+        private var hasGyroMatrix = false
 
-        init(initialPitch: Float) {
+        var rollOffsetRad: Float = 0
+        var pitchOffsetRad: Float = 0
+        var yawOffsetRad: Float = 0
+
+        private struct SphereUniforms {
+            var rotCol0: SIMD4<Float>
+            var rotCol1: SIMD4<Float>
+            var rotCol2: SIMD4<Float>
+            var params: SIMD4<Float> // x=tanHalfFovY, y=aspect, z=isLinear, w=0
+        }
+
+        init(image: UIImage, initialPitch: Float) {
+            self.image = image
             self.pitch = max(-.pi * 0.45, min(.pi * 0.45, initialPitch))
+        }
+
+        func setupMetal(view: MTKView, layerCSName: String) {
+            guard let dev = view.device else { return }
+            self.device = dev
+            self.commandQueue = dev.makeCommandQueue()
+
+            let shaderSrc = """
+            #include <metal_stdlib>
+            using namespace metal;
+
+            struct Uniforms {
+                float4 rotCol0;
+                float4 rotCol1;
+                float4 rotCol2;
+                float4 params; // x=tanHalfFovY, y=aspect, z=isLinear
+            };
+
+            struct VSOut {
+                float4 pos [[position]];
+                float2 ndc;
+            };
+
+            vertex VSOut sphereVS(uint vid [[vertex_id]]) {
+                float2 p;
+                if (vid == 0) p = float2(-1.0, -1.0);
+                else if (vid == 1) p = float2(3.0, -1.0);
+                else p = float2(-1.0, 3.0);
+                VSOut o;
+                o.pos = float4(p, 0.0, 1.0);
+                o.ndc = p;
+                return o;
+            }
+
+            inline float srgbToLinear(float c) {
+                return (c <= 0.04045) ? (c / 12.92) : pow((c + 0.055) / 1.055, 2.4);
+            }
+
+            fragment float4 sphereFS(VSOut in [[stage_in]],
+                                     constant Uniforms &u [[buffer(0)]],
+                                     texture2d<float> panoTex [[texture(0)]]) {
+                constexpr sampler s(mag_filter::linear, min_filter::linear, address::repeat, address::clamp_to_edge);
+                float tanHalfY = u.params.x;
+                float aspect = u.params.y;
+                float3 rayCam = normalize(float3(in.ndc.x * aspect * tanHalfY, in.ndc.y * tanHalfY, -1.0));
+                float3x3 R = float3x3(u.rotCol0.xyz, u.rotCol1.xyz, u.rotCol2.xyz);
+                float3 dir = normalize(R * rayCam);
+
+                float lon = atan2(dir.x, -dir.z);
+                float lat = asin(clamp(dir.y, -1.0, 1.0));
+                float uCoord = fract(lon / (2.0 * M_PI_F) + 0.5);
+                float vCoord = clamp(0.5 - lat / M_PI_F, 0.0005, 0.9995);
+
+                float4 col = panoTex.sample(s, float2(uCoord, vCoord));
+                if (u.params.z < 0.5) {
+                    col.r = srgbToLinear(col.r);
+                    col.g = srgbToLinear(col.g);
+                    col.b = srgbToLinear(col.b);
+                }
+                return float4(max(col.rgb, float3(0.0)), 1.0);
+            }
+            """
+
+            do {
+                let lib = try dev.makeLibrary(source: shaderSrc, options: nil)
+                let desc = MTLRenderPipelineDescriptor()
+                desc.vertexFunction = lib.makeFunction(name: "sphereVS")
+                desc.fragmentFunction = lib.makeFunction(name: "sphereFS")
+                desc.colorAttachments[0].pixelFormat = .rgba16Float
+                self.pipelineState = try dev.makeRenderPipelineState(descriptor: desc)
+            } catch {
+                StitchDebugLog.shared.log("Viewer360[Metal] shader error: \(error.localizedDescription)")
+            }
+
+            // Upload true RGBA16Float texture from extendedLinearP3 CGImage (or RGBA8 SDR fallback)
+            var texTag = "none"
+            var maxTexSample: Float = 0.0
+            if let cg = image.cgImage {
+                if cg.bitsPerComponent == 16 && cg.bitsPerPixel == 64 && cg.bitmapInfo.contains(.floatComponents),
+                   let rawCF = cg.dataProvider?.data,
+                   let ptr = CFDataGetBytePtr(rawCF) {
+                    let td = MTLTextureDescriptor.texture2DDescriptor(
+                        pixelFormat: .rgba16Float,
+                        width: cg.width,
+                        height: cg.height,
+                        mipmapped: false
+                    )
+                    td.usage = [.shaderRead]
+                    td.storageMode = .shared
+                    if let tex = dev.makeTexture(descriptor: td) {
+                        tex.replace(region: MTLRegionMake2D(0, 0, cg.width, cg.height),
+                                    mipmapLevel: 0,
+                                    withBytes: ptr,
+                                    bytesPerRow: cg.bytesPerRow)
+                        self.texture = tex
+                        self.isLinearTexture = 1.0
+                        texTag = "RGBA16F(\(cg.width)x\(cg.height))"
+                        let f16Ptr = UnsafeRawPointer(ptr).assumingMemoryBound(to: Float16.self)
+                        let totalF16 = (cg.bytesPerRow / 2) * cg.height
+                        let step = max(4, (totalF16 / 32768) & ~3)
+                        var i = 0
+                        while i + 2 < totalF16 {
+                            let pk = max(Float(f16Ptr[i]), max(Float(f16Ptr[i + 1]), Float(f16Ptr[i + 2])))
+                            if pk.isFinite && pk > maxTexSample { maxTexSample = pk }
+                            i += step
+                        }
+                    }
+                } else {
+                    let w = cg.width, h = cg.height
+                    var rgba = [UInt8](repeating: 255, count: w * h * 4)
+                    let cs = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+                    if let ctx = CGContext(data: &rgba, width: w, height: h, bitsPerComponent: 8,
+                                           bytesPerRow: w * 4, space: cs,
+                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+                        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+                        let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: w, height: h, mipmapped: false)
+                        td.usage = [.shaderRead]
+                        if let tex = dev.makeTexture(descriptor: td) {
+                            tex.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: rgba, bytesPerRow: w * 4)
+                            self.texture = tex
+                            self.isLinearTexture = 0.0
+                            texTag = "RGBA8(\(w)x\(h))"
+                            maxTexSample = 1.0
+                        }
+                    }
+                }
+            }
+            let scr = UIScreen.main
+            StitchDebugLog.shared.log(String(format: "Viewer360[Metal]: tex=%@ linear=%.0f layerCS=%@ maxTex=%.2f screenEDR=%.2fx/%.2fx",
+                texTag, isLinearTexture, layerCSName, maxTexSample, scr.currentEDRHeadroom, scr.potentialEDRHeadroom))
+        }
+
+        private func rotX(_ a: Float) -> simd_float3x3 {
+            let c = cos(a), s = sin(a)
+            return simd_float3x3(columns: (
+                SIMD3<Float>(1, 0, 0),
+                SIMD3<Float>(0, c, s),
+                SIMD3<Float>(0, -s, c)
+            ))
+        }
+
+        private func rotY(_ a: Float) -> simd_float3x3 {
+            let c = cos(a), s = sin(a)
+            return simd_float3x3(columns: (
+                SIMD3<Float>(c, 0, -s),
+                SIMD3<Float>(0, 1, 0),
+                SIMD3<Float>(s, 0, c)
+            ))
+        }
+
+        private func rotZ(_ a: Float) -> simd_float3x3 {
+            let c = cos(a), s = sin(a)
+            return simd_float3x3(columns: (
+                SIMD3<Float>(c, s, 0),
+                SIMD3<Float>(-s, c, 0),
+                SIMD3<Float>(0, 0, 1)
+            ))
+        }
+
+        func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+
+        func draw(in view: MTKView) {
+            guard let queue = commandQueue,
+                  let pipe = pipelineState,
+                  let tex = texture,
+                  let rpd = view.currentRenderPassDescriptor,
+                  let drawable = view.currentDrawable,
+                  let cmd = queue.makeCommandBuffer(),
+                  let enc = cmd.makeRenderCommandEncoder(descriptor: rpd) else { return }
+
+            let ds = view.drawableSize
+            let aspect = Float(max(1.0, ds.width) / max(1.0, ds.height))
+            let tanHalfY = tan(fovDeg * 0.5 * .pi / 180.0)
+
+            let camR: simd_float3x3
+            if gyroActive && hasGyroMatrix {
+                camR = gyroMatrix
+            } else {
+                camR = rotY(-yaw) * rotX(pitch)
+            }
+            let straightenInv = rotZ(-rollOffsetRad) * rotX(-pitchOffsetRad) * rotY(-yawOffsetRad)
+            let R = straightenInv * camR
+
+            var uniforms = SphereUniforms(
+                rotCol0: SIMD4<Float>(R.columns.0, 0),
+                rotCol1: SIMD4<Float>(R.columns.1, 0),
+                rotCol2: SIMD4<Float>(R.columns.2, 0),
+                params: SIMD4<Float>(tanHalfY, aspect, isLinearTexture, 0)
+            )
+
+            enc.setRenderPipelineState(pipe)
+            enc.setFragmentBytes(&uniforms, length: MemoryLayout<SphereUniforms>.stride, index: 0)
+            enc.setFragmentTexture(tex, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            enc.endEncoding()
+            cmd.present(drawable)
+            cmd.commit()
         }
 
         @objc func handlePan(_ gesture: UIPanGestureRecognizer) {
             guard !gyroActive else { return }
             let t = gesture.translation(in: gesture.view)
             gesture.setTranslation(.zero, in: gesture.view)
-
             yaw += Float(t.x) * 0.0045
             pitch = max(-.pi * 0.48, min(.pi * 0.48, pitch + Float(t.y) * 0.0045))
-            cameraNode?.eulerAngles = SCNVector3(pitch, yaw, 0)
         }
 
         @objc func handlePinch(_ gesture: UIPinchGestureRecognizer) {
-            guard let cam = camera else { return }
-            if gesture.state == .changed {
-                let nextFov = cam.fieldOfView / CGFloat(gesture.scale)
-                cam.fieldOfView = max(35, min(105, nextFov))
-                gesture.scale = 1.0
-            }
+            let scale = Float(gesture.scale)
+            gesture.scale = 1.0
+            fovDeg = max(35, min(105, fovDeg / max(0.5, min(2.0, scale))))
         }
 
         func setGyroEnabled(_ enabled: Bool) {
@@ -702,24 +850,17 @@ struct SceneKitSphereView: UIViewRepresentable {
                 guard motion.isDeviceMotionAvailable else { return }
                 motion.deviceMotionUpdateInterval = 1.0 / 60.0
                 motion.startDeviceMotionUpdates(using: .xArbitraryZVertical, to: .main) { [weak self] data, _ in
-                    guard let q = data?.attitude.quaternion, let node = self?.cameraNode else { return }
-                    let gq = simd_quatf(ix: Float(q.x), iy: Float(q.y), iz: Float(q.z), r: Float(q.w))
-                    let rotX = simd_quatf(angle: -.pi / 2, axis: SIMD3<Float>(1, 0, 0))
-                    node.simdOrientation = rotX * gq
+                    guard let self = self, let m = data?.attitude.rotationMatrix else { return }
+                    let r = SIMD3<Float>(Float(m.m11), Float(m.m31), Float(-m.m21))
+                    let u = SIMD3<Float>(Float(m.m12), Float(m.m32), Float(-m.m22))
+                    let b = SIMD3<Float>(Float(m.m13), Float(m.m33), Float(-m.m23))
+                    self.gyroMatrix = simd_float3x3(columns: (r, u, b))
+                    self.hasGyroMatrix = true
                 }
             } else {
                 motion.stopDeviceMotionUpdates()
+                hasGyroMatrix = false
             }
         }
     }
-}
-
-struct ActivityShareView: UIViewControllerRepresentable {
-    let items: [Any]
-
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
-    }
-
-    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }

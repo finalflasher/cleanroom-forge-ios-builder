@@ -628,8 +628,8 @@ bool runGyroStabilizedDetailStitch(
             }
         }
 
-        // v14.2.1: Tighter 4.5-deg Gyro-Anchored Loop Lock prevents vertical 360° loop-closure drift steps!
-        const double maxPoseDeviationRad = 4.5 * M_PI / 180.0;
+        // v14.2.2: 6.5-deg Gyro-Anchored Loop Lock (prevents 9°+ 360° drift without forcing 4.8° frames to raw gyro!)
+        const double maxPoseDeviationRad = 6.5 * M_PI / 180.0;
         usedFullImgs.reserve(numImages);
         usedSeamImgs.reserve(numImages);
         usedFullSizes.reserve(numImages);
@@ -637,6 +637,7 @@ bool runGyroStabilizedDetailStitch(
 
         double maxDevDeg = 0.0, sumDevDeg = 0.0;
         int solvedUsedCount = 0, gyroFallbackCount = 0;
+        NSMutableArray<NSString *> *perFrameDev = [NSMutableArray arrayWithCapacity:numImages];
         for (int i = 0; i < numImages; i++) {
             usedFullImgs.push_back(fullImgs[i]);
             usedSeamImgs.push_back(seamImgs[i]);
@@ -663,15 +664,19 @@ bool runGyroStabilizedDetailStitch(
                 if (devRad <= maxPoseDeviationRad) {
                     finalR64 = R_aligned;
                     solvedUsedCount++;
+                    [perFrameDev addObject:[NSString stringWithFormat:@"#%d:%.1f°", i, devDeg]];
                 } else {
                     gyroFallbackCount++;
+                    [perFrameDev addObject:[NSString stringWithFormat:@"#%d:%.1f°(FB)", i, devDeg]];
                 }
             } else {
                 gyroFallbackCount++;
+                [perFrameDev addObject:[NSString stringWithFormat:@"#%d:UNSOLVED", i]];
             }
             finalR64.convertTo(cam.R, CV_32F);
             cameras.push_back(cam);
         }
+        diag([NSString stringWithFormat:@"PosePerFrame: %@", [perFrameDev componentsJoinedByString:@" "]]);
 
         // v14.1.0: Gravity-Locked Auto-Horizon (locks global panorama equator strictly to Earth gravity
         // without altering any relative inter-frame SIFT/Vision rotations: R_i^T * R_j is invariant!)
@@ -1261,6 +1266,12 @@ bool runGyroStabilizedDetailStitch(
 
     // 6. Full-Resolution Spherical Compositing + Crisp 2-Band MultiBand Blending (zero border-bleed!)
     report(0.84, @"6/6 Multi-band seamless blending…");
+    double hdrInMaxByte = 0.0;
+    for (int i = 0; i < nUsed; i++) {
+        double mn = 0, mx = 0;
+        cv::minMaxLoc(usedFullImgs[i].reshape(1), &mn, &mx);
+        hdrInMaxByte = std::max(hdrInMaxByte, mx);
+    }
 
     composeScale = 1.0;
     double composeWorkAspect = composeScale / workScale;
@@ -1360,7 +1371,23 @@ bool runGyroStabilizedDetailStitch(
             maskWarped = alignedMask;
         }
 
+        // v14.2.2: Protect log-encoded >1.0 EDR highlights (byte > 199) from GainCompensator crushing!
+        cv::Mat origWarpedHDR = imgWarped.clone();
         compensator->apply(i, composeCorners[i], imgWarped, maskWarped);
+        for (int y = 0; y < imgWarped.rows; y++) {
+            const cv::Vec3b *op = origWarpedHDR.ptr<cv::Vec3b>(y);
+            cv::Vec3b *cp = imgWarped.ptr<cv::Vec3b>(y);
+            for (int x = 0; x < imgWarped.cols; x++) {
+                for (int c = 0; c < 3; c++) {
+                    uchar ov = op[x][c];
+                    if (ov > 192) {
+                        float t = std::min(1.0f, (float)(ov - 192) / 14.0f);
+                        float blended = (float)cp[x][c] * (1.0f - t) + (float)ov * t;
+                        cp[x][c] = (uchar)std::min(255.0f, std::max((float)cp[x][c], blended));
+                    }
+                }
+            }
+        }
 
         cv::Point relTL = composeCorners[i] - dstRoi.tl();
         cv::Rect targetRect(relTL.x, relTL.y, maskWarped.cols, maskWarped.rows);
@@ -1392,8 +1419,22 @@ bool runGyroStabilizedDetailStitch(
 
         cv::Mat imgF;
         imgWarped(srcRect).convertTo(imgF, CV_32FC3);
-        cv::multiply(imgF, cv::Scalar(wbGains[i][0], wbGains[i][1], wbGains[i][2]), imgF);
-        cv::min(cv::max(imgF, 0.0f), 255.0f, imgF);
+        // Apply WB tint only to SDR range [0..196] and smoothly fade to 1.0 in EDR highlight band (>204)
+        const cv::Vec3f wbg = wbGains[i];
+        for (int y = 0; y < imgF.rows; y++) {
+            cv::Vec3f *fp = imgF.ptr<cv::Vec3f>(y);
+            for (int x = 0; x < imgF.cols; x++) {
+                for (int c = 0; c < 3; c++) {
+                    float v = fp[x][c];
+                    float g = wbg[c];
+                    if (v > 196.0f) {
+                        float t = std::min(1.0f, (v - 196.0f) / 10.0f);
+                        g = g * (1.0f - t) + 1.0f * t;
+                    }
+                    fp[x][c] = std::min(255.0f, std::max(0.0f, v * g));
+                }
+            }
+        }
 
         cv::Rect dstInTile(validRect.x - tileX0, validRect.y - tileY0, validRect.width, validRect.height);
         imgF.copyTo(tileImg(dstInTile));
@@ -1544,6 +1585,11 @@ bool runGyroStabilizedDetailStitch(
         return false;
     }
 
+    {
+        double mnOut = 0, mxOut = 0;
+        cv::minMaxLoc(outPanoBGR.reshape(1), &mnOut, &mxOut);
+        diag([NSString stringWithFormat:@"HDRBytes: inMax=%.0f outMax=%.0f composeScale=%.3f", hdrInMaxByte, mxOut, composeScale]);
+    }
     outWarpedScale = composeWarpedScale;
     outRoiX = dstRoi.x;
     outRoiY = dstRoi.y;
