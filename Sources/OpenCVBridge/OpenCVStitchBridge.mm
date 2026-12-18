@@ -1069,6 +1069,87 @@ bool runGyroStabilizedDetailStitch(
                 }
             }
 
+            // 4d. Universal Parallax-Aware Center-Priority Trim (v14.1.2):
+            // Yields outer-rim (<=28%) parallax-mismatched foreground objects (tables, railings, rocks, laptops, signs)
+            // to the frame where the object is centered, while leaving distant zero-parallax scenery 100% untouched.
+            std::vector<cv::Mat> distNorms(nUsed);
+            std::vector<cv::Mat> blurImgs(nUsed);
+            cv::Mat bestCenterDist(seamRoi.size(), CV_32FC1, cv::Scalar(-1.0f));
+            cv::Mat bestCenterBGR(seamRoi.size(), CV_32FC3, cv::Scalar(0.0f, 0.0f, 0.0f));
+
+            for (int i = 0; i < nUsed; i++) {
+                cv::Mat dt;
+                cv::distanceTransform(origMasks[i], dt, cv::DIST_L2, 3);
+                double maxD = 1.0;
+                cv::minMaxLoc(dt, nullptr, &maxD);
+                if (maxD < 1.0) maxD = 1.0;
+                dt.convertTo(distNorms[i], CV_32FC1, 1.0 / maxD);
+
+                cv::Mat imgM = imagesWarpedF[i].getMat(cv::ACCESS_READ);
+                cv::GaussianBlur(imgM, blurImgs[i], cv::Size(7, 7), 1.5);
+
+                cv::Point rel = corners[i] - seamRoi.tl();
+                cv::Rect r = cv::Rect(rel.x, rel.y, origMasks[i].cols, origMasks[i].rows) & cv::Rect(0, 0, seamRoi.width, seamRoi.height);
+                if (r.width <= 0 || r.height <= 0) continue;
+                int sx0 = r.x - rel.x, sy0 = r.y - rel.y;
+                for (int y = 0; y < r.height; y++) {
+                    const uchar *mp = origMasks[i].ptr<uchar>(sy0 + y) + sx0;
+                    const float *dp = distNorms[i].ptr<float>(sy0 + y) + sx0;
+                    const cv::Vec3f *bp = blurImgs[i].ptr<cv::Vec3f>(sy0 + y) + sx0;
+                    float *bdp = bestCenterDist.ptr<float>(r.y + y) + r.x;
+                    cv::Vec3f *bbp = bestCenterBGR.ptr<cv::Vec3f>(r.y + y) + r.x;
+                    for (int x = 0; x < r.width; x++) {
+                        if (mp[x] > 0 && dp[x] > bdp[x]) {
+                            bdp[x] = dp[x];
+                            bbp[x] = bp[x];
+                        }
+                    }
+                }
+            }
+
+            std::vector<cv::Mat> parallaxRimWarped(nUsed);
+            cv::Mat parallaxDilateK = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(21, 21));
+            for (int i = 0; i < nUsed; i++) {
+                cv::Mat pMask = cv::Mat::zeros(origMasks[i].size(), CV_8U);
+                cv::Mat outerAllowed = cv::Mat::zeros(origMasks[i].size(), CV_8U);
+                cv::Point rel = corners[i] - seamRoi.tl();
+                cv::Rect r = cv::Rect(rel.x, rel.y, origMasks[i].cols, origMasks[i].rows) & cv::Rect(0, 0, seamRoi.width, seamRoi.height);
+                if (r.width <= 0 || r.height <= 0) continue;
+                int sx0 = r.x - rel.x, sy0 = r.y - rel.y;
+                bool anyParallax = false;
+                for (int y = 0; y < r.height; y++) {
+                    const uchar *mp = origMasks[i].ptr<uchar>(sy0 + y) + sx0;
+                    const float *dp = distNorms[i].ptr<float>(sy0 + y) + sx0;
+                    const cv::Vec3f *bp = blurImgs[i].ptr<cv::Vec3f>(sy0 + y) + sx0;
+                    const float *bdp = bestCenterDist.ptr<float>(r.y + y) + r.x;
+                    const cv::Vec3f *bbp = bestCenterBGR.ptr<cv::Vec3f>(r.y + y) + r.x;
+                    uchar *pmp = pMask.ptr<uchar>(sy0 + y) + sx0;
+                    uchar *oap = outerAllowed.ptr<uchar>(sy0 + y) + sx0;
+                    for (int x = 0; x < r.width; x++) {
+                        if (mp[x] == 0) continue;
+                        float d = dp[x];
+                        float bd = bdp[x];
+                        if (d < 0.34f && bd > d + 0.08f) {
+                            oap[x] = 255;
+                            if (d < 0.28f && bd > d + 0.14f) {
+                                float diff = std::abs(bp[x][0] - bbp[x][0])
+                                           + std::abs(bp[x][1] - bbp[x][1])
+                                           + std::abs(bp[x][2] - bbp[x][2]);
+                                if (diff > 66.0f) {
+                                    pmp[x] = 255;
+                                    anyParallax = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                if (anyParallax) {
+                    cv::Mat dilatedP;
+                    cv::dilate(pMask, dilatedP, parallaxDilateK);
+                    parallaxRimWarped[i] = dilatedP & outerAllowed;
+                }
+            }
+
             // Gentle 3% overlap-safe rim trim (max 12px) avoids distorted 0.5x border edges without chopping close objects
             int trimPx = std::max(2, std::min(12, (int)std::round(std::min(seamImgs[0].cols, seamImgs[0].rows) * 0.03)));
             cv::Mat trimKernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(trimPx * 2 + 1, trimPx * 2 + 1));
@@ -1077,6 +1158,9 @@ bool runGyroStabilizedDetailStitch(
                 cv::erode(origMasks[i], eroded, trimKernel);
                 if (!edgeHumanWarped[i].empty() && edgeHumanWarped[i].size() == eroded.size()) {
                     eroded.setTo(0, edgeHumanWarped[i] > 0);
+                }
+                if (!parallaxRimWarped[i].empty() && parallaxRimWarped[i].size() == eroded.size()) {
+                    eroded.setTo(0, parallaxRimWarped[i] > 0);
                 }
                 cv::Point rel = corners[i] - seamRoi.tl();
                 cv::Rect r = cv::Rect(rel.x, rel.y, origMasks[i].cols, origMasks[i].rows) & cv::Rect(0, 0, covCount.cols, covCount.rows);
