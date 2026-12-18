@@ -20,6 +20,14 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "14.1.1",
+          "date": "2026-12-18T16:16:00Z",
+          "localizedDescription": "Graduated frequency-split pyramid removes mid-band brightness lines & thin-object ghost halos (branches, poles, fans), plus sharper 0.15 MP GraphCut seam routing.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.1.1/Orbis.ipa",
+          "size": 4260310,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "14.1.0",
           "date": "2026-12-18T15:54:47Z",
           "localizedDescription": "5\u00d75 Gaussian seam anti-aliasing, 4-way SIMD/LZ4 parallel buffering, live 'Pivot around lens' hint, and Gravity-Locked Auto-Horizon for dead-flat horizons everywhere.",
@@ -442,14 +450,23 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "14.1.0",
-      "versionDate": "2026-12-18T15:54:47Z",
-      "versionDescription": "5\u00d75 Gaussian seam anti-aliasing, 4-way SIMD/LZ4 parallel buffering, live 'Pivot around lens' hint, and Gravity-Locked Auto-Horizon for dead-flat horizons everywhere.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.1.0/Orbis.ipa",
-      "size": 4260522
+      "version": "14.1.1",
+      "versionDate": "2026-12-18T16:16:00Z",
+      "versionDescription": "Graduated frequency-split pyramid removes mid-band brightness lines & thin-object ghost halos (branches, poles, fans), plus sharper 0.15 MP GraphCut seam routing.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.1.1/Orbis.ipa",
+      "size": 4260310
     }
   ],
   "news": [
+    {
+      "title": "Orbis v14.1.1 \u2014 Zero Ghost Halos & Invisible Shading",
+      "identifier": "orbis-v14-1-1",
+      "caption": "Graduated pyramid blending + 0.15 MP GraphCut eliminates vertical shading lines and thin-object ghost shadows universally.",
+      "date": "2026-12-18T16:16:00Z",
+      "tintColor": "#545458",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v14.1.0 \u2014 Auto-Horizon, Pivot-Assist & Faster Queue",
       "identifier": "orbis-v14-1-0",
