@@ -553,13 +553,11 @@ final class AppSettings: ObservableObject {
     }
 
     var primaryText: Color {
-        let t = seedHSB
-        return Color(hue: t.h, saturation: t.s < 0.08 ? 0.0 : 0.06, brightness: 0.98)
+        Color.white
     }
 
     var secondaryText: Color {
-        let t = seedHSB
-        return Color(hue: t.h, saturation: t.s < 0.08 ? 0.0 : 0.18, brightness: 0.76)
+        Color.white.opacity(0.80)
     }
 
     /// Ensures iOS Toggle switch tracks always have strong contrast behind the white thumb (fixes washed-out white Titanium switches).
@@ -1005,5 +1003,18 @@ final class StitchDebugLog {
 
     func copyToClipboard() {
         UIPasteboard.general.string = latestLog
+    }
+}
+
+
+extension View {
+    /// Sleek dark smoked frosted glass (true ultraThinMaterial blur + dark smoke tint)
+    func smokedGlassBackground<S: Shape>(_ shape: S, darkness: Double = 0.44) -> some View {
+        self.background {
+            ZStack {
+                shape.fill(.ultraThinMaterial)
+                shape.fill(Color.black.opacity(darkness))
+            }
+        }
     }
 }

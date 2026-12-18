@@ -79,7 +79,7 @@ struct SphereViewer360Sheet: View {
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(settings.primaryText)
                             .frame(width: 38, height: 38)
-                            .background(.ultraThinMaterial, in: Circle())
+                            .smokedGlassBackground(Circle(), darkness: 0.36)
                             .overlay(Circle().stroke(Color.white.opacity(0.16), lineWidth: 0.5))
                     }
 
@@ -91,7 +91,7 @@ struct SphereViewer360Sheet: View {
                         modeChip(title: isPartialSphere ? "Flat Crop" : "Flat HDR", index: 1)
                     }
                     .padding(3)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .smokedGlassBackground(Capsule(), darkness: 0.36)
                     .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.5))
 
                     Spacer()
@@ -111,7 +111,7 @@ struct SphereViewer360Sheet: View {
                                         if showStraightenPanel {
                                             Circle().fill(accentGold)
                                         } else {
-                                            Circle().fill(.ultraThinMaterial)
+                                            ZStack { Circle().fill(.ultraThinMaterial); Circle().fill(Color.black.opacity(0.36)) }
                                         }
                                     }
                                     .overlay(Circle().stroke(Color.white.opacity(0.16), lineWidth: 0.5))
@@ -128,7 +128,7 @@ struct SphereViewer360Sheet: View {
                                         if useGyro {
                                             Circle().fill(accentGold)
                                         } else {
-                                            Circle().fill(.ultraThinMaterial)
+                                            ZStack { Circle().fill(.ultraThinMaterial); Circle().fill(Color.black.opacity(0.36)) }
                                         }
                                     }
                                     .overlay(Circle().stroke(Color.white.opacity(0.16), lineWidth: 0.5))
@@ -173,7 +173,7 @@ struct SphereViewer360Sheet: View {
                                 .foregroundStyle(settings.primaryText)
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 11)
-                                .background(.ultraThinMaterial, in: Capsule())
+                                .smokedGlassBackground(Capsule(), darkness: 0.36)
                                 .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.5))
                         }
                         .sheet(isPresented: $showShareSheet) {
@@ -265,7 +265,7 @@ struct SphereViewer360Sheet: View {
             sliderRow(title: "Front Yaw", value: $straightenYawDeg, range: -180...180, suffix: "°")
         }
         .padding(14)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .smokedGlassBackground(RoundedRectangle(cornerRadius: 18, style: .continuous), darkness: 0.36)
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.16), lineWidth: 0.5))
     }
 

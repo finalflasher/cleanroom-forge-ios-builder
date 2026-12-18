@@ -245,7 +245,7 @@ struct CaptureView: View {
                     .foregroundStyle(isTooShakyWarning ? warnAmber : Color.white.opacity(0.92))
                     .padding(.horizontal, 12)
                     .padding(.vertical, 5)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .smokedGlassBackground(Capsule(), darkness: 0.36)
                     .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.5))
                     .padding(.bottom, 10 * uScale + max(0, (uScale - 1.0) * 22))
 
@@ -391,7 +391,7 @@ struct CaptureView: View {
             .foregroundStyle(Color.white.opacity(0.95))
             .padding(.horizontal, 11)
             .padding(.vertical, 6)
-            .background(.ultraThinMaterial, in: Capsule())
+            .smokedGlassBackground(Capsule(), darkness: 0.36)
             .overlay(Capsule().stroke(Color.white.opacity(isHybrid ? 0.28 : 0.16), lineWidth: 0.5))
         }
         .buttonStyle(.plain)
@@ -426,7 +426,7 @@ struct CaptureView: View {
                 if evActive {
                     Capsule().fill(Color.white)
                 } else {
-                    Capsule().fill(.ultraThinMaterial)
+                    ZStack { Capsule().fill(.ultraThinMaterial); Capsule().fill(Color.black.opacity(0.36)) }
                 }
             }
             .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.5))
@@ -467,7 +467,7 @@ struct CaptureView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: Capsule())
+        .smokedGlassBackground(Capsule(), darkness: 0.36)
         .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.5))
     }
 
@@ -504,7 +504,7 @@ struct CaptureView: View {
                 }
                 .padding(.horizontal, 15)
                 .padding(.vertical, 7.5)
-                .background(.ultraThinMaterial, in: Capsule())
+                .smokedGlassBackground(Capsule(), darkness: 0.36)
                 .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 0.6))
                 .shadow(color: .black.opacity(0.28), radius: 10, y: 3)
             )
@@ -523,7 +523,7 @@ struct CaptureView: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 7.5)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .smokedGlassBackground(Capsule(), darkness: 0.36)
                     .overlay(Capsule().stroke(Color.red.opacity(0.55), lineWidth: 0.6))
                     .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
                 }
@@ -571,7 +571,7 @@ struct CaptureView: View {
                     }
                     .padding(.horizontal, 15)
                     .padding(.vertical, 7)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .smokedGlassBackground(Capsule(), darkness: 0.36)
                     .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.5))
                     .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
                 }
@@ -626,14 +626,14 @@ struct CaptureView: View {
                         .foregroundStyle(accentGold)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: Capsule())
+                        .smokedGlassBackground(Capsule(), darkness: 0.36)
                         .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.5))
                     }
                     .padding(.top, 4)
                 }
             }
             .padding(26)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .smokedGlassBackground(RoundedRectangle(cornerRadius: 22, style: .continuous), darkness: 0.36)
             .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.16), lineWidth: 0.5))
         }
     }
@@ -672,7 +672,7 @@ struct CaptureView: View {
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 6)
-        .background(.ultraThinMaterial, in: Capsule())
+        .smokedGlassBackground(Capsule(), darkness: 0.36)
         .overlay(
             Capsule().stroke(
                 settings.showStabilityGraph ? stabilityColor.opacity(0.42) : Color.white.opacity(0.16),
@@ -805,7 +805,7 @@ struct CaptureView: View {
             }
             .buttonStyle(.plain)
         }
-        .background(.ultraThinMaterial, in: Capsule())
+        .smokedGlassBackground(Capsule(), darkness: 0.36)
         .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.5))
         .shadow(color: .black.opacity(0.22), radius: 12, y: 4)
     }
@@ -834,7 +834,7 @@ struct CaptureView: View {
             }
         }
         .padding(2.5)
-        .background(.ultraThinMaterial, in: Capsule())
+        .smokedGlassBackground(Capsule(), darkness: 0.36)
         .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.5))
     }
 
@@ -978,7 +978,7 @@ struct CaptureView: View {
                         .frame(width: 44, height: 44)
                         .background {
                             if shots.isEmpty {
-                                Circle().fill(.ultraThinMaterial).opacity(0.55)
+                                ZStack { Circle().fill(.ultraThinMaterial); Circle().fill(Color.black.opacity(0.36)) }.opacity(0.55)
                             } else {
                                 Circle().fill(Color.red.opacity(0.82))
                             }
@@ -1304,7 +1304,7 @@ private struct MiniRadarGlobe: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .smokedGlassBackground(RoundedRectangle(cornerRadius: 16, style: .continuous), darkness: 0.36)
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.16), lineWidth: 0.5))
     }
 }

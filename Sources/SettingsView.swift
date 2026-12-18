@@ -17,7 +17,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.black.opacity(0.18).ignoresSafeArea()
+                Color.black.opacity(0.50).ignoresSafeArea()
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20 * uScale) {
@@ -30,7 +30,7 @@ struct SettingsView: View {
                         sectionHeader("MORE")
                         moreCard
 
-                        Text("Orbis v13.5.0")
+                        Text("Orbis v13.6.0")
                             .font(.system(size: 11 * tScale, weight: .medium))
                             .monospacedDigit()
                             .foregroundStyle(settings.secondaryText.opacity(0.55))
@@ -121,7 +121,7 @@ struct SettingsView: View {
                     .foregroundStyle(settings.primaryText)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .smokedGlassBackground(Capsule(), darkness: 0.44)
                     .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.5))
                 }
             }
@@ -143,7 +143,7 @@ struct SettingsView: View {
             .tint(settings.toggleTintColor)
             .padding(14 * uScale)
         }
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous))
+        .smokedGlassBackground(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous), darkness: 0.44)
         .overlay(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
     }
 
@@ -322,7 +322,7 @@ struct SettingsView: View {
                     .foregroundStyle(settings.primaryText)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .smokedGlassBackground(Capsule(), darkness: 0.44)
                     .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.5))
                 }
             }
@@ -359,7 +359,7 @@ struct SettingsView: View {
             }
             .padding(14 * uScale)
         }
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous))
+        .smokedGlassBackground(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous), darkness: 0.44)
         .overlay(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
     }
 
@@ -411,7 +411,7 @@ struct SettingsView: View {
             }
             .buttonStyle(.plain)
         }
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous))
+        .smokedGlassBackground(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous), darkness: 0.44)
         .overlay(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
     }
 
@@ -460,7 +460,7 @@ private struct ViewfinderHUDSettingsPage: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.18).ignoresSafeArea()
+            Color.black.opacity(0.50).ignoresSafeArea()
             ScrollView {
                 VStack(spacing: 18 * uScale) {
                     VStack(spacing: 0) {
@@ -530,7 +530,7 @@ private struct ViewfinderHUDSettingsPage: View {
                             }
                         }
                     }
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous))
+                    .smokedGlassBackground(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous), darkness: 0.44)
                     .overlay(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
 
                     VStack(alignment: .leading, spacing: 10) {
@@ -551,7 +551,7 @@ private struct ViewfinderHUDSettingsPage: View {
                             .tint(settings.accentColor)
                     }
                     .padding(14 * uScale)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous))
+                    .smokedGlassBackground(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous), darkness: 0.44)
                     .overlay(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
                 }
                 .padding(16)
@@ -585,7 +585,7 @@ private struct ProcessingStorageSettingsPage: View {
     var body: some View {
         let liveSupported = jobManager.areLiveActivitiesSupported
         ZStack {
-            Color.black.opacity(0.18).ignoresSafeArea()
+            Color.black.opacity(0.50).ignoresSafeArea()
             ScrollView {
                 VStack(spacing: 18 * uScale) {
                     VStack(spacing: 0) {
@@ -640,7 +640,7 @@ private struct ProcessingStorageSettingsPage: View {
                         .tint(settings.toggleTintColor)
                         .padding(14 * uScale)
                     }
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous))
+                    .smokedGlassBackground(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous), darkness: 0.44)
                     .overlay(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
 
                     VStack(spacing: 0) {
@@ -683,7 +683,7 @@ private struct ProcessingStorageSettingsPage: View {
                         }
                         .padding(14 * uScale)
                     }
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous))
+                    .smokedGlassBackground(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous), darkness: 0.44)
                     .overlay(RoundedRectangle(cornerRadius: 20 * uScale, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
                 }
                 .padding(16)

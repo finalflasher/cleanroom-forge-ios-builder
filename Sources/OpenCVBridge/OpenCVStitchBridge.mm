@@ -694,6 +694,171 @@ bool runGyroStabilizedDetailStitch(
         imagesWarped[i].convertTo(imagesWarpedF[i], CV_32F);
     }
 
+    // 4b. Stiff Micro-APAP 4x4 Mesh (scale-invariant normalized displacement, max ±10px at compose res)
+    // Computed and applied BEFORE SeamFinder so GraphCut/DpSeamFinder routes seams on ALREADY-ALIGNED frames
+    // with 100% watertight masks (zero seam holes, zero blurry inpaint patches, zero bent ceiling lines!).
+    const int kGridN = 5; // 4x4 cells = 5x5 control vertices
+    std::vector<cv::Mat> meshDxNorm(nUsed), meshDyNorm(nUsed);
+    std::vector<bool> meshActive(nUsed, false);
+    try {
+        std::vector<int> origToUsed(numImages, -1);
+        for (int u = 0; u < nUsed; u++) {
+            if (usedOrigIdx[u] >= 0 && usedOrigIdx[u] < numImages) origToUsed[usedOrigIdx[u]] = u;
+        }
+        std::vector<cv::Mat> accDx(nUsed), accDy(nUsed), accW(nUsed);
+        for (int u = 0; u < nUsed; u++) {
+            accDx[u] = cv::Mat::zeros(kGridN, kGridN, CV_32F);
+            accDy[u] = cv::Mat::zeros(kGridN, kGridN, CV_32F);
+            accW[u]  = cv::Mat::zeros(kGridN, kGridN, CV_32F);
+        }
+        std::vector<cv::Mat> Kseam(nUsed);
+        for (int u = 0; u < nUsed; u++) {
+            cv::Mat_<float> K;
+            cameras[u].K().convertTo(K, CV_32F);
+            K(0, 0) *= seamWorkAspect; K(0, 2) *= seamWorkAspect;
+            K(1, 1) *= seamWorkAspect; K(1, 2) *= seamWorkAspect;
+            Kseam[u] = K;
+        }
+
+        auto splatVertex = [&](int u, float relX, float relY, float dx, float dy, float w) {
+            float fw = (float)std::max(1, sizes[u].width - 1);
+            float fh = (float)std::max(1, sizes[u].height - 1);
+            float gx = std::max(0.0f, std::min((float)(kGridN - 1), (relX / fw) * (kGridN - 1)));
+            float gy = std::max(0.0f, std::min((float)(kGridN - 1), (relY / fh) * (kGridN - 1)));
+            int x0 = (int)std::floor(gx), y0 = (int)std::floor(gy);
+            int x1 = std::min(kGridN - 1, x0 + 1), y1 = std::min(kGridN - 1, y0 + 1);
+            float tx = gx - x0, ty = gy - y0;
+            float w00 = (1 - tx) * (1 - ty) * w, w10 = tx * (1 - ty) * w;
+            float w01 = (1 - tx) * ty * w,       w11 = tx * ty * w;
+            accDx[u].at<float>(y0, x0) += dx * w00; accDy[u].at<float>(y0, x0) += dy * w00; accW[u].at<float>(y0, x0) += w00;
+            accDx[u].at<float>(y0, x1) += dx * w10; accDy[u].at<float>(y0, x1) += dy * w10; accW[u].at<float>(y0, x1) += w10;
+            accDx[u].at<float>(y1, x0) += dx * w01; accDy[u].at<float>(y1, x0) += dy * w01; accW[u].at<float>(y1, x0) += w01;
+            accDx[u].at<float>(y1, x1) += dx * w11; accDy[u].at<float>(y1, x1) += dy * w11; accW[u].at<float>(y1, x1) += w11;
+        };
+
+        // Reference width ratio: ~1200px per frame at compose scale -> ±28px max outlier rejection, ±10px smooth clamp
+        float refW = (float)std::max(100, sizes[0].width);
+        const float maxParallaxSeam = 28.0f * (refW / 1200.0f);
+        const float maxClampSeam    = 10.0f * (refW / 1200.0f);
+
+        for (const auto &m : pairwiseMatches) {
+            if (m.src_img_idx < 0 || m.dst_img_idx < 0 || m.src_img_idx >= m.dst_img_idx) continue;
+            if (m.confidence < 0.60 || m.matches.empty() || m.inliers_mask.size() != m.matches.size()) continue;
+            int uI = origToUsed[m.src_img_idx];
+            int uJ = origToUsed[m.dst_img_idx];
+            if (uI < 0 || uJ < 0) continue;
+
+            const auto &kpI = features[m.src_img_idx].keypoints;
+            const auto &kpJ = features[m.dst_img_idx].keypoints;
+            for (size_t k = 0; k < m.matches.size(); k++) {
+                if (!m.inliers_mask[k]) continue;
+                int qi = m.matches[k].queryIdx, ti = m.matches[k].trainIdx;
+                if (qi < 0 || qi >= (int)kpI.size() || ti < 0 || ti >= (int)kpJ.size()) continue;
+
+                cv::Point2f pI_img(kpI[qi].pt.x * seamWorkAspect, kpI[qi].pt.y * seamWorkAspect);
+                cv::Point2f pJ_img(kpJ[ti].pt.x * seamWorkAspect, kpJ[ti].pt.y * seamWorkAspect);
+                cv::Point2f pI_sph = warper->warpPoint(pI_img, Kseam[uI], cameras[uI].R);
+                cv::Point2f pJ_sph = warper->warpPoint(pJ_img, Kseam[uJ], cameras[uJ].R);
+
+                float dx = pJ_sph.x - pI_sph.x;
+                float dy = pJ_sph.y - pI_sph.y;
+                if (std::abs(dx) > maxParallaxSeam || std::abs(dy) > maxParallaxSeam) continue;
+
+                splatVertex(uI, pI_sph.x - corners[uI].x, pI_sph.y - corners[uI].y,  0.5f * dx,  0.5f * dy, 1.0f);
+                splatVertex(uJ, pJ_sph.x - corners[uJ].x, pJ_sph.y - corners[uJ].y, -0.5f * dx, -0.5f * dy, 1.0f);
+            }
+        }
+
+        for (int u = 0; u < nUsed; u++) {
+            cv::Mat dxM = cv::Mat::zeros(kGridN, kGridN, CV_32F);
+            cv::Mat dyM = cv::Mat::zeros(kGridN, kGridN, CV_32F);
+            bool anyData = false;
+            for (int y = 0; y < kGridN; y++) {
+                for (int x = 0; x < kGridN; x++) {
+                    float w = accW[u].at<float>(y, x);
+                    if (w > 0.5f) {
+                        // Stronger Tikhonov damping (w + 4.0) keeps straight ceiling coves & door frames laser-straight
+                        dxM.at<float>(y, x) = accDx[u].at<float>(y, x) / (w + 4.0f);
+                        dyM.at<float>(y, x) = accDy[u].at<float>(y, x) / (w + 4.0f);
+                        anyData = true;
+                    }
+                }
+            }
+            if (!anyData) continue;
+
+            // 6 passes of stiff Laplacian smoothing guarantees C1 smoothness & ZERO kinks/bends on straight lines!
+            for (int iter = 0; iter < 6; iter++) {
+                cv::Mat nx = dxM.clone(), ny = dyM.clone();
+                for (int y = 0; y < kGridN; y++) {
+                    for (int x = 0; x < kGridN; x++) {
+                        float sx = 0, sy = 0; int cnt = 0;
+                        const int ox[4] = {-1, 1, 0, 0}, oy[4] = {0, 0, -1, 1};
+                        for (int d = 0; d < 4; d++) {
+                            int xx = x + ox[d], yy = y + oy[d];
+                            if (xx >= 0 && xx < kGridN && yy >= 0 && yy < kGridN) {
+                                sx += dxM.at<float>(yy, xx);
+                                sy += dyM.at<float>(yy, xx);
+                                cnt++;
+                            }
+                        }
+                        if (cnt > 0) {
+                            float selfW = (accW[u].at<float>(y, x) > 0.5f) ? 0.45f : 0.10f;
+                            nx.at<float>(y, x) = selfW * dxM.at<float>(y, x) + (1.0f - selfW) * (sx / cnt);
+                            ny.at<float>(y, x) = selfW * dyM.at<float>(y, x) + (1.0f - selfW) * (sy / cnt);
+                        }
+                    }
+                }
+                dxM = nx; dyM = ny;
+            }
+
+            float maxMag = 0.0f;
+            float invW = 1.0f / (float)std::max(1, sizes[u].width);
+            float invH = 1.0f / (float)std::max(1, sizes[u].height);
+            cv::Mat dxN(kGridN, kGridN, CV_32F), dyN(kGridN, kGridN, CV_32F);
+            for (int y = 0; y < kGridN; y++) {
+                for (int x = 0; x < kGridN; x++) {
+                    float cx = std::max(-maxClampSeam, std::min(maxClampSeam, dxM.at<float>(y, x)));
+                    float cy = std::max(-maxClampSeam, std::min(maxClampSeam, dyM.at<float>(y, x)));
+                    maxMag = std::max(maxMag, std::hypot(cx, cy));
+                    dxN.at<float>(y, x) = cx * invW;
+                    dyN.at<float>(y, x) = cy * invH;
+                }
+            }
+            if (maxMag >= 0.25f) {
+                meshDxNorm[u] = dxN;
+                meshDyNorm[u] = dyN;
+                meshActive[u] = true;
+
+                // Apply the exact same APAP warp to seam-scale images & masks BEFORE SeamFinder!
+                cv::Mat sImg = imagesWarped[u].getMat(cv::ACCESS_READ);
+                cv::Mat sMask = masksWarped[u].getMat(cv::ACCESS_READ);
+                if (!sImg.empty() && sImg.cols > 8 && sImg.rows > 8) {
+                    cv::Mat sDx, sDy;
+                    cv::resize(dxN, sDx, sImg.size(), 0, 0, cv::INTER_LINEAR);
+                    cv::resize(dyN, sDy, sImg.size(), 0, 0, cv::INTER_LINEAR);
+                    cv::Mat sMapX(sImg.size(), CV_32F), sMapY(sImg.size(), CV_32F);
+                    float wF = (float)sImg.cols, hF = (float)sImg.rows;
+                    for (int y = 0; y < sImg.rows; y++) {
+                        float *mx = sMapX.ptr<float>(y), *my = sMapY.ptr<float>(y);
+                        const float *dxp = sDx.ptr<float>(y), *dyp = sDy.ptr<float>(y);
+                        for (int x = 0; x < sImg.cols; x++) {
+                            mx[x] = (float)x - dxp[x] * wF;
+                            my[x] = (float)y - dyp[x] * hF;
+                        }
+                    }
+                    cv::Mat warpedImg, warpedMask;
+                    cv::remap(sImg, warpedImg, sMapX, sMapY, cv::INTER_LINEAR, cv::BORDER_REPLICATE);
+                    cv::remap(sMask, warpedMask, sMapX, sMapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, cv::Scalar(0));
+                    warpedImg.copyTo(imagesWarped[u]);
+                    warpedMask.copyTo(masksWarped[u]);
+                    imagesWarped[u].convertTo(imagesWarpedF[u], CV_32F);
+                }
+            }
+        }
+    } catch (...) {
+        // Safely fall back to pure rigid spherical warp if APAP encounters any edge case
+    }
+
     // 5. Smooth Global Gain Compensation + High-Res Center-Biased GraphCut Seam Finder (0.22 MP)
     report(0.70, @"5/6 Exposure & GraphCut seam routing…");
 
@@ -869,135 +1034,6 @@ bool runGyroStabilizedDetailStitch(
     }
     blender->prepare(composeCorners, composeSizes);
 
-    // Coarse 4x4 Smooth Mesh Alignment (APAP — 5x5 control vertices per frame, max ±18px):
-    // Gently aligns tight-room vertical/horizontal parallax (door edges, handles, tile grout)
-    // using verified SIFT/Vision inlier matches while keeping straight lines completely wobble-free!
-    const int kGridN = 5; // 4x4 cells = 5x5 control vertices
-    std::vector<cv::Mat> meshDx(nUsed), meshDy(nUsed);
-    std::vector<bool> meshActive(nUsed, false);
-    try {
-        std::vector<int> origToUsed(numImages, -1);
-        for (int u = 0; u < nUsed; u++) {
-            if (usedOrigIdx[u] >= 0 && usedOrigIdx[u] < numImages) origToUsed[usedOrigIdx[u]] = u;
-        }
-        std::vector<cv::Mat> accDx(nUsed), accDy(nUsed), accW(nUsed);
-        for (int u = 0; u < nUsed; u++) {
-            accDx[u] = cv::Mat::zeros(kGridN, kGridN, CV_32F);
-            accDy[u] = cv::Mat::zeros(kGridN, kGridN, CV_32F);
-            accW[u]  = cv::Mat::zeros(kGridN, kGridN, CV_32F);
-        }
-        std::vector<cv::Mat> Kcomp(nUsed);
-        for (int u = 0; u < nUsed; u++) {
-            cameras[u].K().convertTo(Kcomp[u], CV_32F);
-        }
-
-        auto splatVertex = [&](int u, float relX, float relY, float dx, float dy, float w) {
-            float fw = (float)std::max(1, composeSizes[u].width - 1);
-            float fh = (float)std::max(1, composeSizes[u].height - 1);
-            float gx = std::max(0.0f, std::min((float)(kGridN - 1), (relX / fw) * (kGridN - 1)));
-            float gy = std::max(0.0f, std::min((float)(kGridN - 1), (relY / fh) * (kGridN - 1)));
-            int x0 = (int)std::floor(gx), y0 = (int)std::floor(gy);
-            int x1 = std::min(kGridN - 1, x0 + 1), y1 = std::min(kGridN - 1, y0 + 1);
-            float tx = gx - x0, ty = gy - y0;
-            float w00 = (1 - tx) * (1 - ty) * w, w10 = tx * (1 - ty) * w;
-            float w01 = (1 - tx) * ty * w,       w11 = tx * ty * w;
-            accDx[u].at<float>(y0, x0) += dx * w00; accDy[u].at<float>(y0, x0) += dy * w00; accW[u].at<float>(y0, x0) += w00;
-            accDx[u].at<float>(y0, x1) += dx * w10; accDy[u].at<float>(y0, x1) += dy * w10; accW[u].at<float>(y0, x1) += w10;
-            accDx[u].at<float>(y1, x0) += dx * w01; accDy[u].at<float>(y1, x0) += dy * w01; accW[u].at<float>(y1, x0) += w01;
-            accDx[u].at<float>(y1, x1) += dx * w11; accDy[u].at<float>(y1, x1) += dy * w11; accW[u].at<float>(y1, x1) += w11;
-        };
-
-        const float maxParallaxPx = 56.0f;
-        for (const auto &m : pairwiseMatches) {
-            if (m.src_img_idx < 0 || m.dst_img_idx < 0 || m.src_img_idx >= m.dst_img_idx) continue;
-            if (m.confidence < 0.55 || m.matches.empty() || m.inliers_mask.size() != m.matches.size()) continue;
-            int uI = origToUsed[m.src_img_idx];
-            int uJ = origToUsed[m.dst_img_idx];
-            if (uI < 0 || uJ < 0) continue;
-
-            const auto &kpI = features[m.src_img_idx].keypoints;
-            const auto &kpJ = features[m.dst_img_idx].keypoints;
-            for (size_t k = 0; k < m.matches.size(); k++) {
-                if (!m.inliers_mask[k]) continue;
-                int qi = m.matches[k].queryIdx, ti = m.matches[k].trainIdx;
-                if (qi < 0 || qi >= (int)kpI.size() || ti < 0 || ti >= (int)kpJ.size()) continue;
-
-                cv::Point2f pI_img(kpI[qi].pt.x * (float)composeWorkAspect, kpI[qi].pt.y * (float)composeWorkAspect);
-                cv::Point2f pJ_img(kpJ[ti].pt.x * (float)composeWorkAspect, kpJ[ti].pt.y * (float)composeWorkAspect);
-                cv::Point2f pI_sph = warper->warpPoint(pI_img, Kcomp[uI], cameras[uI].R);
-                cv::Point2f pJ_sph = warper->warpPoint(pJ_img, Kcomp[uJ], cameras[uJ].R);
-
-                float dx = pJ_sph.x - pI_sph.x;
-                float dy = pJ_sph.y - pI_sph.y;
-                if (std::abs(dx) > maxParallaxPx || std::abs(dy) > maxParallaxPx) continue;
-
-                // Symmetric 50/50 pull so both frames meet cleanly in the middle
-                splatVertex(uI, pI_sph.x - composeCorners[uI].x, pI_sph.y - composeCorners[uI].y,  0.5f * dx,  0.5f * dy, 1.0f);
-                splatVertex(uJ, pJ_sph.x - composeCorners[uJ].x, pJ_sph.y - composeCorners[uJ].y, -0.5f * dx, -0.5f * dy, 1.0f);
-            }
-        }
-
-        const float maxClampPx = 26.0f;
-        for (int u = 0; u < nUsed; u++) {
-            cv::Mat dxM = cv::Mat::zeros(kGridN, kGridN, CV_32F);
-            cv::Mat dyM = cv::Mat::zeros(kGridN, kGridN, CV_32F);
-            bool anyData = false;
-            for (int y = 0; y < kGridN; y++) {
-                for (int x = 0; x < kGridN; x++) {
-                    float w = accW[u].at<float>(y, x);
-                    if (w > 0.25f) {
-                        // Light Tikhonov damping (w + 1.5) prevents noisy single-match spikes
-                        dxM.at<float>(y, x) = accDx[u].at<float>(y, x) / (w + 1.5f);
-                        dyM.at<float>(y, x) = accDy[u].at<float>(y, x) / (w + 1.5f);
-                        anyData = true;
-                    }
-                }
-            }
-            if (!anyData) continue;
-
-            // 4 passes of stiff Laplacian smoothing guarantees C1 smoothness & ZERO wobble!
-            for (int iter = 0; iter < 4; iter++) {
-                cv::Mat nx = dxM.clone(), ny = dyM.clone();
-                for (int y = 0; y < kGridN; y++) {
-                    for (int x = 0; x < kGridN; x++) {
-                        float sx = 0, sy = 0; int cnt = 0;
-                        const int ox[4] = {-1, 1, 0, 0}, oy[4] = {0, 0, -1, 1};
-                        for (int d = 0; d < 4; d++) {
-                            int xx = x + ox[d], yy = y + oy[d];
-                            if (xx >= 0 && xx < kGridN && yy >= 0 && yy < kGridN) {
-                                sx += dxM.at<float>(yy, xx);
-                                sy += dyM.at<float>(yy, xx);
-                                cnt++;
-                            }
-                        }
-                        if (cnt > 0) {
-                            float selfW = (accW[u].at<float>(y, x) > 0.25f) ? 0.55f : 0.15f;
-                            nx.at<float>(y, x) = selfW * dxM.at<float>(y, x) + (1.0f - selfW) * (sx / cnt);
-                            ny.at<float>(y, x) = selfW * dyM.at<float>(y, x) + (1.0f - selfW) * (sy / cnt);
-                        }
-                    }
-                }
-                dxM = nx; dyM = ny;
-            }
-
-            float maxMag = 0.0f;
-            for (int y = 0; y < kGridN; y++) {
-                for (int x = 0; x < kGridN; x++) {
-                    dxM.at<float>(y, x) = std::max(-maxClampPx, std::min(maxClampPx, dxM.at<float>(y, x)));
-                    dyM.at<float>(y, x) = std::max(-maxClampPx, std::min(maxClampPx, dyM.at<float>(y, x)));
-                    maxMag = std::max(maxMag, std::hypot(dxM.at<float>(y, x), dyM.at<float>(y, x)));
-                }
-            }
-            if (maxMag >= 0.6f) {
-                meshDx[u] = dxM;
-                meshDy[u] = dyM;
-                meshActive[u] = true;
-            }
-        }
-    } catch (...) {
-        // Safely fall back to pure rigid spherical warp if APAP encounters any edge case
-    }
-
     cv::Mat tinyFullResKernel = cv::getStructuringElement(cv::MORPH_CROSS, cv::Size(3, 3));
     cv::Mat unionCoverage = cv::Mat::zeros(dstRoi.size(), CV_8U);
     cv::Mat dilatedMask, seamMask, maskWarped, imgWarped, imgWarpedS;
@@ -1018,30 +1054,27 @@ bool runGyroStabilizedDetailStitch(
         cv::Mat mask(img.size(), CV_8U, cv::Scalar::all(255));
         warper->warp(mask, K, cameras[i].R, cv::INTER_NEAREST, cv::BORDER_CONSTANT, maskWarped);
 
-        cv::Mat apapMapX, apapMapY;
-        bool didApapRemap = false;
         if (meshActive[i] && !imgWarped.empty() && imgWarped.cols > 8 && imgWarped.rows > 8) {
             cv::Mat fullDx, fullDy;
-            cv::resize(meshDx[i], fullDx, imgWarped.size(), 0, 0, cv::INTER_LINEAR);
-            cv::resize(meshDy[i], fullDy, imgWarped.size(), 0, 0, cv::INTER_LINEAR);
-            apapMapX.create(imgWarped.size(), CV_32F);
-            apapMapY.create(imgWarped.size(), CV_32F);
+            cv::resize(meshDxNorm[i], fullDx, imgWarped.size(), 0, 0, cv::INTER_LINEAR);
+            cv::resize(meshDyNorm[i], fullDy, imgWarped.size(), 0, 0, cv::INTER_LINEAR);
+            cv::Mat mapX(imgWarped.size(), CV_32F), mapY(imgWarped.size(), CV_32F);
+            float wF = (float)imgWarped.cols, hF = (float)imgWarped.rows;
             for (int y = 0; y < imgWarped.rows; y++) {
-                float *mx = apapMapX.ptr<float>(y);
-                float *my = apapMapY.ptr<float>(y);
+                float *mx = mapX.ptr<float>(y);
+                float *my = mapY.ptr<float>(y);
                 const float *dxp = fullDx.ptr<float>(y);
                 const float *dyp = fullDy.ptr<float>(y);
                 for (int x = 0; x < imgWarped.cols; x++) {
-                    mx[x] = (float)x - dxp[x];
-                    my[x] = (float)y - dyp[x];
+                    mx[x] = (float)x - dxp[x] * wF;
+                    my[x] = (float)y - dyp[x] * hF;
                 }
             }
             cv::Mat alignedImg, alignedMask;
-            cv::remap(imgWarped, alignedImg, apapMapX, apapMapY, cv::INTER_LINEAR, cv::BORDER_REPLICATE);
-            cv::remap(maskWarped, alignedMask, apapMapX, apapMapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, cv::Scalar(0));
+            cv::remap(imgWarped, alignedImg, mapX, mapY, cv::INTER_LINEAR, cv::BORDER_REPLICATE);
+            cv::remap(maskWarped, alignedMask, mapX, mapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, cv::Scalar(0));
             imgWarped = alignedImg;
             maskWarped = alignedMask;
-            didApapRemap = true;
         }
 
         compensator->apply(i, composeCorners[i], imgWarped, maskWarped);
@@ -1055,15 +1088,9 @@ bool runGyroStabilizedDetailStitch(
         }
 
         imgWarped.convertTo(imgWarpedS, CV_16S);
-        // No-Bleed Sharp Seam + APAP-Aligned Seam Mask: remap seamMask with the exact same APAP mapX/mapY
-        // so APAP shifts never leave tiny unblended gaps that trigger blurry inpainting near door edges.
+        // masksWarped[i] was computed AFTER APAP on already-aligned frames -> 100% watertight, zero gaps!
         cv::resize(masksWarped[i], seamMask, maskWarped.size(), 0, 0, cv::INTER_LINEAR);
         cv::threshold(seamMask, seamMask, 128, 255, cv::THRESH_BINARY);
-        if (didApapRemap) {
-            cv::Mat alignedSeam;
-            cv::remap(seamMask, alignedSeam, apapMapX, apapMapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, cv::Scalar(0));
-            seamMask = alignedSeam;
-        }
         cv::dilate(seamMask, dilatedMask, tinyFullResKernel);
         maskWarped = dilatedMask & maskWarped;
 

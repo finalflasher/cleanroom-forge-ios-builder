@@ -29,7 +29,7 @@ struct GalleryView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.black.opacity(0.18).ignoresSafeArea()
+                Color.black.opacity(0.50).ignoresSafeArea()
 
                 VStack(spacing: 0) {
                     if let job = jobManager.currentJob, !job.isCompleted {
@@ -78,7 +78,7 @@ struct GalleryView: View {
                         .tint(accentGold)
                         .scaleEffect(1.2)
                         .padding(22)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .smokedGlassBackground(RoundedRectangle(cornerRadius: 16, style: .continuous), darkness: 0.44)
                 }
             }
             .navigationTitle("360° Library")
@@ -220,7 +220,7 @@ struct GalleryView: View {
                         .disabled(jobManager.currentJob != nil && !(jobManager.currentJob?.isCompleted ?? true))
                     }
                     .padding(10)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .smokedGlassBackground(RoundedRectangle(cornerRadius: 14, style: .continuous), darkness: 0.44)
                     .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
 
                     LazyVGrid(columns: columns, spacing: 12) {
@@ -291,7 +291,7 @@ private struct SphereThumbnailCard: View {
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2.5)
-                                .background(.ultraThinMaterial, in: Capsule())
+                                .smokedGlassBackground(Capsule(), darkness: 0.44)
                                 .padding(6)
                         }
                     }
@@ -319,7 +319,7 @@ private struct SphereThumbnailCard: View {
             }
             .padding(8)
             .frame(maxWidth: .infinity)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .smokedGlassBackground(RoundedRectangle(cornerRadius: 14, style: .continuous), darkness: 0.44)
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.75))
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
@@ -377,7 +377,7 @@ private struct RawSessionCard: View {
                             .font(.system(size: 11, weight: .bold))
                             .foregroundStyle(settings.accentColor)
                             .padding(6)
-                            .background(.ultraThinMaterial, in: Circle())
+                            .smokedGlassBackground(Circle(), darkness: 0.44)
                             .padding(6)
                     }
 
@@ -395,7 +395,7 @@ private struct RawSessionCard: View {
             }
             .padding(8)
             .frame(maxWidth: .infinity)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .smokedGlassBackground(RoundedRectangle(cornerRadius: 14, style: .continuous), darkness: 0.44)
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(settings.tonalBorder, lineWidth: 0.75))
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
@@ -436,7 +436,7 @@ private struct RawRestitchSheet: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.black.opacity(0.18).ignoresSafeArea()
+                Color.black.opacity(0.50).ignoresSafeArea()
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
@@ -458,7 +458,7 @@ private struct RawRestitchSheet: View {
                             Spacer()
                         }
                         .padding(14)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .smokedGlassBackground(RoundedRectangle(cornerRadius: 16, style: .continuous), darkness: 0.44)
                         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
 
                         VStack(alignment: .leading, spacing: 10) {
@@ -473,7 +473,7 @@ private struct RawRestitchSheet: View {
                             .pickerStyle(.segmented)
                         }
                         .padding(14)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .smokedGlassBackground(RoundedRectangle(cornerRadius: 16, style: .continuous), darkness: 0.44)
                         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
 
                         VStack(alignment: .leading, spacing: 10) {
@@ -520,7 +520,7 @@ private struct RawRestitchSheet: View {
                             }
                         }
                         .padding(14)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .smokedGlassBackground(RoundedRectangle(cornerRadius: 16, style: .continuous), darkness: 0.44)
                         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
 
                         Button {
@@ -564,7 +564,7 @@ private struct RawRestitchSheet: View {
                             .foregroundStyle(accentGold)
                     }
                     .padding(24)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .smokedGlassBackground(RoundedRectangle(cornerRadius: 20, style: .continuous), darkness: 0.44)
                     .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
                 }
             }

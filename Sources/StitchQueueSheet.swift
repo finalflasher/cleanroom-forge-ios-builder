@@ -16,7 +16,7 @@ struct StitchQueueSheet: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.black.opacity(0.18).ignoresSafeArea()
+                Color.black.opacity(0.50).ignoresSafeArea()
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20 * uScale) {
@@ -136,7 +136,7 @@ struct StitchQueueSheet: View {
                     }
                 }
                 .padding(14 * uScale)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
+                .smokedGlassBackground(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous), darkness: 0.44)
                 .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
             } else {
                 HStack(spacing: 10 * uScale) {
@@ -159,7 +159,7 @@ struct StitchQueueSheet: View {
                     }
                 }
                 .padding(14 * uScale)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
+                .smokedGlassBackground(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous), darkness: 0.44)
                 .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
             }
         }
@@ -179,7 +179,7 @@ struct StitchQueueSheet: View {
                     .foregroundStyle(settings.secondaryText)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14 * uScale)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
+                    .smokedGlassBackground(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous), darkness: 0.44)
                     .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
             } else {
                 VStack(spacing: 0) {
@@ -222,7 +222,7 @@ struct StitchQueueSheet: View {
                         }
                     }
                 }
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
+                .smokedGlassBackground(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous), darkness: 0.44)
                 .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
             }
         }
@@ -276,7 +276,7 @@ struct StitchQueueSheet: View {
                         }
                     }
                 }
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous))
+                .smokedGlassBackground(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous), darkness: 0.44)
                 .overlay(RoundedRectangle(cornerRadius: 18 * uScale, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.5))
             }
         }
