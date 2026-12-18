@@ -606,11 +606,11 @@ final class StitchJobManager: ObservableObject {
         }
         isPausedForBackgroundExpiration = true
         currentJob?.isPaused = true
-        currentJob?.stageText = "Paused on Lock Screen · Open SphereHDR to Resume"
+        currentJob?.stageText = "Paused on Lock Screen · Open Orbis to Resume"
 
         updateDynamicIsland(
             progress: currentJob?.progress ?? 0.25,
-            stageText: "Open SphereHDR to resume stitching",
+            stageText: "Open Orbis to resume stitching",
             isCompleted: false,
             hasError: false,
             isPaused: true,
@@ -618,8 +618,8 @@ final class StitchJobManager: ObservableObject {
         )
 
         postLocalNotification(
-            title: "SphereHDR Stitching Paused",
-            body: "iOS paused background processing while locked. Tap to open SphereHDR and auto-resume."
+            title: "Orbis Stitching Paused",
+            body: "iOS paused background processing while locked. Tap to open Orbis and auto-resume."
         )
 
         endBackgroundTaskIfNeeded()
@@ -922,7 +922,7 @@ final class StitchJobManager: ObservableObject {
 
         let authInfo = ActivityAuthorizationInfo()
         guard authInfo.areActivitiesEnabled else {
-            liveActivityDiagnostic = "iOS Live Activities disabled (enable in iOS Settings -> SphereHDR, or install standalone via SideStore)"
+            liveActivityDiagnostic = "iOS Live Activities disabled (enable in iOS Settings -> Orbis, or install standalone via SideStore)"
             isLiveActivityActive = false
             return
         }

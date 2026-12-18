@@ -16,7 +16,7 @@ enum GPanoMetadataWriter {
         headingDegrees: Double = 0.0,
         pitchDegrees: Double = 0.0,
         rollDegrees: Double = 0.0,
-        engineName: String = "SphereHDR Indigo EDR",
+        engineName: String = "Orbis EDR",
         location: CLLocation? = nil
     ) -> Data {
         guard jpegData.count > 4, jpegData[0] == 0xFF, jpegData[1] == 0xD8 else {
@@ -29,8 +29,8 @@ enum GPanoMetadataWriter {
               xmlns:GPano="http://ns.google.com/photos/1.0/panorama/"
               GPano:UsePanoramaViewer="True"
               GPano:ProjectionType="equirectangular"
-              GPano:CaptureSoftware="SphereHDR iOS 11.6"
-              GPano:StitchingSoftware="SphereHDR \(engineName)"
+              GPano:CaptureSoftware="Orbis iOS 13.0"
+              GPano:StitchingSoftware="Orbis \(engineName)"
               GPano:FullPanoWidthPixels="\(width)"
               GPano:FullPanoHeightPixels="\(height)"
               GPano:CroppedAreaImageWidthPixels="\(width)"
@@ -153,7 +153,7 @@ enum GPanoMetadataWriter {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd_HHmmss"
         let tag = engineTag.map { "_\($0)" } ?? ""
-        let filename = "SphereHDR_\(formatter.string(from: Date()))\(tag)_\(width)x\(height).jpg"
+        let filename = "Orbis_\(formatter.string(from: Date()))\(tag)_\(width)x\(height).jpg"
         let fileURL = spheresDirectory.appendingPathComponent(filename)
         do {
             try jpegData.write(to: fileURL, options: .atomic)

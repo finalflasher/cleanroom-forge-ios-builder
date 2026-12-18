@@ -95,7 +95,7 @@ enum SphereStitcher {
             await MainActor.run {
                 if UIApplication.shared.applicationState != .active {
                     let content = UNMutableNotificationContent()
-                    content.title = "SphereHDR Ready"
+                    content.title = "Orbis Ready"
                     content.body = res.diagnosticSummary
                     content.sound = .default
                     let req = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)

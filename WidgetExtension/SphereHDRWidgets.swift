@@ -71,7 +71,7 @@ struct SphereHDRLockScreenWidgetView: View {
                             .font(.system(size: 18, weight: .semibold))
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("SphereHDR")
+                        Text("Orbis")
                             .font(.headline.weight(.bold))
                             .lineLimit(1)
                         Text("360° EDR Camera")
@@ -83,7 +83,7 @@ struct SphereHDRLockScreenWidgetView: View {
                 }
                 .padding(.horizontal, 4)
             case .accessoryInline:
-                Label("SphereHDR 360°", systemImage: "camera.aperture")
+                Label("Orbis 360°", systemImage: "camera.aperture")
             default:
                 ZStack {
                     Color.black
@@ -91,7 +91,7 @@ struct SphereHDRLockScreenWidgetView: View {
                         Image(systemName: "camera.aperture")
                             .font(.system(size: 28, weight: .semibold))
                             .foregroundStyle(Color(red: 1.0, green: 0.84, blue: 0.04))
-                        Text("SphereHDR")
+                        Text("Orbis")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(.white)
                     }
@@ -110,7 +110,7 @@ struct SphereHDRLockScreenWidget: Widget {
         StaticConfiguration(kind: kind, provider: SphereHDRWidgetProvider()) { entry in
             SphereHDRLockScreenWidgetView(entry: entry)
         }
-        .configurationDisplayName("SphereHDR Camera")
+        .configurationDisplayName("Orbis Camera")
         .description("Quick-launch 360° EDR PhotoSphere camera right from your Lock Screen.")
         .supportedFamilies([.accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
@@ -177,15 +177,15 @@ struct SphereHDRLiveActivity: Widget {
                 VStack(alignment: .leading, spacing: 2) {
                     let titleText: String = {
                         if context.state.isCompleted {
-                            return context.state.hasError ? "SphereHDR Failed" : "PhotoSphere Ready"
+                            return context.state.hasError ? "Orbis Failed" : "PhotoSphere Ready"
                         }
                         if context.state.isPaused {
                             return "Stitching Paused · Tap to Resume"
                         }
                         if context.state.queuedCount > 0 {
-                            return "SphereHDR Stitching (+\(context.state.queuedCount) queued)"
+                            return "Orbis Stitching (+\(context.state.queuedCount) queued)"
                         }
-                        return "SphereHDR Stitching"
+                        return "Orbis Stitching"
                     }()
 
                     Text(titleText)
@@ -231,7 +231,7 @@ struct SphereHDRLiveActivity: Widget {
                         Image(systemName: "camera.aperture")
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(statusColor)
-                        Text("SphereHDR")
+                        Text("Orbis")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(.white)
                     }

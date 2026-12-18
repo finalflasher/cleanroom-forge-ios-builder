@@ -67,7 +67,7 @@ final class CameraManager: NSObject, ObservableObject {
         default:
             DispatchQueue.main.async {
                 self.isAuthorized = false
-                self.statusError = "Camera access denied. Enable it in Settings > SphereHDR."
+                self.statusError = "Camera access denied. Enable it in Settings > Orbis."
             }
         }
     }

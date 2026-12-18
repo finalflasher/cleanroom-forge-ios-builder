@@ -976,7 +976,7 @@ final class StitchDebugLog {
         lock.lock()
         entries.removeAll(keepingCapacity: true)
         let ts = ISO8601DateFormatter().string(from: Date())
-        entries.append("=== SphereHDR Stitch Log (\(ts)) ===")
+        entries.append("=== Orbis Stitch Log (\(ts)) ===")
         entries.append("Engine: \(engine.title) | Frames: \(frameCount) | Target: \(width)×\(height) | Dots: \(density.title)")
         persistLocked()
         lock.unlock()

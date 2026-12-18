@@ -661,8 +661,9 @@ bool runGyroStabilizedDetailStitch(
     // 5. Smooth Global Gain Compensation + High-Res Center-Biased GraphCut Seam Finder (0.22 MP)
     report(0.70, @"5/6 Exposure & GraphCut seam routing…");
 
+    // Local 32x32 block exposure compensation eliminates specular tile/wall brightness bands across seams
     cv::Ptr<cv::detail::ExposureCompensator> compensator =
-        cv::makePtr<cv::detail::GainCompensator>(1);
+        cv::makePtr<cv::detail::BlocksGainCompensator>(32, 32, 1);
     compensator->feed(corners, imagesWarped, masksWarped);
 
     // Center-weighted seam bias: gently erode the outermost distorted 0.5x rim ONLY where another frame covers it
@@ -727,9 +728,13 @@ bool runGyroStabilizedDetailStitch(
             // Amplify sharp straight structural edges (laptop bezels, TV frames, AC edges, ceiling coves)
             // so GraphCut pays a steep gradient penalty to cross them and routes seams through flat walls instead.
             cv::Mat edgeBoost;
-            cv::threshold(gradMag, edgeBoost, 28.0, 140.0, cv::THRESH_TOZERO);
-            cv::min(edgeBoost, 140.0f, edgeBoost);
-            cv::GaussianBlur(edgeBoost, edgeBoost, cv::Size(5, 5), 1.2);
+            cv::threshold(gradMag, edgeBoost, 22.0, 200.0, cv::THRESH_TOZERO);
+            cv::min(edgeBoost, 200.0f, edgeBoost);
+            // Widen architectural edges (door frames, corners, bezels) by 5x5 so DpSeamFinder/GraphCut
+            // routes seams cleanly through flat walls/tiles instead of hugging high-contrast edges.
+            static cv::Mat edgeDilateKernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(5, 5));
+            cv::dilate(edgeBoost, edgeBoost, edgeDilateKernel);
+            cv::GaussianBlur(edgeBoost, edgeBoost, cv::Size(5, 5), 1.4);
 
             // If Depth Anything V2 maps are available, also add a strong foreground-object & depth-boundary barrier!
             if (hasDepthMaps && i < (int)depthMapsU8.size() && !depthMapsU8[i].empty()) {
@@ -754,7 +759,7 @@ bool runGyroStabilizedDetailStitch(
             std::vector<cv::Mat> ch;
             cv::split(imgF, ch);
             for (int c = 0; c < 3; c++) {
-                ch[c] = ch[c] + edgeBoost * 0.45f;
+                ch[c] = ch[c] + edgeBoost * 0.85f;
             }
             cv::merge(ch, imgF);
             imgF.copyTo(seamGuideF[i]);
@@ -827,7 +832,7 @@ bool runGyroStabilizedDetailStitch(
     }
     blender->prepare(composeCorners, composeSizes);
 
-    cv::Mat dilateKernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(3, 3));
+    cv::Mat tinyFullResKernel = cv::getStructuringElement(cv::MORPH_CROSS, cv::Size(3, 3));
     cv::Mat unionCoverage = cv::Mat::zeros(dstRoi.size(), CV_8U);
     cv::Mat dilatedMask, seamMask, maskWarped, imgWarped, imgWarpedS;
 
@@ -858,10 +863,12 @@ bool runGyroStabilizedDetailStitch(
         }
 
         imgWarped.convertTo(imgWarpedS, CV_16S);
-        cv::dilate(masksWarped[i], dilatedMask, dilateKernel);
-        cv::resize(dilatedMask, seamMask, maskWarped.size(), 0, 0, cv::INTER_LINEAR);
-        cv::threshold(seamMask, seamMask, 1, 255, cv::THRESH_BINARY);
-        maskWarped = seamMask & maskWarped;
+        // No-Bleed Sharp Seam: upscale first, threshold cleanly at 50% (128), then 1px full-res cross dilate
+        // (eliminates 15-20px low-res dilated overlap that caused dark door frames to smudge onto white tiles!)
+        cv::resize(masksWarped[i], seamMask, maskWarped.size(), 0, 0, cv::INTER_LINEAR);
+        cv::threshold(seamMask, seamMask, 128, 255, cv::THRESH_BINARY);
+        cv::dilate(seamMask, dilatedMask, tinyFullResKernel);
+        maskWarped = dilatedMask & maskWarped;
 
         blender->feed(imgWarpedS, maskWarped, composeCorners[i]);
     }

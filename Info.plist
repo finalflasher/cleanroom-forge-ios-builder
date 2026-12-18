@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>SphereHDR</string>
+	<string>Orbis</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>12.6.2</string>
+	<string>13.0.0</string>
 	<key>CFBundleVersion</key>
-	<string>36</string>
+	<string>37</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
@@ -46,15 +46,15 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>SphereHDR uses your iPhone camera to capture high dynamic range 360° PhotoSpheres.</string>
+	<string>Orbis uses your iPhone camera to capture high dynamic range 360° PhotoSpheres.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>SphereHDR tags your 360° PhotoSpheres with GPS location metadata just like standard iPhone photos.</string>
+	<string>Orbis tags your 360° PhotoSpheres with GPS location metadata just like standard iPhone photos.</string>
 	<key>NSMotionUsageDescription</key>
-	<string>SphereHDR uses the gyroscope and accelerometer to guide 360° PhotoSphere alignment and nodal-point stability accurately.</string>
+	<string>Orbis uses the gyroscope and accelerometer to guide 360° PhotoSphere alignment and nodal-point stability accurately.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>SphereHDR saves stitched 360° HDR PhotoSpheres directly to your Photos library.</string>
+	<string>Orbis saves stitched 360° HDR PhotoSpheres directly to your Photos library.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>SphereHDR accesses your Photos library to save and share 360° HDR PhotoSpheres.</string>
+	<string>Orbis accesses your Photos library to save and share 360° HDR PhotoSpheres.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

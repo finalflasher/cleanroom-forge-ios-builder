@@ -300,7 +300,7 @@ struct SphereViewer360Sheet: View {
                     jpegData: rawJPEG,
                     width: w,
                     height: h,
-                    engineName: "SphereHDR Level"
+                    engineName: "Orbis Level"
                 )
                 return (gpano, w, h)
             }.value
