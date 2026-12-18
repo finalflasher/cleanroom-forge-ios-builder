@@ -1108,7 +1108,7 @@ bool runGyroStabilizedDetailStitch(
             }
 
             std::vector<cv::Mat> parallaxRimWarped(nUsed);
-            cv::Mat parallaxDilateK = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(21, 21));
+            cv::Mat parallaxDilateK = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(31, 31));
             for (int i = 0; i < nUsed; i++) {
                 cv::Mat pMask = cv::Mat::zeros(origMasks[i].size(), CV_8U);
                 cv::Mat outerAllowed = cv::Mat::zeros(origMasks[i].size(), CV_8U);
@@ -1129,9 +1129,9 @@ bool runGyroStabilizedDetailStitch(
                         if (mp[x] == 0) continue;
                         float d = dp[x];
                         float bd = bdp[x];
-                        if (d < 0.34f && bd > d + 0.08f) {
+                        if (d < 0.38f && bd > d + 0.06f) {
                             oap[x] = 255;
-                            if (d < 0.28f && bd > d + 0.14f) {
+                            if (d < 0.32f && bd > d + 0.12f) {
                                 float diff = std::abs(bp[x][0] - bbp[x][0])
                                            + std::abs(bp[x][1] - bbp[x][1])
                                            + std::abs(bp[x][2] - bbp[x][2]);
