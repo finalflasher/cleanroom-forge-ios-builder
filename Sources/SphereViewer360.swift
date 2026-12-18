@@ -478,7 +478,12 @@ private struct FlatHDRImageView: UIViewRepresentable {
     func makeUIView(context: Context) -> UIImageView {
         let iv = UIImageView(image: image)
         iv.contentMode = .scaleAspectFit
+        iv.clipsToBounds = true
         iv.backgroundColor = .clear
+        iv.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        iv.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        iv.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        iv.setContentHuggingPriority(.defaultLow, for: .vertical)
         if #available(iOS 17.0, *) {
             iv.preferredImageDynamicRange = .high
         }
@@ -495,7 +500,7 @@ private struct FlatHDRImageView: UIViewRepresentable {
     }
 }
 
-/// True EDR Flat HDR viewer with pinch-to-zoom & pan using UIImageView.preferredImageDynamicRange = .high!
+/// True EDR Flat HDR viewer with pinch-to-zoom, double-tap & clamped pan using UIImageView.preferredImageDynamicRange = .high!
 private struct ZoomableFlatHDRView: View {
     let image: UIImage
     @State private var scale: CGFloat = 1.0
@@ -509,6 +514,17 @@ private struct ZoomableFlatHDRView: View {
                 .frame(width: geo.size.width, height: geo.size.height)
                 .scaleEffect(scale)
                 .offset(offset)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                        if scale > 1.05 {
+                            scale = 1.0; lastScale = 1.0
+                            offset = .zero; lastOffset = .zero
+                        } else {
+                            scale = 2.5; lastScale = 2.5
+                        }
+                    }
+                }
                 .gesture(
                     MagnificationGesture()
                         .onChanged { val in
@@ -528,16 +544,18 @@ private struct ZoomableFlatHDRView: View {
                     DragGesture()
                         .onChanged { val in
                             guard scale > 1.02 else { return }
-                            offset = CGSize(
-                                width: lastOffset.width + val.translation.width,
-                                height: lastOffset.height + val.translation.height
-                            )
+                            let maxX = geo.size.width * (scale - 1.0) * 0.5
+                            let maxY = geo.size.height * (scale - 1.0) * 0.5
+                            let nx = max(-maxX, min(maxX, lastOffset.width + val.translation.width))
+                            let ny = max(-maxY, min(maxY, lastOffset.height + val.translation.height))
+                            offset = CGSize(width: nx, height: ny)
                         }
                         .onEnded { _ in
                             lastOffset = offset
                         }
                 )
         }
+        .clipped()
     }
 }
 

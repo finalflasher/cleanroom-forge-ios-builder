@@ -1,0 +1,5 @@
+{
+  "title": "Orbis v14.2.4 \u2014 Flat HDR Fit & Library Metal EDR",
+  "description": "Fixed Flat HDR zoomed-in/stuck view (fits screen + smooth pinch/pan/double-tap), fixed 360\u00b0 Library loading saved photos in true 16-bit RGBA16F Metal EDR instead of 8-bit SDR, and added GitHub Actions auto-release publishing.",
+  "caption": "Flat HDR fits screen with smooth zoom/pan, 360\u00b0 Library now opens saved photos in true 16-bit Metal EDR, plus automatic GitHub Actions SideStore releases."
+}

@@ -205,12 +205,27 @@ enum GPanoMetadataWriter {
             .sorted { $0.createdAt > $1.createdAt }
     }
 
-    /// Loads a saved JPEG back with full Apple ISO HDR Gain Map expanded into EDR Display P3!
+    /// Loads a saved JPEG back with full Apple ISO HDR Gain Map expanded into 16-bit float extendedLinearDisplayP3 (capped 4K for lean Metal EDR)!
     static func loadEDRUIImage(from url: URL) -> UIImage? {
         guard let data = try? Data(contentsOf: url) else { return nil }
-        if let ci = CIImage(data: data, options: [.applyOrientationProperty: true, .expandToHDR: true]),
-           let cg = HDRProcessor.ciContext.createCGImage(ci, from: ci.extent, format: .RGB10, colorSpace: HDRProcessor.hlg2100) {
-            return UIImage(cgImage: cg)
+        if let ci = CIImage(data: data, options: [.applyOrientationProperty: true, .expandToHDR: true]) {
+            let maxW: CGFloat = 4096.0
+            let scaledCI: CIImage
+            if ci.extent.width > maxW {
+                let s = maxW / ci.extent.width
+                scaledCI = ci.transformed(by: CGAffineTransform(scaleX: s, y: s))
+            } else {
+                scaledCI = ci
+            }
+            let rect = scaledCI.extent.integral
+            if let cg = HDRProcessor.ciContext.createCGImage(
+                scaledCI,
+                from: rect,
+                format: .RGBAh,
+                colorSpace: HDRProcessor.extendedLinearP3
+            ) {
+                return UIImage(cgImage: cg)
+            }
         }
         return UIImage(data: data)
     }

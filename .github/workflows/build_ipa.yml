@@ -9,6 +9,9 @@ on:
       - 'sidestore/**'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 concurrency:
   group: cleanroom-ios-ipa
   cancel-in-progress: true
@@ -26,8 +29,10 @@ jobs:
         run: |
           PROJ=$(ls -d *.xcodeproj | head -n 1)
           SCHEME="${PROJ%.xcodeproj}"
-          xcodebuild -project "$PROJ" -scheme "$SCHEME" -sdk iphoneos -configuration Release             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGNING_IDENTITY=""             CONFIGURATION_BUILD_DIR="$PWD/build_out" clean build
-      - name: Package .ipa
+          xcodebuild -project "$PROJ" -scheme "$SCHEME" -sdk iphoneos -configuration Release \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGNING_IDENTITY="" \
+            CONFIGURATION_BUILD_DIR="$PWD/build_out" clean build
+      - name: Package & Verify .ipa
         run: |
           mkdir -p Payload dist
           APP_DIR=$(find build_out -maxdepth 2 -name "*.app" | head -n 1)
@@ -41,8 +46,113 @@ jobs:
           cp -R "$APP_DIR" Payload/
           zip -r "dist/${APP_NAME}.ipa" Payload
           ls -lh "dist/${APP_NAME}.ipa"
+
+          # Verify ONLY App + Widget Info.plists match
+          APP_VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$PLIST")
+          APP_BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$PLIST")
+          echo "APP_VER=$APP_VER APP_BUILD=$APP_BUILD"
+          for EXT_PLIST in Payload/*.app/PlugIns/*.appex/Info.plist; do
+            if [ -f "$EXT_PLIST" ]; then
+              EXT_VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$EXT_PLIST")
+              EXT_BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$EXT_PLIST")
+              echo "EXT_PLIST=$EXT_PLIST VER=$EXT_VER BUILD=$EXT_BUILD"
+              if [ "$EXT_VER" != "$APP_VER" ] || [ "$EXT_BUILD" != "$APP_BUILD" ]; then
+                echo "Version mismatch between App and Widget!"
+                exit 1
+              fi
+            fi
+          done
+          IPA_SIZE=$(stat -f%z "dist/${APP_NAME}.ipa")
+          echo "APP_NAME=${APP_NAME}" >> "$GITHUB_ENV"
+          echo "APP_VER=${APP_VER}" >> "$GITHUB_ENV"
+          echo "APP_BUILD=${APP_BUILD}" >> "$GITHUB_ENV"
+          echo "IPA_SIZE=${IPA_SIZE}" >> "$GITHUB_ENV"
       - name: Upload .ipa Artifact
         uses: actions/upload-artifact@v4
         with:
           name: ios-ipa
           path: dist/*.ipa
+      - name: Publish GitHub Release & Update SideStore Repo
+        if: github.ref == 'refs/heads/photosphere-hdr-pro'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v${APP_VER}"
+          IPA_PATH="dist/${APP_NAME}.ipa"
+          python3 - << 'PYEOF'
+          import json, os, subprocess, datetime
+          from pathlib import Path
+
+          ver = os.environ["APP_VER"]
+          build = os.environ["APP_BUILD"]
+          size = int(os.environ["IPA_SIZE"])
+          ipa_name = os.environ["APP_NAME"] + ".ipa"
+          tag = f"v{ver}"
+          now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+          notes_path = Path("RELEASE_NOTES.json")
+          if notes_path.exists():
+              meta = json.loads(notes_path.read_text())
+              rel_title = meta.get("title", f"Orbis {tag}")
+              rel_desc = meta.get("description", f"Orbis {tag} (Build {build})")
+              rel_caption = meta.get("caption", rel_desc)
+          else:
+              subj = subprocess.check_output(["git", "log", "-1", "--pretty=%s"], text=True).strip()
+              rel_title = f"Orbis {tag}"
+              rel_desc = subj
+              rel_caption = subj
+
+          # Create or update GitHub Release
+          check = subprocess.run(["gh", "release", "view", tag], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+          if check.returncode == 0:
+              subprocess.check_call(["gh", "release", "edit", tag, "--title", f"Orbis {tag} (Build {build})", "--notes", rel_desc])
+              subprocess.check_call(["gh", "release", "upload", tag, f"dist/{ipa_name}", "--clobber"])
+          else:
+              subprocess.check_call([
+                  "gh", "release", "create", tag, f"dist/{ipa_name}",
+                  "--target", "photosphere-hdr-pro",
+                  "--title", f"Orbis {tag} (Build {build})",
+                  "--notes", rel_desc
+              ])
+
+          # Update sidestore/apps.json
+          apps_path = Path("sidestore/apps.json")
+          data = json.loads(apps_path.read_text())
+          dl_url = f"https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/{tag}/{ipa_name}"
+
+          versions = [v for v in data["apps"][0]["versions"] if v.get("version") != ver]
+          versions.insert(0, {
+              "version": ver,
+              "buildVersion": build,
+              "date": now_iso,
+              "localizedDescription": rel_desc,
+              "downloadURL": dl_url,
+              "size": size,
+              "minOSVersion": "17.0"
+          })
+          data["apps"][0]["versions"] = versions
+
+          news_id = "orbis-" + tag.replace(".", "-")
+          news = [n for n in data.get("news", []) if n.get("identifier") != news_id]
+          news.insert(0, {
+              "title": rel_title,
+              "identifier": news_id,
+              "caption": rel_caption,
+              "date": now_iso,
+              "tintColor": "#545458",
+              "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
+              "notify": True,
+              "appID": "com.finalflasher.spherehdr"
+          })
+          data["news"] = news
+          apps_path.write_text(json.dumps(data, indent=2) + "\n")
+          PYEOF
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add sidestore/apps.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(sidestore): publish Orbis v${APP_VER} (Build ${APP_BUILD}) [skip ci]"
+            git pull --rebase origin photosphere-hdr-pro
+            git push origin photosphere-hdr-pro
+          fi
