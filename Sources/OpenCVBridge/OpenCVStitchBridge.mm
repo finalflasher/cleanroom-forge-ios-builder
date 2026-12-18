@@ -1043,8 +1043,8 @@ bool runGyroStabilizedDetailStitch(
     // - 64px smooth low-frequency exposure/WB transition (zero vertical brightness seam lines!)
     // - 2px crisp high-frequency detail switch along the GraphCut seam (zero double-ghosting!)
     // - Valid-pixel border extrapolation before pyrDown (zero dark edge halo bleed!)
-    const int kLevels = 5;
-    const int kAlign = 1 << (kLevels - 1); // 16
+    const int kLevels = 7;
+    const int kAlign = 1 << (kLevels - 1); // 64
     const int padW = ((dstRoi.width + kAlign - 1) / kAlign) * kAlign;
     const int padH = ((dstRoi.height + kAlign - 1) / kAlign) * kAlign;
 
@@ -1114,7 +1114,7 @@ bool runGyroStabilizedDetailStitch(
         cv::Mat activeSeam = dilatedMask & maskWarped;
 
         // Compact 16-aligned local tile with 32px border margin (saves 75% RAM, 4x faster!)
-        const int kMargin = 32;
+        const int kMargin = 64;
         int tileX0 = std::max(0, ((validRect.x - kMargin) / kAlign) * kAlign);
         int tileY0 = std::max(0, ((validRect.y - kMargin) / kAlign) * kAlign);
         int tileX1 = std::min(padW, ((validRect.x + validRect.width + kMargin + kAlign - 1) / kAlign) * kAlign);
@@ -1146,10 +1146,10 @@ bool runGyroStabilizedDetailStitch(
         }
         // Smooth valid-pixel extrapolation into the 32px margin so pyrDown NEVER bleeds black (0,0,0) into the pyramid!
         cv::Mat curValid = tileValid.clone();
-        for (int pass = 0; pass < 3; pass++) {
+        for (int pass = 0; pass < 4; pass++) {
             cv::Mat blurImg, blurW;
-            cv::GaussianBlur(tileImg, blurImg, cv::Size(15, 15), 0);
-            cv::GaussianBlur(curValid, blurW, cv::Size(15, 15), 0);
+            cv::GaussianBlur(tileImg, blurImg, cv::Size(19, 19), 0);
+            cv::GaussianBlur(curValid, blurW, cv::Size(19, 19), 0);
             for (int y = 0; y < tileH; y++) {
                 cv::Vec3f *ip = tileImg.ptr<cv::Vec3f>(y);
                 const cv::Vec3f *bp = blurImg.ptr<cv::Vec3f>(y);
@@ -1194,6 +1194,12 @@ bool runGyroStabilizedDetailStitch(
                 const float *wp = gW[l].ptr<float>(y);
                 for (int x = 0; x < band.cols; x++) {
                     float w = wp[x];
+                    // Frequency-split mask: crisp single-frame cut on detail levels (0-2) to kill parallax double-edges
+                    // (laptop bezel, cove lip, door edge) while keeping levels 3-6 ultra-wide (~160px) for invisible lighting!
+                    if (l <= 2) {
+                        float t = std::max(0.0f, std::min(1.0f, (w - 0.35f) / 0.30f));
+                        w = t * t * (3.0f - 2.0f * t);
+                    }
                     if (w > 1e-6f) {
                         dp[x][0] += bp[x][0] * w;
                         dp[x][1] += bp[x][1] * w;

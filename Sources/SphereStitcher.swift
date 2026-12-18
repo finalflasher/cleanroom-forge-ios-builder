@@ -700,24 +700,30 @@ enum SphereStitcher {
                     }
                     continue
                 }
-                if y < midY {
-                    let edgeY = topY[x] >= 0 ? topY[x] : midY
-                    let span = Float(max(1, edgeY))
-                    let dist = max(0, min(1, Float(edgeY - y) / span))
-                    let smooth = dist * dist * (3 - 2 * dist)
-                    rgb[o]     = topR[x] * (1 - smooth) + zenithR * smooth
-                    rgb[o + 1] = topG[x] * (1 - smooth) + zenithG * smooth
-                    rgb[o + 2] = topB[x] * (1 - smooth) + zenithB * smooth
-                } else {
-                    let edgeY = botY[x] >= 0 ? botY[x] : midY
-                    let span = Float(max(1, (height - 1) - edgeY))
-                    let dist = max(0, min(1, Float(y - edgeY) / span))
-                    let fastDist = powf(dist, 0.65)
-                    let smooth = fastDist * fastDist * (3 - 2 * fastDist)
-                    rgb[o]     = botR[x] * (1 - smooth) + nadirR * smooth
-                    rgb[o + 1] = botG[x] * (1 - smooth) + nadirG * smooth
-                    rgb[o + 2] = botB[x] * (1 - smooth) + nadirB * smooth
-                }
+                let edgeTopY = topY[x] >= 0 ? topY[x] : midY
+                let spanTop = Float(max(1, edgeTopY))
+                let distTop = max(0, min(1, Float(edgeTopY - y) / spanTop))
+                let sTop = distTop * distTop * (3 - 2 * distTop)
+                let skyR = topR[x] * (1 - sTop) + zenithR * sTop
+                let skyG = topG[x] * (1 - sTop) + zenithG * sTop
+                let skyB = topB[x] * (1 - sTop) + zenithB * sTop
+
+                let edgeBotY = botY[x] >= 0 ? botY[x] : midY
+                let spanBot = Float(max(1, (height - 1) - edgeBotY))
+                let distBot = max(0, min(1, Float(y - edgeBotY) / spanBot))
+                let fastBot = powf(distBot, 0.65)
+                let sBot = fastBot * fastBot * (3 - 2 * fastBot)
+                let gndR = botR[x] * (1 - sBot) + nadirR * sBot
+                let gndG = botG[x] * (1 - sBot) + nadirG * sBot
+                let gndB = botB[x] * (1 - sBot) + nadirB * sBot
+
+                // Smooth ±12% horizon feather so partial-sphere outer margins never show a hard sky/ground split
+                let horizonBand = Float(max(16, height / 8))
+                let ht = max(0, min(1, (Float(y - midY) + horizonBand) / (2.0 * horizonBand)))
+                let hs = ht * ht * (3 - 2 * ht)
+                rgb[o]     = skyR * (1 - hs) + gndR * hs
+                rgb[o + 1] = skyG * (1 - hs) + gndG * hs
+                rgb[o + 2] = skyB * (1 - hs) + gndB * hs
             }
         }
     }
