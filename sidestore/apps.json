@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "14.0.5",
+          "buildVersion": "52",
+          "date": "2026-12-18T14:30:41Z",
+          "localizedDescription": "Restores fast ~8\u20139s stitching (removes gamma-lift GraphCut slowdown), stiff 4\u00d74 APAP for razor-sharp doors/TV/fan, and tighter detail sigmoid to kill blade/bezel halos.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.0.5/Orbis.ipa",
+          "size": 4254477,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "14.0.4",
           "buildVersion": "51",
           "date": "2026-12-18T13:20:28Z",
@@ -407,14 +416,24 @@
           "NSPhotoLibraryUsageDescription": "SphereHDR accesses your Photos library to save and share 360\u00b0 HDR PhotoSpheres."
         }
       },
-      "version": "14.0.4",
-      "versionDate": "2026-12-18T13:20:28Z",
-      "versionDescription": "Fast 0.18MP GraphCut seam routing (~4x faster) + gentle 3% rim trim so close objects near frame borders stay intact, keeping Vision human protection & balanced 6\u00d76 APAP.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.0.4/Orbis.ipa",
-      "size": 4254374
+      "version": "14.0.5",
+      "versionDate": "2026-12-18T14:30:41Z",
+      "versionDescription": "Restores fast ~8\u20139s stitching (removes gamma-lift GraphCut slowdown), stiff 4\u00d74 APAP for razor-sharp doors/TV/fan, and tighter detail sigmoid to kill blade/bezel halos.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.0.5/Orbis.ipa",
+      "size": 4254477
     }
   ],
   "news": [
+    {
+      "title": "Orbis v14.0.5 \u2014 Fast ~8s Stitching & Razor-Sharp Doors/Fan",
+      "identifier": "orbis-v14-0-5",
+      "caption": "Fixes the 35s GraphCut slowdown, restores stiff 4\u00d74 APAP for rigid doors/TV/fan, and tightens detail sigmoid to remove double-edge halos.",
+      "date": "2026-12-18",
+      "tintColor": "#545458",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v14.0.4 \u2014 4\u00d7 Faster GraphCut & Intact Close Objects",
       "identifier": "orbis-v14-0-4",
