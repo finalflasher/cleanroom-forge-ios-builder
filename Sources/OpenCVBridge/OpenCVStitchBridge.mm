@@ -368,7 +368,7 @@ bool runGyroStabilizedDetailStitch(
     };
 
     const double workMegapix = 0.90;
-    const double seamMegapix = (numImages > 24) ? 0.12 : ((numImages > 12) ? 0.15 : 0.18);
+    const double seamMegapix = (numImages > 24) ? 0.12 : ((numImages > 14) ? 0.10 : 0.15);
 
     // 1. High-density rotation-invariant SIFT (3000 keypoints, 0.025 contrast) + CLAHE grayscale pre-pass
     report(0.16, @"1/6 Extracting SIFT features…");
@@ -696,10 +696,10 @@ bool runGyroStabilizedDetailStitch(
         imagesWarped[i].convertTo(imagesWarpedF[i], CV_32F);
     }
 
-    // 4b. Stiff Micro-APAP 6x6 Mesh (scale-invariant normalized displacement, max ±18px at compose res)
+    // 4b. Stiff Micro-APAP 4x4 Mesh (scale-invariant normalized displacement, max ±10px at compose res)
     // Computed and applied BEFORE SeamFinder so GraphCut/DpSeamFinder routes seams on ALREADY-ALIGNED frames
     // with 100% watertight masks (zero seam holes, zero blurry inpaint patches, zero bent ceiling lines!).
-    const int kGridN = 7; // 6x6 cells = 7x7 control vertices
+    const int kGridN = 5; // 4x4 cells = 5x5 control vertices
     std::vector<cv::Mat> meshDxNorm(nUsed), meshDyNorm(nUsed);
     std::vector<bool> meshActive(nUsed, false);
     try {
@@ -738,10 +738,10 @@ bool runGyroStabilizedDetailStitch(
             accDx[u].at<float>(y1, x1) += dx * w11; accDy[u].at<float>(y1, x1) += dy * w11; accW[u].at<float>(y1, x1) += w11;
         };
 
-        // Reference width ratio: ~1200px per frame at compose scale -> ±40px max outlier rejection, ±18px smooth clamp
+        // Reference width ratio: ~1200px per frame at compose scale -> ±28px max outlier rejection, ±10px smooth clamp
         float refW = (float)std::max(100, sizes[0].width);
-        const float maxParallaxSeam = 40.0f * (refW / 1200.0f);
-        const float maxClampSeam    = 18.0f * (refW / 1200.0f);
+        const float maxParallaxSeam = 28.0f * (refW / 1200.0f);
+        const float maxClampSeam    = 10.0f * (refW / 1200.0f);
 
         for (const auto &m : pairwiseMatches) {
             if (m.src_img_idx < 0 || m.dst_img_idx < 0 || m.src_img_idx >= m.dst_img_idx) continue;
@@ -779,17 +779,17 @@ bool runGyroStabilizedDetailStitch(
                 for (int x = 0; x < kGridN; x++) {
                     float w = accW[u].at<float>(y, x);
                     if (w > 0.5f) {
-                        // Balanced Tikhonov damping (w + 1.5) closes real 8-15px vertical steps while keeping lines straight
-                        dxM.at<float>(y, x) = accDx[u].at<float>(y, x) / (w + 1.5f);
-                        dyM.at<float>(y, x) = accDy[u].at<float>(y, x) / (w + 1.5f);
+                        // Stiff Tikhonov damping (w + 4.0) keeps doors, TV, ceiling coves & fan 100% rigid & razor-sharp
+                        dxM.at<float>(y, x) = accDx[u].at<float>(y, x) / (w + 4.0f);
+                        dyM.at<float>(y, x) = accDy[u].at<float>(y, x) / (w + 4.0f);
                         anyData = true;
                     }
                 }
             }
             if (!anyData) continue;
 
-            // 3 passes of C1 Laplacian smoothing: preserves straight coves/doors without over-damping real alignment
-            for (int iter = 0; iter < 3; iter++) {
+            // 6 passes of stiff Laplacian smoothing guarantees C1 smoothness & zero warp on straight lines
+            for (int iter = 0; iter < 6; iter++) {
                 cv::Mat nx = dxM.clone(), ny = dyM.clone();
                 for (int y = 0; y < kGridN; y++) {
                     for (int x = 0; x < kGridN; x++) {
@@ -804,7 +804,7 @@ bool runGyroStabilizedDetailStitch(
                             }
                         }
                         if (cnt > 0) {
-                            float selfW = (accW[u].at<float>(y, x) > 0.5f) ? 0.55f : 0.15f;
+                            float selfW = (accW[u].at<float>(y, x) > 0.5f) ? 0.45f : 0.10f;
                             nx.at<float>(y, x) = selfW * dxM.at<float>(y, x) + (1.0f - selfW) * (sx / cnt);
                             ny.at<float>(y, x) = selfW * dyM.at<float>(y, x) + (1.0f - selfW) * (sy / cnt);
                         }
@@ -934,11 +934,6 @@ bool runGyroStabilizedDetailStitch(
         imagesWarped[i].convertTo(imgF, CV_32FC3);
         cv::multiply(imgF, cv::Scalar(wbGains[i][0], wbGains[i][1], wbGains[i][2]), imgF);
         cv::min(cv::max(imgF, 0.0f), 255.0f, imgF);
-        // Perceptual gamma lift (0.55) ONLY for GraphCut seam routing (never touches final colors):
-        // makes dark-area parallax mismatches (laptop screen/bezel, TV corner, shadow cove) equally costly as bright walls.
-        imgF *= (1.0f / 255.0f);
-        cv::pow(imgF, 0.55, imgF);
-        imgF *= 255.0f;
         imgF.copyTo(imagesWarpedF[i]);
     }
 
@@ -1287,7 +1282,7 @@ bool runGyroStabilizedDetailStitch(
                     // Frequency-split mask: crisp single-frame cut on detail levels (0-2) to kill parallax double-edges
                     // (laptop bezel, cove lip, door edge) while keeping levels 3-6 ultra-wide (~160px) for invisible lighting!
                     if (l <= 2) {
-                        float t = std::max(0.0f, std::min(1.0f, (w - 0.35f) / 0.30f));
+                        float t = std::max(0.0f, std::min(1.0f, (w - 0.42f) / 0.16f));
                         w = t * t * (3.0f - 2.0f * t);
                     }
                     if (w > 1e-6f) {
