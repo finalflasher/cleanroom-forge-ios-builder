@@ -59,10 +59,10 @@ final class TVPilotController: ObservableObject {
         }
 
         let savedUI = UserDefaults.standard.double(forKey: "tvpilot.uiScale")
-        self.uiScale = (savedUI >= 0.85 && savedUI <= 1.20) ? savedUI : 1.0
+        self.uiScale = (savedUI >= 0.80 && savedUI <= 1.25) ? savedUI : 1.0
 
         let savedTxt = UserDefaults.standard.double(forKey: "tvpilot.textScale")
-        self.textScale = (savedTxt >= 0.85 && savedTxt <= 1.30) ? savedTxt : 1.0
+        self.textScale = (savedTxt >= 0.80 && savedTxt <= 1.35) ? savedTxt : 1.0
 
         if let savedModels = UserDefaults.standard.stringArray(forKey: "tvpilot.availableModels"), !savedModels.isEmpty {
             self.availableModels = savedModels

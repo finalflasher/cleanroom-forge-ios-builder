@@ -6,149 +6,269 @@ struct SettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showKey = false
 
+    private var uiS: CGFloat { CGFloat(controller.uiScale) }
+    private var txtS: CGFloat { CGFloat(controller.textScale) }
+
     var body: some View {
         NavigationStack {
-            Form {
-                Section("AI Mode") {
-                    Picker("Routing", selection: $controller.aiMode) {
-                        ForEach(AIMode.allCases) { mode in
-                            Text(mode.displayLabel).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-
-                    Toggle("Hands-Free Mode (Auto-Agree)", isOn: $controller.handsFreeMode)
+            ScrollView {
+                VStack(spacing: 16 * uiS) {
+                    displayTypographyCard
+                    aiModeCard
+                    geminiAPICard
+                    offlineModelsCard
+                    handoverPriorityCard
+                    adbAuthCard
+                    versionCard
                 }
-
-                Section {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("UI Scale")
-                            Spacer()
-                            Text("\(Int(controller.uiScale * 100))%")
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                        }
-                        Slider(value: $controller.uiScale, in: 0.85...1.20, step: 0.05)
-                            .tint(.white)
-                    }
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("Text Size")
-                            Spacer()
-                            Text("\(Int(controller.textScale * 100))%")
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                        }
-                        Slider(value: $controller.textScale, in: 0.85...1.30, step: 0.05)
-                            .tint(.white)
-                    }
-
-                    if controller.uiScale != 1.0 || controller.textScale != 1.0 {
-                        Button("Reset Scale to 100%") {
-                            controller.uiScale = 1.0
-                            controller.textScale = 1.0
-                        }
-                    }
-                } header: {
-                    Text("Display & Typography")
-                }
-
-                Section {
-                    HStack {
-                        if showKey {
-                            TextField("Gemini API Key", text: $controller.geminiAPIKey)
-                                .autocorrectionDisabled()
-                                .textInputAutocapitalization(.never)
-                                .font(.system(.body, design: .monospaced))
-                        } else {
-                            SecureField("Paste Gemini API Key", text: $controller.geminiAPIKey)
-                                .autocorrectionDisabled()
-                                .textInputAutocapitalization(.never)
-                        }
-                        Button {
-                            showKey.toggle()
-                        } label: {
-                            Image(systemName: showKey ? "eye.slash" : "eye")
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
+                .padding(.horizontal, 16 * uiS)
+                .padding(.top, 8 * uiS)
+                .padding(.bottom, 28 * uiS)
+            }
+            .scrollContentBackground(.hidden)
+            .background(Color.clear)
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        Task { await controller.refreshModels(silent: false) }
+                        dismiss()
                     } label: {
-                        HStack {
-                            Label(controller.isRefreshingModels ? "Refreshing…" : "Refresh Available Models", systemImage: "arrow.clockwise")
-                            Spacer()
-                            if controller.isRefreshingModels {
-                                ProgressView().scaleEffect(0.8)
-                            }
-                        }
-                    }
-                    .disabled(controller.isRefreshingModels || controller.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                } header: {
-                    Text("Gemini API · Keychain Encrypted")
-                } footer: {
-                    Text(controller.modelsStatus)
-                }
-
-                Section {
-                    ForEach(OfflineModelCatalog.all) { spec in
-                        offlineModelRow(spec)
-                    }
-                } header: {
-                    Text("Offline Models · 8-Stream High-Speed Download")
-                } footer: {
-                    Text("Models download over 8 parallel high-speed HTTP streams and stay saved locally on your iPhone.")
-                }
-
-                Section("Online Auto-Handover Priority") {
-                    ForEach(Array(controller.availableModels.prefix(8).enumerated()), id: \.offset) { idx, model in
-                        HStack {
-                            Text("\(idx + 1).")
-                                .foregroundStyle(.secondary)
-                                .font(.caption.monospacedDigit())
-                            Text(model)
-                                .font(.system(.subheadline, design: .monospaced))
-                            Spacer()
-                            if idx == 0 {
-                                Text("Primary")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-
-                Section("ADB Authentication") {
-                    HStack {
-                        Text("RSA-2048 Key")
-                        Spacer()
-                        Text(controller.keyFingerprint)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                    }
-                    Button("Regenerate RSA Key", role: .destructive) {
-                        Task { await controller.resetRSAKey() }
-                    }
-                }
-
-                Section {
-                    HStack {
-                        Text("Version")
-                        Spacer()
-                        Text("TVPilot 1.2.0 (3)")
-                            .foregroundStyle(.secondary)
+                        Text("Done")
+                            .font(.system(size: 14 * txtS, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12 * uiS)
+                            .padding(.vertical, 5 * uiS)
+                            .background(Capsule().fill(.ultraThinMaterial))
+                            .overlay(Capsule().stroke(Color.white.opacity(0.20), lineWidth: 0.75))
                     }
                 }
             }
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
+        }
+        .preferredColorScheme(.dark)
+        .presentationBackground(.ultraThinMaterial)
+        .presentationCornerRadius(28)
+        .presentationDetents([.large, .medium])
+        .presentationDragIndicator(.visible)
+    }
+
+    // MARK: - 1. Display & Typography (Live Scaling + Preview)
+
+    private var displayTypographyCard: some View {
+        glassSection(title: "DISPLAY & TYPOGRAPHY", footer: "Drag sliders to see UI and text scale live. Pull sheet halfway down to preview the main screen behind.") {
+            // Live Preview Strip
+            VStack(alignment: .leading, spacing: 8 * uiS) {
+                HStack(spacing: 8 * uiS) {
+                    Circle()
+                        .fill(Color.green)
+                        .frame(width: 8 * uiS, height: 8 * uiS)
+                    Text(controller.connectedDevice?.name ?? "BRAVIA TV")
+                        .font(.system(size: 13 * txtS, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Text("LIVE PREVIEW")
+                        .font(.system(size: 9.5 * txtS, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.6))
+                        .padding(.horizontal, 7 * uiS)
+                        .padding(.vertical, 2.5 * uiS)
+                        .background(Capsule().fill(Color.white.opacity(0.08)))
                 }
+
+                Text("settings put global animator_duration_scale 0.5")
+                    .font(.system(size: 12 * txtS, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.88))
+                    .lineLimit(2)
+
+                HStack(spacing: 8 * uiS) {
+                    Label("0.5x Speed", systemImage: "hare.fill")
+                        .font(.system(size: 11.5 * txtS, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .padding(.horizontal, 10 * uiS)
+                        .padding(.vertical, 5.5 * uiS)
+                        .background(Capsule().fill(Color.white.opacity(0.10)))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.75))
+
+                    Text("Run")
+                        .font(.system(size: 11.5 * txtS, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 12 * uiS)
+                        .padding(.vertical, 5.5 * uiS)
+                        .background(Capsule().fill(Color.white))
+                }
+            }
+            .padding(12 * uiS)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 14 * uiS, style: .continuous)
+                    .fill(Color.black.opacity(0.28))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14 * uiS, style: .continuous)
+                    .stroke(Color.white.opacity(0.12), lineWidth: 0.75)
+            )
+
+            glassDivider
+
+            VStack(alignment: .leading, spacing: 6 * uiS) {
+                HStack {
+                    Label("UI Scale", systemImage: "aspectratio")
+                        .font(.system(size: 14 * txtS, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Text("\(Int((controller.uiScale * 100).rounded()))%")
+                        .font(.system(size: 13 * txtS, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.75))
+                }
+                Slider(value: $controller.uiScale, in: 0.80...1.25)
+                    .tint(.white)
+            }
+
+            glassDivider
+
+            VStack(alignment: .leading, spacing: 6 * uiS) {
+                HStack {
+                    Label("Text Size", systemImage: "textformat.size")
+                        .font(.system(size: 14 * txtS, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Text("\(Int((controller.textScale * 100).rounded()))%")
+                        .font(.system(size: 13 * txtS, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.75))
+                }
+                Slider(value: $controller.textScale, in: 0.80...1.35)
+                    .tint(.white)
+            }
+
+            if abs(controller.uiScale - 1.0) > 0.005 || abs(controller.textScale - 1.0) > 0.005 {
+                glassDivider
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                        controller.uiScale = 1.0
+                        controller.textScale = 1.0
+                    }
+                } label: {
+                    Text("Reset Scale to 100%")
+                        .font(.system(size: 13 * txtS, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8 * uiS)
+                        .background(Capsule().fill(Color.white.opacity(0.12)))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.75))
+                }
+            }
+        }
+    }
+
+    // MARK: - 2. AI Mode
+
+    private var aiModeCard: some View {
+        glassSection(title: "AI ROUTING") {
+            HStack(spacing: 6 * uiS) {
+                ForEach(AIMode.allCases) { mode in
+                    let selected = controller.aiMode == mode
+                    Button {
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                            controller.aiMode = mode
+                        }
+                    } label: {
+                        Text(mode.displayLabel)
+                            .font(.system(size: 12 * txtS, weight: selected ? .semibold : .medium, design: .rounded))
+                            .foregroundStyle(selected ? .black : .white.opacity(0.8))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8 * uiS)
+                            .padding(.horizontal, 6 * uiS)
+                            .background(
+                                Capsule().fill(selected ? Color.white : Color.white.opacity(0.06))
+                            )
+                    }
+                }
+            }
+            .padding(4 * uiS)
+            .background(Capsule().fill(Color.black.opacity(0.25)))
+            .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 0.75))
+
+            glassDivider
+
+            Toggle(isOn: $controller.handsFreeMode) {
+                VStack(alignment: .leading, spacing: 2 * uiS) {
+                    Text("Hands-Free Mode")
+                        .font(.system(size: 14 * txtS, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white)
+                    Text("Auto-execute AI commands without confirmation")
+                        .font(.system(size: 11.5 * txtS, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+            }
+            .tint(.white.opacity(0.85))
+        }
+    }
+
+    // MARK: - 3. Gemini API
+
+    private var geminiAPICard: some View {
+        glassSection(title: "GEMINI API · KEYCHAIN ENCRYPTED", footer: controller.modelsStatus) {
+            HStack(spacing: 10 * uiS) {
+                if showKey {
+                    TextField("Gemini API Key", text: $controller.geminiAPIKey)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .font(.system(size: 13.5 * txtS, design: .monospaced))
+                        .foregroundStyle(.white)
+                } else {
+                    SecureField("Paste Gemini API Key", text: $controller.geminiAPIKey)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .font(.system(size: 14 * txtS, design: .rounded))
+                        .foregroundStyle(.white)
+                }
+                Button {
+                    showKey.toggle()
+                } label: {
+                    Image(systemName: showKey ? "eye.slash" : "eye")
+                        .font(.system(size: 14 * uiS))
+                        .foregroundStyle(.white.opacity(0.65))
+                }
+            }
+            .padding(.horizontal, 12 * uiS)
+            .padding(.vertical, 10 * uiS)
+            .background(RoundedRectangle(cornerRadius: 12 * uiS, style: .continuous).fill(Color.black.opacity(0.25)))
+            .overlay(RoundedRectangle(cornerRadius: 12 * uiS, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 0.75))
+
+            Button {
+                Task { await controller.refreshModels(silent: false) }
+            } label: {
+                HStack {
+                    Label(controller.isRefreshingModels ? "Refreshing…" : "Refresh Available Models", systemImage: "arrow.clockwise")
+                        .font(.system(size: 13.5 * txtS, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    if controller.isRefreshingModels {
+                        ProgressView().scaleEffect(0.8 * uiS).tint(.white)
+                    }
+                }
+                .padding(.horizontal, 12 * uiS)
+                .padding(.vertical, 10 * uiS)
+                .background(RoundedRectangle(cornerRadius: 12 * uiS, style: .continuous).fill(Color.white.opacity(0.08)))
+                .overlay(RoundedRectangle(cornerRadius: 12 * uiS, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.75))
+            }
+            .disabled(controller.isRefreshingModels || controller.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .opacity(controller.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1.0)
+        }
+    }
+
+    // MARK: - 4. Offline Models
+
+    private var offlineModelsCard: some View {
+        glassSection(
+            title: "OFFLINE MODELS · 8-STREAM HIGH-SPEED",
+            footer: "Models download over 8 parallel high-speed HTTP streams and stay saved locally on your iPhone."
+        ) {
+            ForEach(Array(OfflineModelCatalog.all.enumerated()), id: \.element.id) { idx, spec in
+                if idx > 0 { glassDivider }
+                offlineModelRow(spec)
             }
         }
     }
@@ -159,39 +279,45 @@ struct SettingsSheet: View {
         let st = downloader.states[spec.id]
         let isActive = downloader.activeOfflineModelID == spec.id
 
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 8 * uiS) {
+            HStack(spacing: 10 * uiS) {
+                VStack(alignment: .leading, spacing: 2 * uiS) {
                     Text(spec.name)
-                        .font(.subheadline.weight(.semibold))
+                        .font(.system(size: 14 * txtS, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white)
                     Text("\(spec.subtitle) · \(spec.sizeLabel)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 11.5 * txtS, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.55))
                 }
                 Spacer()
                 if let st = st, st.isDownloading {
                     Button("Cancel") {
                         downloader.cancelDownload(spec.id)
                     }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.red)
+                    .font(.system(size: 12 * txtS, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.red.opacity(0.9))
                 } else if isDownloaded {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 10 * uiS) {
                         if isActive {
                             Text("Active")
-                                .font(.caption.weight(.semibold))
+                                .font(.system(size: 12 * txtS, weight: .semibold, design: .rounded))
                                 .foregroundStyle(.green)
                         } else {
                             Button("Use") {
                                 downloader.activeOfflineModelID = spec.id
                             }
-                            .font(.caption.weight(.semibold))
+                            .font(.system(size: 12 * txtS, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10 * uiS)
+                            .padding(.vertical, 4 * uiS)
+                            .background(Capsule().fill(Color.white.opacity(0.14)))
                         }
                         Button(role: .destructive) {
                             downloader.deleteModel(spec)
                         } label: {
                             Image(systemName: "trash")
-                                .font(.caption)
+                                .font(.system(size: 12.5 * uiS))
+                                .foregroundStyle(.red.opacity(0.85))
                         }
                     }
                 } else {
@@ -199,7 +325,7 @@ struct SettingsSheet: View {
                         downloader.startDownload(spec)
                     } label: {
                         Image(systemName: "arrow.down.circle.fill")
-                            .font(.title3)
+                            .font(.system(size: 22 * uiS))
                             .foregroundStyle(.white)
                     }
                 }
@@ -210,19 +336,145 @@ struct SettingsSheet: View {
                     .tint(.white)
                 HStack {
                     Text(st.isMerging ? "Finalizing file…" : "\(st.activeStreams) streams · \(st.speedLabel)")
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 10.5 * txtS, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.6))
                     Spacer()
                     Text("\(Int(st.progress * 100))%\(st.etaLabel.isEmpty ? "" : " · " + st.etaLabel)")
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 10.5 * txtS, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.6))
                 }
             } else if let err = st?.error {
                 Text(err)
-                    .font(.caption2)
-                    .foregroundStyle(.red)
+                    .font(.system(size: 11 * txtS, design: .rounded))
+                    .foregroundStyle(.red.opacity(0.9))
             }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 2 * uiS)
+    }
+
+    // MARK: - 5. Online Handover Priority
+
+    private var handoverPriorityCard: some View {
+        glassSection(title: "ONLINE AUTO-HANDOVER PRIORITY") {
+            ForEach(Array(controller.availableModels.prefix(8).enumerated()), id: \.offset) { idx, model in
+                if idx > 0 { glassDivider }
+                HStack(spacing: 8 * uiS) {
+                    Text("\(idx + 1).")
+                        .foregroundStyle(.white.opacity(0.45))
+                        .font(.system(size: 12 * txtS, design: .monospaced))
+                    Text(model)
+                        .font(.system(size: 13 * txtS, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .lineLimit(1)
+                    Spacer()
+                    if idx == 0 {
+                        Text("Primary")
+                            .font(.system(size: 10.5 * txtS, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.75))
+                            .padding(.horizontal, 8 * uiS)
+                            .padding(.vertical, 3 * uiS)
+                            .background(Capsule().fill(Color.white.opacity(0.10)))
+                    }
+                }
+                .padding(.vertical, 2 * uiS)
+            }
+        }
+    }
+
+    // MARK: - 6. ADB Auth
+
+    private var adbAuthCard: some View {
+        glassSection(title: "ADB AUTHENTICATION") {
+            HStack {
+                Text("RSA-2048 Key")
+                    .font(.system(size: 14 * txtS, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white)
+                Spacer()
+                Text(controller.keyFingerprint)
+                    .font(.system(size: 12 * txtS, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.55))
+            }
+            glassDivider
+            Button(role: .destructive) {
+                Task { await controller.resetRSAKey() }
+            } label: {
+                Text("Regenerate RSA Key")
+                    .font(.system(size: 13.5 * txtS, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.red.opacity(0.92))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 2 * uiS)
+            }
+        }
+    }
+
+    // MARK: - 7. Version
+
+    private var versionCard: some View {
+        glassSection(title: "ABOUT") {
+            HStack {
+                Text("Version")
+                    .font(.system(size: 14 * txtS, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white)
+                Spacer()
+                Text("TVPilot 1.2.1 (4)")
+                    .font(.system(size: 13 * txtS, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.6))
+            }
+        }
+    }
+
+    // MARK: - Reusable Frosted Glass Section
+
+    @ViewBuilder
+    private func glassSection<Content: View>(
+        title: String,
+        footer: String? = nil,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 7 * uiS) {
+            Text(title)
+                .font(.system(size: 11 * txtS, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white.opacity(0.52))
+                .tracking(0.6)
+                .padding(.horizontal, 6 * uiS)
+
+            VStack(alignment: .leading, spacing: 11 * uiS) {
+                content()
+            }
+            .padding(14 * uiS)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 20 * uiS, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 20 * uiS, style: .continuous)
+                            .fill(Color.white.opacity(0.03))
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 20 * uiS, style: .continuous)
+                    .stroke(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.20), Color.white.opacity(0.05)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.75
+                    )
+            )
+
+            if let footer = footer, !footer.isEmpty {
+                Text(footer)
+                    .font(.system(size: 11.5 * txtS, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.45))
+                    .padding(.horizontal, 6 * uiS)
+            }
+        }
+    }
+
+    private var glassDivider: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.09))
+            .frame(height: 0.6)
     }
 }
