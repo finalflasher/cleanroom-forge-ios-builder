@@ -579,13 +579,22 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/tvpilot_icon.png?v=1",
       "tintColor": "#545458",
       "category": "utilities",
-      "version": "1.1.0",
-      "versionDate": "2026-12-19T08:10:00Z",
-      "versionDescription": "Live Gemini model discovery + Refresh button (Gemini 4 / 3.8 Flash / 3.6 Flash / Gemma 4), Best-First Auto-Handover with Data Handshake, Built-in Offline AI fallback suggestion, Hands-Free Auto-Agree toggle, hardware-encrypted iOS Keychain API storage, and clean 5555 port formatting.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/tvpilot-v1.1.0/TVPilot.ipa",
-      "size": 275968,
+      "version": "1.2.0",
+      "versionDate": "2026-12-19T08:23:00Z",
+      "versionDescription": "Native Apple Liquid Glass / Frosted Glass minimal UI, UI Scale & Text Size sliders, 3-way AI routing (Online + Offline Hybrid, Online Only, Offline Only), and 8-stream parallel high-speed Offline Model downloader.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/tvpilot-v1.2.0/TVPilot.ipa",
+      "size": 345144,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.2.0",
+          "buildVersion": "3",
+          "date": "2026-12-19T08:23:00Z",
+          "localizedDescription": "Native Apple Liquid Glass / Frosted Glass minimal UI, UI Scale & Text Size sliders, 3-way AI routing (Online + Offline Hybrid, Online Only, Offline Only), and 8-stream parallel high-speed Offline Model downloader.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/tvpilot-v1.2.0/TVPilot.ipa",
+          "size": 345144,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "1.1.0",
           "buildVersion": "2",
@@ -614,6 +623,16 @@
     }
   ],
   "news": [
+    {
+      "title": "TVPilot v1.2.0 \u2014 Liquid Glass UI & High-Speed Offline Models",
+      "identifier": "tvpilot-1.2.0",
+      "caption": "Apple-native frosted Liquid Glass redesign, UI/Text Scale sliders, Hybrid/Online/Offline AI modes, and 8-stream parallel offline model downloads.",
+      "date": "2026-12-19T08:23:00Z",
+      "tintColor": "#545458",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/tvpilot_icon.png?v=1",
+      "notify": true,
+      "appID": "com.finalflasher.tvpilot"
+    },
     {
       "title": "TVPilot v1.1.0 \u2014 Live Models, Auto-Handover & Hands-Free Mode",
       "identifier": "tvpilot-1.1.0",
@@ -745,15 +764,6 @@
       "identifier": "orbis-v14-1-3",
       "caption": "31\u00d731 dilation & 32% rim priority pushes seams completely clear of ultra-close foreground edges.",
       "date": "2026-12-18T16:49:27Z",
-      "tintColor": "#545458",
-      "notify": true,
-      "appID": "com.finalflasher.spherehdr"
-    },
-    {
-      "title": "Orbis v14.1.2 \u2014 Parallax-Aware Center-Priority Trim",
-      "identifier": "orbis-v14-1-2",
-      "caption": "Keeps close foreground objects intact across all locations by automatically preferring the centered frame over clipped outer edges.",
-      "date": "2026-12-18T16:36:34Z",
       "tintColor": "#545458",
       "notify": true,
       "appID": "com.finalflasher.spherehdr"
