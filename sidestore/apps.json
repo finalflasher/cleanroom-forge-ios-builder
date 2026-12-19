@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "14.2.6",
+          "buildVersion": "65",
+          "date": "2026-12-19T04:21:51Z",
+          "localizedDescription": "Unlocked rigid 4x4 APAP seam-scale range (closes 4-10px tight-room door/tile steps without bending lines), tightened Edge-Safe ParallaxTrim (9x9 open, L1>75, outer<=28%) to protect TVs/people without chopping static edges, and removed the 1.0 SDR zenith clamp that caused grey bullseyes on bright HDR ceiling lights.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.2.6/SphereHDR.ipa",
+          "size": 4381126,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "14.2.5",
           "buildVersion": "64",
           "date": "2026-12-19T04:04:23Z",
@@ -527,6 +536,16 @@
     }
   ],
   "news": [
+    {
+      "title": "Orbis v14.2.6 \u2014 Unlocked Rigid APAP, Clean HDR Zenith & Tighter ParallaxTrim",
+      "identifier": "orbis-v14-2-6",
+      "caption": "Closes tight-room door/tile steps via unlocked rigid 4x4 APAP, eliminates grey bullseyes on bright HDR ceilings, and tightens Edge-Safe ParallaxTrim.",
+      "date": "2026-12-19T04:21:51Z",
+      "tintColor": "#545458",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v14.2.5 \u2014 Edge-Safe Seams, Tight-Parallax APAP & SeamHealth Logs",
       "identifier": "orbis-v14-2-5",
