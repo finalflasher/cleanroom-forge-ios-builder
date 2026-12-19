@@ -579,13 +579,22 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/tvpilot_icon.png?v=1",
       "tintColor": "#545458",
       "category": "utilities",
-      "version": "1.2.0",
-      "versionDate": "2026-12-19T08:23:00Z",
-      "versionDescription": "Native Apple Liquid Glass / Frosted Glass minimal UI, UI Scale & Text Size sliders, 3-way AI routing (Online + Offline Hybrid, Online Only, Offline Only), and 8-stream parallel high-speed Offline Model downloader.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/tvpilot-v1.2.0/TVPilot.ipa",
-      "size": 345144,
+      "version": "1.2.1",
+      "versionDate": "2026-12-19T08:42:06Z",
+      "versionDescription": "Apple-native frosted Liquid Glass Settings & Scanner sheets with live real-time UI Scale and Text Size preview.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/tvpilot-v1.2.1/TVPilot.ipa",
+      "size": 454082,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.2.1",
+          "buildVersion": "4",
+          "date": "2026-12-19T08:42:06Z",
+          "localizedDescription": "Apple-native frosted Liquid Glass Settings & Scanner sheets with live real-time UI Scale and Text Size preview.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/tvpilot-v1.2.1/TVPilot.ipa",
+          "size": 454082,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "1.2.0",
           "buildVersion": "3",
