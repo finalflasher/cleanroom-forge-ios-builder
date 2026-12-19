@@ -579,13 +579,22 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/tvpilot_icon.png?v=1",
       "tintColor": "#545458",
       "category": "utilities",
-      "version": "1.3.2",
-      "versionDate": "2026-12-19T09:11:29Z",
-      "versionDescription": "1-tap Copy Full App & Device Diagnostics Logs (iPhone hardware/OS/RAM/disk/network/Live Activity/downloads + live connected Android TV ADB hardware & OS telemetry, API key redacted).",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/tvpilot-v1.3.2/TVPilot.ipa",
-      "size": 584488,
+      "version": "1.4.0",
+      "versionDate": "2026-12-19T09:26:55Z",
+      "versionDescription": "Real on-device Metal GPU llama.cpp GGUF inference (runs downloaded Qwen2.5/Llama models locally!) + fast Flash-first Gemini AI handover with live thinking status & full AI/TV telemetry logs.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/tvpilot-v1.4.0/TVPilot.ipa",
+      "size": 5291785,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.4.0",
+          "buildVersion": "8",
+          "date": "2026-12-19T09:26:55Z",
+          "localizedDescription": "Real on-device Metal GPU llama.cpp GGUF inference (runs downloaded Qwen2.5/Llama models locally!) + fast Flash-first Gemini AI handover with live thinking status & full AI/TV telemetry logs.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/tvpilot-v1.4.0/TVPilot.ipa",
+          "size": 5291785,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "1.3.2",
           "buildVersion": "7",
