@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "14.3.0",
+          "buildVersion": "69",
+          "date": "2026-12-19T07:05:39Z",
+          "localizedDescription": "Added <5ms Huber-robust Gyro-Anchored 1D Focal Sweep, automatic BundleAdjusterReproj recovery whenever 22-frame spheres freeze or open chains curl, 4-hop iterative PoseSnap, wider GyroRescue for low-texture seams, and a safer 18% ParallaxTrim cap so ceiling fans, TVs, and doors stay intact.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.3.0/SphereHDR.ipa",
+          "size": 4407740,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "14.2.9",
           "buildVersion": "68",
           "date": "2026-12-19T06:05:01Z",
@@ -563,6 +572,16 @@
     }
   ],
   "news": [
+    {
+      "title": "Orbis v14.3.0 \u2014 Gyro-Anchored Focal Sweep & Anti-Freeze Bundle Recovery",
+      "identifier": "orbis-v14-3-0",
+      "caption": "Gyro-Anchored Focal Sweep + freeze/curl auto-recovery, 4-hop PoseSnap, stronger GyroRescue, and safer ParallaxTrim.",
+      "date": "2026-12-19T07:05:39Z",
+      "tintColor": "#545458",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v14.2.9 \u2014 Unlocked True 4:3 Focal & Ceiling/Sky APAP Propagation",
       "identifier": "orbis-v14-2-9",
