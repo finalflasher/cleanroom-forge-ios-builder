@@ -26,7 +26,7 @@ targets:
         PRODUCT_NAME: SphereHDR
         INFOPLIST_FILE: Info.plist
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "14.2.5"
+        MARKETING_VERSION: "14.2.6"
         CURRENT_PROJECT_VERSION: "62"
         SWIFT_VERSION: "5.9"
         SWIFT_OBJC_BRIDGING_HEADER: Sources/SphereHDR-Bridging-Header.h
@@ -54,7 +54,7 @@ targets:
         PRODUCT_NAME: SphereHDRWidgets
         INFOPLIST_FILE: WidgetExtension/Info.plist
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "14.2.5"
+        MARKETING_VERSION: "14.2.6"
         CURRENT_PROJECT_VERSION: "62"
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1"

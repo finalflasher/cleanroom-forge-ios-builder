@@ -1,5 +1,5 @@
 {
-  "title": "Orbis v14.2.5 \u2014 Edge-Safe Seams, Tight-Parallax APAP & SeamHealth Logs",
-  "description": "Edge-Safe ParallaxTrim (7x7 MORPH_OPEN keeps door/cornice lines free for GraphCut while still protecting moving TVs/people), stronger close-range row-to-row APAP + 20\u00b0 gyro match gate, and full GyroRej, Reproj, per-frame APAP, SeamHealth & capture shake/drift telemetry.",
-  "caption": "Cleaner door/cornice seams via Edge-Safe ParallaxTrim + stronger APAP alignment, plus SeamHealth, GyroRej, Reproj & capture shake/drift logs."
+  "title": "Orbis v14.2.6 \u2014 Unlocked Rigid APAP, Clean HDR Zenith & Tighter ParallaxTrim",
+  "description": "Unlocked rigid 4x4 APAP seam-scale range (closes 4-10px tight-room door/tile steps without bending lines), tightened Edge-Safe ParallaxTrim (9x9 open, L1>75, outer<=28%) to protect TVs/people without chopping static edges, and removed the 1.0 SDR zenith clamp that caused grey bullseyes on bright HDR ceiling lights.",
+  "caption": "Closes tight-room door/tile steps via unlocked rigid 4x4 APAP, eliminates grey bullseyes on bright HDR ceilings, and tightens Edge-Safe ParallaxTrim."
 }

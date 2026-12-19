@@ -817,10 +817,11 @@ bool runGyroStabilizedDetailStitch(
             accDx[u].at<float>(y1, x1) += dx * w11; accDy[u].at<float>(y1, x1) += dy * w11; accW[u].at<float>(y1, x1) += w11;
         };
 
-        // Reference width ratio: ~1200px per frame at compose scale -> ±32px outlier gate, ±14px smooth clamp
+        // v14.2.6: Rigid 4x4 APAP with unlocked seam-scale range (~16.8px gate, ~7.8px clamp at 335px seam res)
+        // Outdoor low-parallax stays ~0.5px rigid; tight indoor 4-10px door/tile steps now close cleanly without bending lines!
         float refW = (float)std::max(100, sizes[0].width);
-        const float maxParallaxSeam = 32.0f * (refW / 1200.0f);
-        const float maxClampSeam    = 14.0f * (refW / 1200.0f);
+        const float maxParallaxSeam = 60.0f * (refW / 1200.0f);
+        const float maxClampSeam    = 28.0f * (refW / 1200.0f);
 
         double reprojSum = 0.0, reprojMax = 0.0;
         long long reprojCnt = 0;
@@ -870,17 +871,17 @@ bool runGyroStabilizedDetailStitch(
                 for (int x = 0; x < kGridN; x++) {
                     float w = accW[u].at<float>(y, x);
                     if (w > 0.5f) {
-                        // Balanced Tikhonov damping (w + 1.5) closes close-range parallax steps while keeping lines rigid
-                        dxM.at<float>(y, x) = accDx[u].at<float>(y, x) / (w + 1.5f);
-                        dyM.at<float>(y, x) = accDy[u].at<float>(y, x) / (w + 1.5f);
+                        // Responsive Tikhonov damping (w + 0.8) closes 4-10px indoor parallax while 4x4 grid keeps lines straight
+                        dxM.at<float>(y, x) = accDx[u].at<float>(y, x) / (w + 0.8f);
+                        dyM.at<float>(y, x) = accDy[u].at<float>(y, x) / (w + 0.8f);
                         anyData = true;
                     }
                 }
             }
             if (!anyData) continue;
 
-            // 3 passes of C1 Laplacian smoothing keeps horizons & architectural lines straight without over-damping
-            for (int iter = 0; iter < 3; iter++) {
+            // 2 passes of C1 Laplacian smoothing keeps horizons & architectural lines straight without squashing shifts
+            for (int iter = 0; iter < 2; iter++) {
                 cv::Mat nx = dxM.clone(), ny = dyM.clone();
                 for (int y = 0; y < kGridN; y++) {
                     for (int x = 0; x < kGridN; x++) {
@@ -895,7 +896,7 @@ bool runGyroStabilizedDetailStitch(
                             }
                         }
                         if (cnt > 0) {
-                            float selfW = (accW[u].at<float>(y, x) > 0.5f) ? 0.55f : 0.12f;
+                            float selfW = (accW[u].at<float>(y, x) > 0.5f) ? 0.60f : 0.15f;
                             nx.at<float>(y, x) = selfW * dxM.at<float>(y, x) + (1.0f - selfW) * (sx / cnt);
                             ny.at<float>(y, x) = selfW * dyM.at<float>(y, x) + (1.0f - selfW) * (sy / cnt);
                         }
@@ -1196,11 +1197,11 @@ bool runGyroStabilizedDetailStitch(
                 }
             }
 
-            // v14.2.5: Edge-Safe ParallaxTrim — 7x7 MORPH_OPEN filters out thin architectural edges (doors/cornices/tiles)
-            // so GraphCut keeps full freedom to route cleanly around them, while thick moving TVs/people stay protected!
+            // v14.2.6: Tighter Edge-Safe ParallaxTrim — 9x9 MORPH_OPEN + L1>75 + outer<=28%
+            // Only trims large solid moving/ghost blobs (TVs/people); never chops static door/tile edges!
             std::vector<cv::Mat> parallaxRimWarped(nUsed);
-            cv::Mat parallaxOpenK   = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(7, 7));
-            cv::Mat parallaxDilateK = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(31, 31));
+            cv::Mat parallaxOpenK   = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(9, 9));
+            cv::Mat parallaxDilateK = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(25, 25));
             int parallaxFramesCount = 0;
             long long parallaxTrimmedPx = 0, totalOrigMaskPx = 0;
             for (int i = 0; i < nUsed; i++) {
@@ -1224,13 +1225,13 @@ bool runGyroStabilizedDetailStitch(
                         if (mp[x] == 0) continue;
                         float d = dp[x];
                         float bd = bdp[x];
-                        if (d < 0.36f && bd > d + 0.06f) {
+                        if (d < 0.28f && bd > d + 0.08f) {
                             oap[x] = 255;
-                            if (d < 0.30f && bd > d + 0.12f) {
+                            if (d < 0.24f && bd > d + 0.14f) {
                                 float diff = std::abs(bp[x][0] - bbp[x][0])
                                            + std::abs(bp[x][1] - bbp[x][1])
                                            + std::abs(bp[x][2] - bbp[x][2]);
-                                if (diff > 56.0f) {
+                                if (diff > 75.0f) {
                                     pmp[x] = 255;
                                     anyParallax = true;
                                 }

@@ -737,9 +737,10 @@ enum SphereStitcher {
         botG = blurCircular(botG, radius: blurRadius)
         botB = blurCircular(botB, radius: blurRadius)
 
-        let zenithR = min(1.0, cleanTopR)
-        let zenithG = min(1.0, cleanTopG)
-        let zenithB = min(1.0, cleanTopB)
+        // v14.2.6: Preserve true HDR >1.0 linear luminance on zenith cap (eliminates dark grey bullseye on bright ceiling lights!)
+        let zenithR = cleanTopR
+        let zenithG = cleanTopG
+        let zenithB = cleanTopB
 
         let nadirR = avgBotR * 0.82
         let nadirG = avgBotG * 0.82
