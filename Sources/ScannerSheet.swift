@@ -122,7 +122,7 @@ struct ScannerSheet: View {
                     Text(tv.name)
                         .font(.headline)
                         .foregroundStyle(.primary)
-                    Text("\(tv.host):\(tv.port)\(tv.androidVersion.map { " • \($0)" } ?? "")")
+                    Text("\(tv.host):\(String(tv.port))\(tv.androidVersion.map { " • \($0)" } ?? "")")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

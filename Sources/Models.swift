@@ -13,8 +13,10 @@ enum EntryKind: String, Codable {
     case userAI
     case userRaw
     case aiCommand
+    case handover
     case output
     case error
+    case offlineSuggestion
     case system
 }
 
@@ -26,6 +28,14 @@ struct TerminalEntry: Identifiable, Equatable {
     var body: String
     var badge: String?
     var isRunning: Bool = false
+    var pendingCommand: String? = nil
+    var originalPrompt: String? = nil
+}
+
+struct HandshakeTurn: Codable {
+    let prompt: String
+    let command: String
+    let resultSnippet: String
 }
 
 struct QuickTweak: Identifiable {

@@ -29,7 +29,7 @@ struct ContentView: View {
     }
 
     private var topBar: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Button {
                 showScanner = true
             } label: {
@@ -42,7 +42,7 @@ struct ContentView: View {
                             .font(.system(.subheadline, design: .rounded).weight(.semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
-                        Text(controller.connectedDevice.map { "\($0.host):\($0.port)" } ?? "Port 5555 • Tap to connect")
+                        Text(controller.connectedDevice.map { "\($0.host):\(String($0.port))" } ?? "Port 5555 • Tap to connect")
                             .font(.caption2.monospaced())
                             .foregroundStyle(.secondary)
                     }
@@ -60,12 +60,23 @@ struct ContentView: View {
             Spacer()
 
             Button {
+                controller.handsFreeMode.toggle()
+            } label: {
+                Image(systemName: controller.handsFreeMode ? "bolt.circle.fill" : "bolt.slash.circle")
+                    .font(.subheadline)
+                    .foregroundStyle(controller.handsFreeMode ? .green : .secondary)
+                    .frame(width: 34, height: 34)
+                    .background(.ultraThinMaterial)
+                    .clipShape(Circle())
+            }
+
+            Button {
                 controller.clearTerminal()
             } label: {
                 Image(systemName: "trash")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                    .frame(width: 36, height: 36)
+                    .frame(width: 34, height: 34)
                     .background(.ultraThinMaterial)
                     .clipShape(Circle())
             }
@@ -76,7 +87,7 @@ struct ContentView: View {
                 Image(systemName: "gearshape.fill")
                     .font(.subheadline)
                     .foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
+                    .frame(width: 34, height: 34)
                     .background(.ultraThinMaterial)
                     .clipShape(Circle())
             }
@@ -165,11 +176,55 @@ struct ContentView: View {
 
             if !entry.body.isEmpty {
                 Text(entry.body)
-                    .font(.system(entry.kind == .output || entry.kind == .aiCommand || entry.kind == .userRaw ? .caption : .subheadline,
-                                  design: entry.kind == .output || entry.kind == .aiCommand || entry.kind == .userRaw ? .monospaced : .rounded))
+                    .font(.system(entry.kind == .output || entry.kind == .aiCommand || entry.kind == .userRaw || entry.kind == .handover ? .caption : .subheadline,
+                                  design: entry.kind == .output || entry.kind == .aiCommand || entry.kind == .userRaw || entry.kind == .handover ? .monospaced : .rounded))
                     .foregroundStyle(entry.kind == .error ? Color.red.opacity(0.95) : Color.white.opacity(0.9))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            if entry.pendingCommand != nil {
+                Button {
+                    Task { await controller.approvePendingCommand(entryID: entry.id) }
+                } label: {
+                    Label("Run on TV", systemImage: "play.fill")
+                        .font(.caption.bold())
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color.green.opacity(0.25))
+                        .foregroundStyle(.green)
+                        .clipShape(Capsule())
+                }
+                .padding(.top, 4)
+            }
+
+            if entry.kind == .offlineSuggestion, let orig = entry.originalPrompt {
+                HStack(spacing: 8) {
+                    Button {
+                        controller.offlineAIMode = true
+                        Task { await controller.runOfflineAI(prompt: orig) }
+                    } label: {
+                        Label("Use Offline AI Now", systemImage: "wifi.slash")
+                            .font(.caption.bold())
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Color.yellow.opacity(0.22))
+                            .foregroundStyle(.yellow)
+                            .clipShape(Capsule())
+                    }
+                    Button {
+                        Task { await controller.refreshModels(silent: false) }
+                    } label: {
+                        Label("Refresh Models", systemImage: "arrow.clockwise")
+                            .font(.caption.bold())
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Color.white.opacity(0.12))
+                            .foregroundStyle(.white)
+                            .clipShape(Capsule())
+                    }
+                }
+                .padding(.top, 4)
             }
         }
         .padding(12)
@@ -186,8 +241,10 @@ struct ContentView: View {
         case .userAI: return .cyan
         case .userRaw: return .orange
         case .aiCommand: return .mint
+        case .handover: return .yellow
         case .output: return .green
         case .error: return .red
+        case .offlineSuggestion: return .yellow
         case .system: return .secondary
         }
     }
@@ -197,6 +254,7 @@ struct ContentView: View {
         case .userAI: return .cyan
         case .userRaw: return .orange
         case .aiCommand: return .mint
+        case .handover, .offlineSuggestion: return .yellow
         default: return .secondary
         }
     }
@@ -206,6 +264,7 @@ struct ContentView: View {
         case .output: return Color.black.opacity(0.65)
         case .error: return Color.red.opacity(0.12)
         case .aiCommand: return Color.mint.opacity(0.08)
+        case .handover, .offlineSuggestion: return Color.yellow.opacity(0.09)
         default: return Color.white.opacity(0.06)
         }
     }
@@ -213,10 +272,13 @@ struct ContentView: View {
     private var inputBar: some View {
         VStack(spacing: 6) {
             HStack {
-                Label(isRawMode ? "Direct Raw ADB Mode (!)" : "Gemini AI Auto-Push Mode",
-                      systemImage: isRawMode ? "terminal.fill" : "sparkles")
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .foregroundStyle(isRawMode ? .orange : .mint)
+                Label(
+                    isRawMode ? "Direct Raw ADB Mode (!)" : (controller.offlineAIMode ? "Offline AI Mode" : (controller.handsFreeMode ? "Hands-Free Gemini AI (\(controller.availableModels.first ?? "auto"))" : "Gemini AI Preview Mode")),
+                    systemImage: isRawMode ? "terminal.fill" : (controller.offlineAIMode ? "wifi.slash" : "sparkles")
+                )
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(isRawMode ? .orange : (controller.offlineAIMode ? .yellow : .mint))
+                .lineLimit(1)
                 Spacer()
                 Text("Prefix ! for raw ADB")
                     .font(.system(size: 10, design: .monospaced))

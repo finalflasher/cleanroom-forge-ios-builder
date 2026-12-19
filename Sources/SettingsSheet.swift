@@ -11,7 +11,7 @@ struct SettingsSheet: View {
                 Section {
                     HStack {
                         if showKey {
-                            TextField("AIzaSy...", text: $controller.geminiAPIKey)
+                            TextField("Paste Gemini API Key", text: $controller.geminiAPIKey)
                                 .autocorrectionDisabled()
                                 .textInputAutocapitalization(.never)
                                 .font(.system(.body, design: .monospaced))
@@ -27,14 +27,35 @@ struct SettingsSheet: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
+                    Button {
+                        Task { await controller.refreshModels(silent: false) }
+                    } label: {
+                        HStack {
+                            Label(controller.isRefreshingModels ? "Refreshing Live Models…" : "Refresh Available Models", systemImage: "arrow.triangle.2.circlepath")
+                            Spacer()
+                            if controller.isRefreshingModels {
+                                ProgressView().scaleEffect(0.8)
+                            }
+                        }
+                    }
+                    .disabled(controller.isRefreshingModels || controller.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 } header: {
-                    Text("Online Gemini AI")
+                    Text("Gemini API (Encrypted in iOS Keychain)")
                 } footer: {
-                    Text("Normal messages are translated by Gemini and auto-executed directly on your TV. Prefix any command with ! for raw ADB shell.")
+                    Text(controller.modelsStatus)
                 }
 
-                Section("Multi-Model Failover Chain") {
-                    ForEach(Array(GeminiAIService.defaultModels.enumerated()), id: \.offset) { idx, model in
+                Section("Automation & Fallback") {
+                    Toggle(isOn: $controller.handsFreeMode) {
+                        Label("Hands-Free Mode (Auto-Agree)", systemImage: "bolt.circle.fill")
+                    }
+                    Toggle(isOn: $controller.offlineAIMode) {
+                        Label("Offline AI Mode (No Internet)", systemImage: "wifi.slash")
+                    }
+                }
+
+                Section("Auto-Handover Chain (Best → Next Best)") {
+                    ForEach(Array(controller.availableModels.prefix(10).enumerated()), id: \.offset) { idx, model in
                         HStack {
                             Text("\(idx + 1).")
                                 .foregroundStyle(.secondary)
@@ -43,7 +64,7 @@ struct SettingsSheet: View {
                                 .font(.system(.subheadline, design: .monospaced))
                             Spacer()
                             if idx == 0 {
-                                Text("Primary")
+                                Text("Best")
                                     .font(.caption2.bold())
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 3)
@@ -72,7 +93,7 @@ struct SettingsSheet: View {
                     HStack {
                         Text("Version")
                         Spacer()
-                        Text("TVPilot v1.0.0 (b1)")
+                        Text("TVPilot v1.1.0 (b2)")
                             .foregroundStyle(.secondary)
                     }
                 }
