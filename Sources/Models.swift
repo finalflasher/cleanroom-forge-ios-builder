@@ -1,5 +1,51 @@
 import Foundation
 
+enum TVPilotTab: String, CaseIterable, Identifiable {
+    case shell = "AI Shell"
+    case remote = "Remote"
+    case apps = "Apps"
+
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .shell: return "sparkles"
+        case .remote: return "appletvremote.gen4"
+        case .apps: return "square.grid.2x2"
+        }
+    }
+}
+
+struct TVAppItem: Identifiable, Hashable {
+    var id: String { packageName }
+    let packageName: String
+    let isSystem: Bool
+    var isDisabled: Bool
+
+    var displayName: String {
+        let parts = packageName.split(separator: ".")
+        if let last = parts.last {
+            return String(last).capitalized
+        }
+        return packageName
+    }
+
+    var isLikelyBloat: Bool {
+        let lower = packageName.lowercased()
+        let hints = ["promo", "demo", "partner", "netflix", "amazon", "disney", "hotstar", "sony.dtv.multiscreen", "sony.dtv.promos", "sony.dtv.timers", "dreams.basic", "feedback", "telemetry", "recommendations", "adservices"]
+        return hints.contains(where: { lower.contains($0) })
+    }
+}
+
+struct TVHealthSnapshot: Equatable {
+    var ramUsedMB: Int = 0
+    var ramTotalMB: Int = 0
+    var storageFree: String = "—"
+    var storageUsedPct: String = "—"
+    var animScale: String = "—"
+    var updatedAt: Date = Date()
+}
+
 enum AIMode: String, CaseIterable, Identifiable, Codable {
     case hybrid = "Hybrid"
     case onlineOnly = "Online"
@@ -71,6 +117,7 @@ enum EntryKind: String, Codable {
     case userAI
     case userRaw
     case aiCommand
+    case aiReply
     case handover
     case output
     case error

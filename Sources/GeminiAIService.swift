@@ -1,7 +1,8 @@
 import Foundation
 
 struct GeminiCommandResult {
-    let command: String
+    let command: String?
+    let reply: String?
     let summary: String
     let modelUsed: String
     let handoverLog: [String]
@@ -22,35 +23,33 @@ enum GeminiError: LocalizedError {
 }
 
 final class GeminiAIService {
-    /// Reliable, fast 2026 text models (Flash & Gemma first for instant free+paid reliability, Pro/Carbon included)
+    /// Fast, high-reliability 2026 text models (sub-second Flash-Lite first, zero deprecated 2.5-flash/pro 404s)
     static let fallbackModels = [
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash-lite",
         "gemini-3.8-flash",
         "gemini-3.6-flash",
         "gemini-3.5-flash",
-        "gemini-2.5-flash",
-        "gemini-3.5-flash-lite",
-        "gemini-4-carbon",
         "gemma-4-31b-it",
-        "gemma-4-26b-a4b-it"
+        "gemma-4-26b-a4b-it",
+        "gemini-4-carbon"
     ]
 
     private let lastWorkingModelKey = "tvpilot.lastWorkingGeminiModel"
 
     private let systemInstruction = """
     You are TVPilot, an expert Android TV Wireless ADB shell assistant.
-    The user speaks in Hindi, Hinglish, or English and wants an action executed directly on their Android TV via `adb shell`.
-    Return ONLY a valid raw JSON object (no markdown fences, no commentary) with exactly two keys:
-    {"command": "<exact single-line sh command to run inside adb shell>", "summary": "<very short 4-10 word explanation in user's language>"}
+    The user speaks in Hindi, Hinglish, or English.
+    Return ONLY a valid raw JSON object (no markdown fences, no extra prose) with these keys:
+    {"command": "<single-line sh command inside adb shell, OR empty string if user only asked a conversational question>", "reply": "<concise helpful answer in user's language when no command is needed, OR empty string>", "summary": "<short 3-8 word title in user's language>"}
     Rules:
-    - Do NOT include `adb shell` prefix in `command` (it already runs inside `adb shell`).
-    - If the user just says hello/hi/test, return a safe diagnostic echo command like `echo "Connected to $(getprop ro.product.model) (Android $(getprop ro.build.version.release))"`.
-    - Use safe, standard Android TV commands: `pm`, `wm`, `settings`, `am`, `input keyevent`, `dumpsys`, `getprop`, `svc`, `cmd`, `monkey`.
-    - For debloating/disabling apps, prefer `pm uninstall -k --user 0 <pkg>` or `pm disable-user --user 0 <pkg>`.
-    - For animation speed tweaks, set all 3 scales: `window_animation_scale`, `transition_animation_scale`, `animator_duration_scale`.
-    - Chain multiple steps with `&&` so it executes in one shell call.
+    - If the user asks a general question like "what can we do?", "kya kya kar sakte hain?", or "which apps are safe to disable?", set "command": "" and write a crisp, practical answer in "reply".
+    - If the user asks to perform an action or inspect the TV (speed up, debloat, open app, check RAM/packages/settings, volume, reboot, hello/status), put the exact single-line sh command in "command" (WITHOUT `adb shell` prefix) and keep "reply" short or empty.
+    - Use safe standard Android TV commands: `pm`, `wm`, `settings`, `am`, `input keyevent`, `dumpsys`, `getprop`, `svc`, `cmd`, `monkey`.
+    - For safe reversible debloat, prefer `pm disable-user --user 0 <pkg>`.
+    - Chain multiple steps with `&&` in one shell call.
     """
 
-    /// Live-fetches currently available text/generateContent models on the user's API key, filters out image/omni/specialized models, and caps to a tight fast handover list
     func fetchAvailableModels(apiKey: String) async throws -> [String] {
         let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw GeminiError.missingAPIKey }
@@ -81,6 +80,8 @@ final class GeminiAIService {
             "image", "audio", "robotics", "computer-use", "aqa", "bisect",
             "nano-banana", "omni", "customtools", "argon", "helium"
         ]
+        let deprecatedExact = Set(["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash", "gemini-2.0-flash-lite"])
+
         var eligible: [String] = []
         for m in models {
             guard let rawName = m["name"] as? String else { continue }
@@ -89,6 +90,7 @@ final class GeminiAIService {
             let id = rawName.replacingOccurrences(of: "models/", with: "")
             let lower = id.lowercased()
             if !(lower.hasPrefix("gemini-") || lower.hasPrefix("gemma-")) { continue }
+            if deprecatedExact.contains(lower) { continue }
             if excludedSubstrings.contains(where: { lower.contains($0) }) { continue }
             eligible.append(id)
         }
@@ -99,27 +101,25 @@ final class GeminiAIService {
         return finalChain.isEmpty ? Self.fallbackModels : finalChain
     }
 
-    /// Prioritizes fast, high-reliability Flash & Gemma models alongside Flagship models so free & paid keys respond in <1.5s
     private static func modelRank(_ id: String) -> Double {
         let lower = id.lowercased()
         var score = 0.0
 
-        // Fast & universally available Flash models at top
-        if lower == "gemini-3.8-flash" { score += 520 }
-        else if lower == "gemini-3.6-flash" { score += 510 }
-        else if lower == "gemini-3.5-flash" { score += 500 }
-        else if lower == "gemini-2.5-flash" { score += 490 }
-        else if lower == "gemini-3.5-flash-lite" { score += 470 }
-        else if lower == "gemini-2.5-flash-lite" { score += 460 }
-        else if lower == "gemini-flash-latest" { score += 450 }
-        else if lower == "gemma-4-31b-it" { score += 440 }
-        else if lower == "gemma-4-26b-a4b-it" { score += 430 }
+        // Proven sub-second reliable models at #1 so first prompt never stalls
+        if lower == "gemini-3.5-flash-lite" { score += 550 }
+        else if lower == "gemini-2.5-flash-lite" { score += 535 }
+        else if lower == "gemini-flash-lite-latest" { score += 525 }
+        else if lower == "gemini-3.8-flash" { score += 510 }
+        else if lower == "gemini-3.6-flash" { score += 500 }
+        else if lower == "gemini-3.5-flash" { score += 490 }
+        else if lower == "gemini-flash-latest" { score += 475 }
+        else if lower == "gemma-4-31b-it" { score += 460 }
+        else if lower == "gemma-4-26b-a4b-it" { score += 450 }
         else if lower == "gemini-4-carbon" { score += 420 }
         else if lower == "gemini-4-neon" { score += 410 }
         else if lower.hasPrefix("gemini-3") && lower.contains("flash") { score += 400 }
         else if lower.hasPrefix("gemini-4") { score += 390 }
         else if lower.hasPrefix("gemini-3") { score += 350 }
-        else if lower.hasPrefix("gemini-2.5") { score += 320 }
         else if lower.hasPrefix("gemma-") { score += 300 }
         else { score += 100 }
 
@@ -127,7 +127,6 @@ final class GeminiAIService {
         return score
     }
 
-    /// Best-First Auto-Handover with full Data Handshake, fast 7s per-model timeout, last-working-model promotion, and live status callbacks
     func generateADBCommand(
         prompt: String,
         apiKey: String,
@@ -140,7 +139,6 @@ final class GeminiAIService {
         guard !trimmedKey.isEmpty else { throw GeminiError.missingAPIKey }
 
         var chain = Array((models.isEmpty ? Self.fallbackModels : models).prefix(8))
-        // Promote last working model to #1 so repeat prompts succeed in <1s
         if let lastGood = UserDefaults.standard.string(forKey: lastWorkingModelKey),
            !lastGood.isEmpty {
             chain.removeAll { $0 == lastGood }
@@ -164,10 +162,11 @@ final class GeminiAIService {
                     priorFailures: handoverLog
                 )
                 let ms = Int(Date().timeIntervalSince(t0) * 1000)
-                DiagnosticsLogger.shared.log("AI", "SUCCESS \(model) in \(ms)ms -> \(res.command)")
+                DiagnosticsLogger.shared.log("AI", "SUCCESS \(model) in \(ms)ms -> cmd=\(res.command ?? "none")")
                 UserDefaults.standard.set(model, forKey: lastWorkingModelKey)
                 return GeminiCommandResult(
                     command: res.command,
+                    reply: res.reply,
                     summary: res.summary,
                     modelUsed: model,
                     handoverLog: handoverLog
@@ -195,7 +194,7 @@ final class GeminiAIService {
         deviceContext: String,
         handshakeHistory: [HandshakeTurn],
         priorFailures: [String]
-    ) async throws -> (command: String, summary: String) {
+    ) async throws -> (command: String?, reply: String?, summary: String) {
         guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent") else {
             throw NSError(domain: "GeminiAI", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid URL"])
         }
@@ -219,7 +218,7 @@ final class GeminiAIService {
                 "contents": [
                     ["role": "user", "parts": [["text": systemInstruction + "\n\n" + handshakeBlock]]]
                 ],
-                "generationConfig": ["temperature": 0.1]
+                "generationConfig": ["temperature": 0.15]
             ]
         } else {
             body = [
@@ -228,7 +227,7 @@ final class GeminiAIService {
                     ["role": "user", "parts": [["text": handshakeBlock]]]
                 ],
                 "generationConfig": [
-                    "temperature": 0.1,
+                    "temperature": 0.15,
                     "responseMimeType": "application/json"
                 ]
             ]
@@ -236,7 +235,7 @@ final class GeminiAIService {
 
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        req.timeoutInterval = 7
+        req.timeoutInterval = 8
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -271,15 +270,19 @@ final class GeminiAIService {
         }
 
         if let cmdData = jsonString.data(using: .utf8),
-           let parsed = try? JSONSerialization.jsonObject(with: cmdData) as? [String: Any],
-           let command = parsed["command"] as? String, !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            let summary = (parsed["summary"] as? String) ?? "Executing ADB command"
-            return (command.trimmingCharacters(in: .whitespacesAndNewlines), summary)
+           let parsed = try? JSONSerialization.jsonObject(with: cmdData) as? [String: Any] {
+            let rawCmd = (parsed["command"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawReply = (parsed["reply"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cmd = (rawCmd?.isEmpty == false) ? rawCmd : nil
+            let reply = (rawReply?.isEmpty == false) ? rawReply : nil
+            let summary = (parsed["summary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "TVPilot AI"
+            if cmd != nil || reply != nil {
+                return (cmd, reply, summary)
+            }
         }
-        throw NSError(domain: "GeminiAI", code: 4, userInfo: [NSLocalizedDescriptionKey: "Could not parse JSON command"])
+        throw NSError(domain: "GeminiAI", code: 4, userInfo: [NSLocalizedDescriptionKey: "Could not parse JSON response"])
     }
 
-    /// Built-in Instant Fallback Engine (used only if no GGUF model is downloaded or local LLM fails)
     static func offlineFallbackCommand(for prompt: String) -> (command: String, summary: String) {
         let p = prompt.lowercased()
         if p.contains("fast") || p.contains("speed") || p.contains("anim") || p.contains("tej") || p.contains("tez") {

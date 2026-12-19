@@ -6,12 +6,19 @@ import UIKit
 final class TVPilotController: ObservableObject {
     @Published var connectedDevice: TVDevice?
     @Published var isConnecting: Bool = false
-    @Published var isBusy: Bool = false
     @Published var entries: [TerminalEntry] = []
     @Published var recentDevices: [TVDevice] = []
+    @Published var isBusy: Bool = false
+    @Published var isCopyingLogs: Bool = false
     @Published var availableModels: [String] = GeminiAIService.fallbackModels
     @Published var isRefreshingModels: Bool = false
-    @Published var modelsStatus: String = "Tap Refresh to fetch active models"
+    @Published var modelsStatus: String = "Default model list"
+
+    // TV Health & App Manager state
+    @Published var tvHealth: TVHealthSnapshot?
+    @Published var isRefreshingHealth: Bool = false
+    @Published var tvApps: [TVAppItem] = []
+    @Published var isLoadingApps: Bool = false
 
     @Published var aiMode: AIMode {
         didSet { UserDefaults.standard.set(aiMode.rawValue, forKey: "tvpilot.aiMode") }
@@ -31,6 +38,7 @@ final class TVPilotController: ObservableObject {
     @Published var keyFingerprint: String = "…"
 
     private var handshakeHistory: [HandshakeTurn] = []
+    private var lastDevice: TVDevice?
     let adb = ADBClient()
     let scanner = WiFiScanner()
     let downloader = MultiStreamDownloader.shared
@@ -39,16 +47,17 @@ final class TVPilotController: ObservableObject {
     init() {
         if let kcKey = KeychainHelper.load(account: "gemini_api_key"), !kcKey.isEmpty {
             self.geminiAPIKey = kcKey
-        } else if let legacy = UserDefaults.standard.string(forKey: "tvpilot.geminiApiKey"), !legacy.isEmpty {
-            self.geminiAPIKey = legacy
+        } else if let legacy = UserDefaults.standard.string(forKey: "tvpilot.geminiAPIKey"), !legacy.isEmpty {
             KeychainHelper.save(legacy, account: "gemini_api_key")
-            UserDefaults.standard.removeObject(forKey: "tvpilot.geminiApiKey")
+            UserDefaults.standard.removeObject(forKey: "tvpilot.geminiAPIKey")
+            self.geminiAPIKey = legacy
         } else {
             self.geminiAPIKey = ""
         }
 
-        if let rawMode = UserDefaults.standard.string(forKey: "tvpilot.aiMode"), let m = AIMode(rawValue: rawMode) {
-            self.aiMode = m
+        if let rawMode = UserDefaults.standard.string(forKey: "tvpilot.aiMode"),
+           let parsedMode = AIMode(rawValue: rawMode) {
+            self.aiMode = parsedMode
         } else {
             self.aiMode = .hybrid
         }
@@ -66,78 +75,100 @@ final class TVPilotController: ObservableObject {
         self.textScale = (savedTxt >= 0.80 && savedTxt <= 1.35) ? savedTxt : 1.0
 
         if let savedModels = UserDefaults.standard.stringArray(forKey: "tvpilot.availableModels"), !savedModels.isEmpty {
-            self.availableModels = savedModels
+            // Filter out deprecated 2.5-flash/pro if cached from older build
+            let cleaned = savedModels.filter { $0 != "gemini-2.5-flash" && $0 != "gemini-2.5-pro" }
+            self.availableModels = cleaned.isEmpty ? GeminiAIService.fallbackModels : cleaned
         }
         if let data = UserDefaults.standard.data(forKey: "tvpilot.recentDevices"),
-           let saved = try? JSONDecoder().decode([TVDevice].self, from: data) {
-            self.recentDevices = saved
+           let decoded = try? JSONDecoder().decode([TVDevice].self, from: data) {
+            self.recentDevices = decoded
+        }
+        if let lastData = UserDefaults.standard.data(forKey: "tvpilot.lastConnectedDevice"),
+           let lastDecoded = try? JSONDecoder().decode(TVDevice.self, from: lastData) {
+            self.lastDevice = lastDecoded
         }
 
-        entries.append(TerminalEntry(
-            kind: .system,
-            title: "TVPilot",
-            body: "Select your Android TV above to begin. Type normally for AI control, or prefix with ! for raw ADB."
-        ))
+        self.entries = [
+            TerminalEntry(
+                kind: .system,
+                title: "TVPilot",
+                body: "Type normally for AI control, prefix with ! for raw ADB, or switch to Remote & Apps below."
+            )
+        ]
 
         Task {
             self.keyFingerprint = await adb.keyFingerprint()
-            if !self.geminiAPIKey.isEmpty {
+            if !self.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 await self.refreshModels(silent: true)
+            }
+            // Auto-connect last used Android TV on app launch
+            if let last = self.lastDevice ?? self.recentDevices.first {
+                await self.connect(to: last, silentAttempt: true)
             }
         }
     }
 
     func refreshModels(silent: Bool = false) async {
-        guard !geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            modelsStatus = "Enter Gemini API Key first"
+        let key = geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else {
+            modelsStatus = "Paste API key to fetch models"
             return
         }
         isRefreshingModels = true
-        modelsStatus = "Fetching active models…"
+        defer { isRefreshingModels = false }
         do {
-            let live = try await gemini.fetchAvailableModels(apiKey: geminiAPIKey)
+            let live = try await gemini.fetchAvailableModels(apiKey: key)
             availableModels = live
             UserDefaults.standard.set(live, forKey: "tvpilot.availableModels")
-            modelsStatus = "\(live.count) active models · Best: \(live.first ?? "-")"
+            modelsStatus = "\(live.count) active models · Best: \(live.first ?? "none")"
             if !silent {
                 entries.append(TerminalEntry(
                     kind: .system,
-                    title: "Models Updated (\(live.count))",
-                    body: live.prefix(5).joined(separator: " → ")
+                    title: "AI Models Refreshed",
+                    body: "Priority: \(live.prefix(5).joined(separator: " → "))",
+                    badge: "\(live.count) live"
                 ))
             }
         } catch {
-            modelsStatus = error.localizedDescription
+            modelsStatus = "Refresh error: \(error.localizedDescription)"
             if !silent {
                 entries.append(TerminalEntry(kind: .error, title: "Model Refresh Failed", body: error.localizedDescription))
             }
         }
-        isRefreshingModels = false
     }
 
-    func connect(to device: TVDevice) async {
+    func connect(to device: TVDevice, silentAttempt: Bool = false) async {
         isConnecting = true
-        entries.append(TerminalEntry(kind: .system, title: "Connecting", body: "\(device.host):\(String(device.port))"))
+        if !silentAttempt {
+            entries.append(TerminalEntry(kind: .system, title: "Connecting", body: "\(device.host):\(String(device.port))"))
+        }
+        DiagnosticsLogger.shared.log("ADB", "Connecting to \(device.host):\(device.port) (auto=\(silentAttempt))")
         do {
-            let banner = try await adb.connect(host: device.host, port: device.port)
+            _ = try await adb.connect(host: device.host, port: device.port)
+            let modelOut = (try? await adb.executeShell("getprop ro.product.model"))?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let verOut = (try? await adb.executeShell("getprop ro.build.version.release"))?.trimmingCharacters(in: .whitespacesAndNewlines)
             var updated = device
-            if let model = try? await adb.executeShell("getprop ro.product.model").trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty {
-                updated.model = model
-                updated.name = model
-            }
-            if let ver = try? await adb.executeShell("getprop ro.build.version.release").trimmingCharacters(in: .whitespacesAndNewlines), !ver.isEmpty {
-                updated.androidVersion = "Android \(ver)"
-            }
+            if let m = modelOut, !m.isEmpty { updated.name = m; updated.model = m }
+            if let v = verOut, !v.isEmpty { updated.androidVersion = "Android \(v)" }
             connectedDevice = updated
+            lastDevice = updated
+            if let encoded = try? JSONEncoder().encode(updated) {
+                UserDefaults.standard.set(encoded, forKey: "tvpilot.lastConnectedDevice")
+            }
             saveRecent(updated)
+            DiagnosticsLogger.shared.log("ADB", "Connected to \(updated.name) (\(updated.host):\(updated.port), \(updated.androidVersion ?? "?"))")
             entries.append(TerminalEntry(
                 kind: .system,
                 title: updated.name,
-                body: "Connected · \(updated.host):\(String(updated.port)) · \(updated.androidVersion ?? banner)"
+                body: "\(silentAttempt ? "Auto-connected" : "Connected") · \(updated.host):\(String(updated.port)) · \(updated.androidVersion ?? "Android TV")"
             ))
+            Task { await self.refreshTVHealth() }
         } catch {
             connectedDevice = nil
-            entries.append(TerminalEntry(kind: .error, title: "Connection Failed", body: error.localizedDescription))
+            DiagnosticsLogger.shared.log("ADB", "Connect failed (\(device.host):\(device.port)): \(error.localizedDescription)")
+            if !silentAttempt {
+                entries.append(TerminalEntry(kind: .error, title: "Connection Failed", body: error.localizedDescription))
+            }
         }
         isConnecting = false
     }
@@ -145,16 +176,34 @@ final class TVPilotController: ObservableObject {
     func disconnect() async {
         await adb.disconnect()
         connectedDevice = nil
+        tvHealth = nil
+        tvApps = []
+        DiagnosticsLogger.shared.log("ADB", "Disconnected manually")
         entries.append(TerminalEntry(kind: .system, title: "Disconnected", body: "ADB session closed."))
     }
 
     func resetRSAKey() async {
         await adb.resetAuthKey()
         keyFingerprint = await adb.keyFingerprint()
-        entries.append(TerminalEntry(kind: .system, title: "RSA Key Reset", body: keyFingerprint))
+        entries.append(TerminalEntry(kind: .system, title: "RSA Key Regenerated", body: "New key: \(keyFingerprint). Approve prompt on TV next connect."))
     }
 
-    @Published var isCopyingLogs: Bool = false
+    /// Executes an ADB shell command with transparent auto-reconnect + 1 retry if the idle TV TCP socket dropped (e.g. NWError 57)
+    func executeShellWithAutoReconnect(
+        _ command: String,
+        onChunk: (@Sendable (String) -> Void)? = nil
+    ) async throws -> String {
+        do {
+            return try await adb.executeShell(command, onChunk: onChunk)
+        } catch {
+            guard let target = connectedDevice ?? lastDevice else { throw error }
+            DiagnosticsLogger.shared.log("ADB", "Socket dropped (\(error.localizedDescription)); auto-reconnecting to \(target.host):\(target.port)…")
+            _ = try await adb.connect(host: target.host, port: target.port)
+            connectedDevice = target
+            DiagnosticsLogger.shared.log("ADB", "Auto-reconnected successfully; retrying command")
+            return try await adb.executeShell(command, onChunk: onChunk)
+        }
+    }
 
     func copyFullDiagnosticsLog() async -> Int {
         isCopyingLogs = true
@@ -169,6 +218,120 @@ final class TVPilotController: ObservableObject {
         entries.removeAll()
         handshakeHistory.removeAll()
     }
+
+    // MARK: - Remote, Keyboard, Health, Screenshot & App Manager
+
+    func sendKeyEvent(_ keycode: Int) async {
+        guard connectedDevice != nil || lastDevice != nil else { return }
+        _ = try? await executeShellWithAutoReconnect("input keyevent \(keycode)")
+    }
+
+    func sendTVText(_ text: String) async {
+        guard connectedDevice != nil || lastDevice != nil else { return }
+        let escaped = text
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "'", with: "'\\''")
+            .replacingOccurrences(of: " ", with: "%s")
+        _ = try? await executeShellWithAutoReconnect("input text '\(escaped)'")
+    }
+
+    func refreshTVHealth() async {
+        guard connectedDevice != nil || lastDevice != nil else { return }
+        isRefreshingHealth = true
+        defer { isRefreshingHealth = false }
+        let cmd = "head -n 3 /proc/meminfo; echo '---'; df -h /data | tail -n 1; echo '---'; settings get global animator_duration_scale"
+        guard let raw = try? await executeShellWithAutoReconnect(cmd) else { return }
+        let parts = raw.components(separatedBy: "---")
+        var snap = TVHealthSnapshot()
+
+        if let memBlock = parts.first {
+            var totalKB = 0
+            var availKB = 0
+            var freeKB = 0
+            for line in memBlock.split(separator: "\n") {
+                let nums = line.components(separatedBy: CharacterSet.decimalDigits.inverted).compactMap { Int($0) }
+                if let val = nums.first {
+                    if line.contains("MemTotal") { totalKB = val }
+                    else if line.contains("MemAvailable") { availKB = val }
+                    else if line.contains("MemFree") { freeKB = val }
+                }
+            }
+            let totalMB = totalKB / 1024
+            let freeMB = (availKB > 0 ? availKB : freeKB) / 1024
+            snap.ramTotalMB = totalMB
+            snap.ramUsedMB = max(0, totalMB - freeMB)
+        }
+        if parts.count > 1 {
+            let cols = parts[1].trimmingCharacters(in: .whitespacesAndNewlines).split(whereSeparator: { $0.isWhitespace })
+            if cols.count >= 5 {
+                snap.storageFree = String(cols[3])
+                snap.storageUsedPct = String(cols[4])
+            }
+        }
+        if parts.count > 2 {
+            let sc = parts[2].trimmingCharacters(in: .whitespacesAndNewlines)
+            snap.animScale = (sc.isEmpty || sc == "null") ? "1.0x" : "\(sc)x"
+        }
+        tvHealth = snap
+    }
+
+    func captureTVScreenshot() async throws -> UIImage {
+        let b64Raw = try await executeShellWithAutoReconnect("screencap -p | base64 -w 0 2>/dev/null || screencap -p | base64")
+        let cleaned = b64Raw.components(separatedBy: .whitespacesAndNewlines).joined()
+        guard let data = Data(base64Encoded: cleaned), let img = UIImage(data: data) else {
+            throw NSError(domain: "TVPilot", code: 10, userInfo: [NSLocalizedDescriptionKey: "Could not decode TV screenshot frame"])
+        }
+        return img
+    }
+
+    func loadTVApps() async {
+        guard connectedDevice != nil || lastDevice != nil else { return }
+        isLoadingApps = true
+        defer { isLoadingApps = false }
+        let cmd = "pm list packages -3; echo '===SYS==='; pm list packages -s; echo '===DIS==='; pm list packages -d"
+        guard let raw = try? await executeShellWithAutoReconnect(cmd) else { return }
+        let sections = raw.components(separatedBy: "===SYS===")
+        let userLines = sections.first?.split(separator: "\n") ?? []
+        let rest = sections.count > 1 ? sections[1].components(separatedBy: "===DIS===") : []
+        let sysLines = rest.first?.split(separator: "\n") ?? []
+        let disLines = rest.count > 1 ? rest[1].split(separator: "\n") : []
+
+        let cleanPkg: (Substring) -> String? = { line in
+            let s = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard s.hasPrefix("package:") else { return nil }
+            return String(s.dropFirst("package:".count))
+        }
+
+        let disabledSet = Set(disLines.compactMap(cleanPkg))
+        var map: [String: TVAppItem] = [:]
+        for p in userLines.compactMap(cleanPkg) {
+            map[p] = TVAppItem(packageName: p, isSystem: false, isDisabled: disabledSet.contains(p))
+        }
+        for p in sysLines.compactMap(cleanPkg) where map[p] == nil {
+            map[p] = TVAppItem(packageName: p, isSystem: true, isDisabled: disabledSet.contains(p))
+        }
+        tvApps = map.values.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
+    }
+
+    func launchTVApp(_ pkg: String) async {
+        _ = try? await executeShellWithAutoReconnect("monkey -p \(pkg) -c android.intent.category.LEANBACK_LAUNCHER 1 || monkey -p \(pkg) -c android.intent.category.LAUNCHER 1")
+    }
+
+    func forceStopTVApp(_ pkg: String) async {
+        _ = try? await executeShellWithAutoReconnect("am force-stop \(pkg)")
+    }
+
+    func setTVAppEnabled(_ pkg: String, enabled: Bool) async {
+        let cmd = enabled
+            ? "pm enable \(pkg) && cmd package install-existing \(pkg) 2>/dev/null || true"
+            : "pm disable-user --user 0 \(pkg)"
+        _ = try? await executeShellWithAutoReconnect(cmd)
+        if let idx = tvApps.firstIndex(where: { $0.packageName == pkg }) {
+            tvApps[idx].isDisabled = !enabled
+        }
+    }
+
+    // MARK: - AI Shell Submission
 
     func submit(input rawInput: String) async {
         let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -205,7 +368,6 @@ final class TVPilotController: ObservableObject {
         isBusy = true
         let ctx = "\(connectedDevice?.name ?? "Android TV") (\(connectedDevice?.androidVersion ?? "Android"))"
 
-        // Use real downloaded GGUF model via on-device Metal llama.cpp if available
         if let spec = OfflineModelCatalog.all.first(where: { $0.id == downloader.activeOfflineModelID })
             ?? OfflineModelCatalog.all.first(where: { downloader.downloadedIDs.contains($0.id) }) {
             let modelURL = downloader.fileURL(for: spec)
@@ -261,7 +423,6 @@ final class TVPilotController: ObservableObject {
             }
         }
 
-        // Instant Rule Engine fallback when no GGUF is downloaded or if local JSON parse failed
         let offline = GeminiAIService.offlineFallbackCommand(for: prompt)
         if handsFreeMode {
             entries.append(TerminalEntry(
@@ -285,12 +446,8 @@ final class TVPilotController: ObservableObject {
     }
 
     private func runOnlineAI(prompt: String) async {
-        guard connectedDevice != nil else {
-            entries.append(TerminalEntry(kind: .error, title: "No TV Connected", body: "Connect to your Android TV from the top bar first."))
-            return
-        }
         isBusy = true
-        let ctx = "\(connectedDevice?.name ?? "Android TV") (\(connectedDevice?.androidVersion ?? "Android"))"
+        let ctx = "\(connectedDevice?.name ?? "Android TV (not connected)") (\(connectedDevice?.androidVersion ?? "Android"))"
 
         let thinking = TerminalEntry(
             kind: .system,
@@ -325,23 +482,37 @@ final class TVPilotController: ObservableObject {
                     badge: "Handover"
                 ))
             }
-            if handsFreeMode {
+
+            if let reply = aiRes.reply, !reply.isEmpty {
                 entries.append(TerminalEntry(
-                    kind: .aiCommand,
+                    kind: .aiReply,
                     title: aiRes.summary,
-                    body: aiRes.command,
+                    body: reply,
                     badge: aiRes.modelUsed
                 ))
-                await runADBCommand(aiRes.command, userPrompt: prompt)
+            }
+
+            if let cmd = aiRes.command, !cmd.isEmpty {
+                if handsFreeMode {
+                    entries.append(TerminalEntry(
+                        kind: .aiCommand,
+                        title: aiRes.summary,
+                        body: cmd,
+                        badge: aiRes.modelUsed
+                    ))
+                    await runADBCommand(cmd, userPrompt: prompt)
+                } else {
+                    entries.append(TerminalEntry(
+                        kind: .aiCommand,
+                        title: aiRes.summary,
+                        body: cmd,
+                        badge: aiRes.modelUsed,
+                        pendingCommand: cmd,
+                        originalPrompt: prompt
+                    ))
+                    isBusy = false
+                }
             } else {
-                entries.append(TerminalEntry(
-                    kind: .aiCommand,
-                    title: aiRes.summary,
-                    body: aiRes.command,
-                    badge: aiRes.modelUsed,
-                    pendingCommand: aiRes.command,
-                    originalPrompt: prompt
-                ))
                 isBusy = false
             }
         } catch {
@@ -369,43 +540,38 @@ final class TVPilotController: ObservableObject {
     }
 
     private func runADBCommand(_ command: String, userPrompt: String) async {
-        guard connectedDevice != nil else {
+        guard connectedDevice != nil || lastDevice != nil else {
             entries.append(TerminalEntry(kind: .error, title: "No TV Connected", body: "Connect to your Android TV first."))
             isBusy = false
             return
         }
         isBusy = true
-        let outEntry = TerminalEntry(kind: .output, title: "$ \(command)", body: "", isRunning: true)
-        entries.append(outEntry)
-        let entryID = outEntry.id
+        let outputEntry = TerminalEntry(kind: .output, title: "$ \(command)", body: "", isRunning: true)
+        entries.append(outputEntry)
+        let entryID = outputEntry.id
 
         do {
-            let finalOut = try await adb.executeShell(command) { [weak self] chunk in
-                Task { @MainActor in
-                    guard let self = self,
-                          let idx = self.entries.firstIndex(where: { $0.id == entryID }) else { return }
+            let finalOutput = try await executeShellWithAutoReconnect(command) { [weak self] chunk in
+                Task { @MainActor [weak self] in
+                    guard let self = self, let idx = self.entries.firstIndex(where: { $0.id == entryID }) else { return }
                     self.entries[idx].body += chunk
                 }
             }
-            let cleaned = finalOut.trimmingCharacters(in: .whitespacesAndNewlines)
             if let idx = entries.firstIndex(where: { $0.id == entryID }) {
-                entries[idx].body = cleaned.isEmpty ? "Done (no output)" : cleaned
+                let trimmed = finalOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+                entries[idx].body = trimmed.isEmpty ? "Done (no output)" : trimmed
                 entries[idx].isRunning = false
-            }
-            handshakeHistory.append(HandshakeTurn(
-                prompt: userPrompt,
-                command: command,
-                resultSnippet: String((cleaned.isEmpty ? "OK" : cleaned).prefix(120))
-            ))
-            if handshakeHistory.count > 8 {
-                handshakeHistory.removeFirst()
+                handshakeHistory.append(HandshakeTurn(
+                    prompt: userPrompt,
+                    command: command,
+                    resultSnippet: String((trimmed.isEmpty ? "OK" : trimmed).prefix(140))
+                ))
+                if handshakeHistory.count > 10 { handshakeHistory.removeFirst() }
             }
         } catch {
             if let idx = entries.firstIndex(where: { $0.id == entryID }) {
-                entries[idx].isRunning = false
-                if entries[idx].body.isEmpty { entries.remove(at: idx) }
+                entries[idx] = TerminalEntry(kind: .error, title: "ADB Error", body: error.localizedDescription)
             }
-            entries.append(TerminalEntry(kind: .error, title: "ADB Error", body: error.localizedDescription))
         }
         isBusy = false
     }

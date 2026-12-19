@@ -1,13 +1,16 @@
 import SwiftUI
+import UIKit
 
 struct ContentView: View {
     @StateObject private var controller = TVPilotController()
+    @State private var selectedTab: TVPilotTab = .shell
     @State private var inputText: String = ""
     @State private var showScanner: Bool = false
     @State private var showSettings: Bool = false
     @State private var showQuickActions: Bool = false
-    @FocusState private var inputFocused: Bool
     @State private var copiedLogsToast: Bool = false
+    @State private var expandedEntries: Set<UUID> = []
+    @FocusState private var inputFocused: Bool
 
     private var isRawMode: Bool {
         inputText.trimmingCharacters(in: .whitespaces).hasPrefix("!")
@@ -18,12 +21,14 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            // Refined Apple-native obsidian glass backdrop
+            // Subtle Apple-native obsidian glass backdrop with gentle connected ambient depth
             LinearGradient(
                 colors: [
-                    Color(red: 0.05, green: 0.05, blue: 0.06),
-                    Color(red: 0.08, green: 0.08, blue: 0.10),
-                    Color(red: 0.04, green: 0.04, blue: 0.05)
+                    Color(red: 0.045, green: 0.048, blue: 0.06),
+                    controller.connectedDevice != nil
+                        ? Color(red: 0.065, green: 0.08, blue: 0.095)
+                        : Color(red: 0.075, green: 0.075, blue: 0.09),
+                    Color(red: 0.035, green: 0.038, blue: 0.048)
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
@@ -32,12 +37,24 @@ struct ContentView: View {
 
             VStack(spacing: 0) {
                 topGlassBar
-                if showQuickActions {
-                    quickActionsStrip
-                        .transition(.move(edge: .top).combined(with: .opacity))
+
+                switch selectedTab {
+                case .shell:
+                    if showQuickActions {
+                        quickActionsStrip
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+                    terminalFeed
+                    floatingGlassInputBar
+                case .remote:
+                    RemoteDeckView(controller: controller)
+                case .apps:
+                    AppManagerView(controller: controller)
                 }
-                terminalFeed
-                floatingGlassInputBar
+
+                if !inputFocused {
+                    floatingGlassTabBar
+                }
             }
         }
         .preferredColorScheme(.dark)
@@ -52,6 +69,7 @@ struct ContentView: View {
     private var topGlassBar: some View {
         HStack(spacing: 8 * uiS) {
             Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 showScanner = true
             } label: {
                 HStack(spacing: 9 * uiS) {
@@ -78,19 +96,23 @@ struct ContentView: View {
 
             Spacer()
 
-            Button {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                    showQuickActions.toggle()
+            if selectedTab == .shell {
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                        showQuickActions.toggle()
+                    }
+                } label: {
+                    Image(systemName: showQuickActions ? "slider.horizontal.3" : "bolt.horizontal")
+                        .font(.system(size: 14 * uiS, weight: .medium))
+                        .foregroundStyle(showQuickActions ? .white : .white.opacity(0.78))
+                        .frame(width: 36 * uiS, height: 36 * uiS)
+                        .background(liquidGlassCircle)
                 }
-            } label: {
-                Image(systemName: showQuickActions ? "slider.horizontal.3" : "square.grid.2x2")
-                    .font(.system(size: 14 * uiS, weight: .medium))
-                    .foregroundStyle(showQuickActions ? .white : .white.opacity(0.75))
-                    .frame(width: 36 * uiS, height: 36 * uiS)
-                    .background(liquidGlassCircle)
             }
 
             Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 showSettings = true
             } label: {
                 Image(systemName: "gearshape")
@@ -105,11 +127,42 @@ struct ContentView: View {
         .padding(.bottom, 10)
     }
 
+    private var floatingGlassTabBar: some View {
+        HStack(spacing: 6 * uiS) {
+            ForEach(TVPilotTab.allCases) { tab in
+                let active = selectedTab == tab
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                        selectedTab = tab
+                    }
+                } label: {
+                    HStack(spacing: 6 * uiS) {
+                        Image(systemName: tab.icon)
+                            .font(.system(size: 13 * uiS, weight: .semibold))
+                        Text(tab.rawValue)
+                            .font(.system(size: 12.5 * txtS, weight: active ? .semibold : .medium, design: .rounded))
+                    }
+                    .foregroundStyle(active ? .black : .white.opacity(0.75))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9 * uiS)
+                    .background(Capsule().fill(active ? Color.white : Color.clear))
+                }
+            }
+        }
+        .padding(4 * uiS)
+        .background(liquidGlassCapsule)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+        .padding(.top, 4)
+    }
+
     private var quickActionsStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8 * uiS) {
                 ForEach(QuickTweakLibrary.all) { tweak in
                     Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         Task { await controller.runQuickTweak(tweak) }
                     } label: {
                         Label(tweak.label, systemImage: tweak.icon)
@@ -153,6 +206,16 @@ struct ContentView: View {
     @ViewBuilder
     private func glassCard(_ entry: TerminalEntry) -> some View {
         let isMono = (entry.kind == .output || entry.kind == .aiCommand || entry.kind == .userRaw || entry.kind == .handover)
+        let lines = entry.body.split(separator: "\n", omittingEmptySubsequences: false)
+        let isCollapsible = entry.kind == .output && !entry.isRunning && (lines.count > 7 || entry.body.count > 420)
+        let isExpanded = expandedEntries.contains(entry.id)
+        let displayedBody: String = {
+            if isCollapsible && !isExpanded {
+                return lines.prefix(5).joined(separator: "\n") + "\n…"
+            }
+            return entry.body
+        }()
+
         VStack(alignment: .leading, spacing: 6 * uiS) {
             HStack(spacing: 8) {
                 Text(entry.title)
@@ -176,6 +239,7 @@ struct ContentView: View {
                     ProgressView().scaleEffect(0.7)
                 } else if !entry.body.isEmpty {
                     Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         UIPasteboard.general.string = entry.body
                     } label: {
                         Image(systemName: "doc.on.doc")
@@ -185,16 +249,37 @@ struct ContentView: View {
                 }
             }
 
-            if !entry.body.isEmpty {
-                Text(entry.body)
+            if !displayedBody.isEmpty {
+                Text(displayedBody)
                     .font(.system(size: (isMono ? 12.5 : 14.5) * txtS, design: isMono ? .monospaced : .rounded))
                     .foregroundStyle(entry.kind == .error ? Color.red.opacity(0.92) : .white.opacity(0.92))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
+            if isCollapsible {
+                Button {
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                        if isExpanded {
+                            expandedEntries.remove(entry.id)
+                        } else {
+                            expandedEntries.insert(entry.id)
+                        }
+                    }
+                } label: {
+                    Text(isExpanded ? "Collapse" : "Show all \(lines.count) lines")
+                        .font(.system(size: 11 * txtS, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .padding(.horizontal, 10 * uiS)
+                        .padding(.vertical, 4 * uiS)
+                        .background(Capsule().fill(Color.white.opacity(0.10)))
+                }
+                .padding(.top, 2)
+            }
+
             if entry.pendingCommand != nil {
                 Button {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     Task { await controller.approvePendingCommand(entryID: entry.id) }
                 } label: {
                     Label("Run Command", systemImage: "play.fill")
@@ -214,7 +299,7 @@ struct ContentView: View {
                         controller.aiMode = .offlineOnly
                         Task { await controller.runOfflineAI(prompt: orig) }
                     } label: {
-                        Text("Use Offline AI")
+                        Text("Use Local AI")
                             .font(.system(size: 12 * txtS, weight: .semibold, design: .rounded))
                             .padding(.horizontal, 13 * uiS)
                             .padding(.vertical, 7 * uiS)
@@ -247,7 +332,7 @@ struct ContentView: View {
                 .stroke(
                     LinearGradient(
                         colors: [
-                            entry.kind == .error ? Color.red.opacity(0.35) : Color.white.opacity(0.16),
+                            entry.kind == .error ? Color.red.opacity(0.35) : Color.white.opacity(0.18),
                             Color.white.opacity(0.04)
                         ],
                         startPoint: .topLeading,
@@ -268,6 +353,7 @@ struct ContentView: View {
                 Spacer()
                 HStack(spacing: 12 * uiS) {
                     Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         Task {
                             _ = await controller.copyFullDiagnosticsLog()
                             copiedLogsToast = true
@@ -324,7 +410,7 @@ struct ContentView: View {
             .padding(.vertical, 8 * uiS)
             .background(liquidGlassCapsule)
             .padding(.horizontal, 14)
-            .padding(.bottom, 10)
+            .padding(.bottom, 6)
         }
         .padding(.top, 6)
     }
@@ -338,7 +424,7 @@ struct ContentView: View {
         let modeName = controller.aiMode.displayLabel
         let autoTag = controller.handsFreeMode ? "Hands-Free" : "Preview"
         if controller.aiMode == .offlineOnly {
-            return "\(modeName) · \(autoTag)"
+            return "\(modeName) · \(controller.downloader.activeOfflineModelID.isEmpty ? "Rule Engine" : controller.downloader.activeOfflineModelID) · \(autoTag)"
         }
         return "\(modeName) · \(controller.availableModels.first ?? "Auto") · \(autoTag)"
     }
@@ -376,6 +462,7 @@ struct ContentView: View {
     }
 
     private func sendCurrent() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
         let text = inputText
         inputText = ""
         Task { await controller.submit(input: text) }

@@ -147,7 +147,7 @@ final class DiagnosticsLogger: @unchecked Sendable {
             out.append("ConnectedTV: \(tv.name) @ \(tv.host):\(tv.port) | android=\(tv.androidVersion ?? "?")")
             // Live deep Android TV probe over ADB (fast, read-only)
             let tvProbeCmd = "echo mfr=$(getprop ro.product.manufacturer) model=$(getprop ro.product.model) board=$(getprop ro.board.platform) abi=$(getprop ro.product.cpu.abi); echo android=$(getprop ro.build.version.release) sdk=$(getprop ro.build.version.sdk) patch=$(getprop ro.build.version.security_patch); wm size; wm density; head -n 3 /proc/meminfo; df -h /data | tail -n 1; uptime"
-            if let probeOut = try? await controller.adb.executeShell(tvProbeCmd) {
+            if let probeOut = try? await controller.executeShellWithAutoReconnect(tvProbeCmd) {
                 let cleaned = probeOut.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !cleaned.isEmpty {
                     out.append("--- Connected Android TV Deep Hardware & OS Telemetry ---")
