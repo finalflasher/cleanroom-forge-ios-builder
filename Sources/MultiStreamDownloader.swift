@@ -177,6 +177,25 @@ final class MultiStreamDownloader: ObservableObject {
         Self.modelsDirectory.appendingPathComponent(spec.filename)
     }
 
+    func activeTasksSnapshot() async -> [String] {
+        await withCheckedContinuation { cont in
+            bgSession.getAllTasks { tasks in
+                let lines = tasks.map { t -> String in
+                    let st: String
+                    switch t.state {
+                    case .running: st = "running"
+                    case .suspended: st = "suspended"
+                    case .canceling: st = "canceling"
+                    case .completed: st = "completed"
+                    @unknown default: st = "unknown"
+                    }
+                    return "task[\(t.taskDescription ?? "?")] state=\(st) rx=\(t.countOfBytesReceived)/\(t.countOfBytesExpectedToReceive)"
+                }
+                cont.resume(returning: lines.sorted())
+            }
+        }
+    }
+
     func attachBackgroundCompletionHandler(identifier: String, completionHandler: @escaping () -> Void) {
         guard identifier == Self.backgroundSessionID else {
             completionHandler()
@@ -235,6 +254,7 @@ final class MultiStreamDownloader: ObservableObject {
         states[spec.id] = initial
 
         // Start Live Activity immediately in foreground for Dynamic Island & Lock Screen
+        DiagnosticsLogger.shared.log("DL", "Start download \(spec.id) (\(spec.sizeLabel))")
         startLiveActivity(for: spec, activeStreams: streamCount)
 
         Task {
@@ -353,6 +373,7 @@ final class MultiStreamDownloader: ObservableObject {
     private func handlePartCompleted(modelID: String, partIdx: Int) {
         guard var job = jobs[modelID] else { return }
         job.completedParts.insert(partIdx)
+        DiagnosticsLogger.shared.log("DL", "Chunk \(partIdx + 1)/\(job.streamCount) complete for \(modelID)")
         jobs[modelID] = job
         persistJobs()
 
@@ -383,6 +404,7 @@ final class MultiStreamDownloader: ObservableObject {
         st.isDownloading = false
         st.isMerging = false
         st.activeStreams = 0
+        DiagnosticsLogger.shared.log("DL", "Error \(modelID): \(error.localizedDescription)")
         st.error = error.localizedDescription
         states[modelID] = st
 
@@ -446,6 +468,7 @@ final class MultiStreamDownloader: ObservableObject {
                     done.error = nil
                     self.states[job.modelID] = done
 
+                    DiagnosticsLogger.shared.log("DL", "Merged & saved \(job.filename) successfully")
                     self.refreshDownloadedSet()
                     if self.activeOfflineModelID.isEmpty {
                         self.activeOfflineModelID = job.modelID
@@ -544,6 +567,7 @@ final class MultiStreamDownloader: ObservableObject {
                 content: ActivityContent(state: state, staleDate: nil),
                 pushType: nil
             )
+            DiagnosticsLogger.shared.log("LA", "Started Live Activity for \(spec.id)")
             activities[spec.id] = activity
             lastActivityUpdate[spec.id] = Date()
         } catch {

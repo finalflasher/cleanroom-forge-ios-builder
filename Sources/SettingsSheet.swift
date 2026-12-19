@@ -5,6 +5,7 @@ struct SettingsSheet: View {
     @ObservedObject var downloader: MultiStreamDownloader
     @Environment(\.dismiss) private var dismiss
     @State private var showKey = false
+    @State private var copiedLogs = false
 
     private var uiS: CGFloat { CGFloat(controller.uiScale) }
     private var txtS: CGFloat { CGFloat(controller.textScale) }
@@ -19,6 +20,7 @@ struct SettingsSheet: View {
                     offlineModelsCard
                     handoverPriorityCard
                     adbAuthCard
+                    diagnosticsCard
                     versionCard
                 }
                 .padding(.horizontal, 16 * uiS)
@@ -407,6 +409,40 @@ struct SettingsSheet: View {
         }
     }
 
+    // MARK: - 6b. Diagnostics & Logs
+
+    private var diagnosticsCard: some View {
+        glassSection(
+            title: "DIAGNOSTICS & TELEMETRY",
+            footer: "Copies full iPhone hardware, OS, RAM, network, Live Activity, offline download, and connected Android TV ADB telemetry (API key redacted)."
+        ) {
+            Button {
+                Task {
+                    _ = await controller.copyFullDiagnosticsLog()
+                    copiedLogs = true
+                    try? await Task.sleep(nanoseconds: 2_500_000_000)
+                    copiedLogs = false
+                }
+            } label: {
+                HStack(spacing: 8 * uiS) {
+                    if controller.isCopyingLogs {
+                        ProgressView().scaleEffect(0.8 * uiS).tint(.black)
+                    } else {
+                        Image(systemName: copiedLogs ? "checkmark.circle.fill" : "doc.on.clipboard.fill")
+                            .font(.system(size: 14 * uiS, weight: .semibold))
+                    }
+                    Text(copiedLogs ? "Full Logs Copied" : "Copy Full App & Device Logs")
+                        .font(.system(size: 13.5 * txtS, weight: .semibold, design: .rounded))
+                }
+                .foregroundStyle(copiedLogs ? .white : .black)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10 * uiS)
+                .background(Capsule().fill(copiedLogs ? Color.green.opacity(0.85) : Color.white))
+            }
+            .disabled(controller.isCopyingLogs)
+        }
+    }
+
     // MARK: - 7. Version
 
     private var versionCard: some View {
@@ -416,7 +452,7 @@ struct SettingsSheet: View {
                     .font(.system(size: 14 * txtS, weight: .medium, design: .rounded))
                     .foregroundStyle(.white)
                 Spacer()
-                Text("TVPilot 1.3.1 (6)")
+                Text("TVPilot 1.3.2 (7)")
                     .font(.system(size: 13 * txtS, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.6))
             }

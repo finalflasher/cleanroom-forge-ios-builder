@@ -7,6 +7,7 @@ struct ContentView: View {
     @State private var showSettings: Bool = false
     @State private var showQuickActions: Bool = false
     @FocusState private var inputFocused: Bool
+    @State private var copiedLogsToast: Bool = false
 
     private var isRawMode: Bool {
         inputText.trimmingCharacters(in: .whitespaces).hasPrefix("!")
@@ -265,12 +266,36 @@ struct ContentView: View {
                     .foregroundStyle(isRawMode ? Color.orange.opacity(0.9) : .white.opacity(0.55))
                     .lineLimit(1)
                 Spacer()
-                if !controller.entries.isEmpty {
-                    Button("Clear") {
-                        controller.clearTerminal()
+                HStack(spacing: 12 * uiS) {
+                    Button {
+                        Task {
+                            _ = await controller.copyFullDiagnosticsLog()
+                            copiedLogsToast = true
+                            try? await Task.sleep(nanoseconds: 2_000_000_000)
+                            copiedLogsToast = false
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            if controller.isCopyingLogs {
+                                ProgressView().scaleEffect(0.6).tint(.white)
+                            } else {
+                                Image(systemName: copiedLogsToast ? "checkmark" : "doc.on.clipboard")
+                                    .font(.system(size: 10.5 * txtS, weight: .semibold))
+                            }
+                            Text(copiedLogsToast ? "Copied" : "Copy Logs")
+                        }
+                        .font(.system(size: 11 * txtS, weight: .medium, design: .rounded))
+                        .foregroundStyle(copiedLogsToast ? Color.green : .white.opacity(0.55))
                     }
-                    .font(.system(size: 11 * txtS, weight: .medium, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.45))
+                    .disabled(controller.isCopyingLogs)
+
+                    if !controller.entries.isEmpty {
+                        Button("Clear") {
+                            controller.clearTerminal()
+                        }
+                        .font(.system(size: 11 * txtS, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.45))
+                    }
                 }
             }
             .padding(.horizontal, 20)

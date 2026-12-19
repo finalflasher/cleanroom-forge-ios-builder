@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 
 @MainActor
 final class TVPilotController: ObservableObject {
@@ -151,6 +152,17 @@ final class TVPilotController: ObservableObject {
         await adb.resetAuthKey()
         keyFingerprint = await adb.keyFingerprint()
         entries.append(TerminalEntry(kind: .system, title: "RSA Key Reset", body: keyFingerprint))
+    }
+
+    @Published var isCopyingLogs: Bool = false
+
+    func copyFullDiagnosticsLog() async -> Int {
+        isCopyingLogs = true
+        defer { isCopyingLogs = false }
+        let report = await DiagnosticsLogger.shared.buildFullReport(controller: self)
+        UIPasteboard.general.string = report
+        DiagnosticsLogger.shared.log("LOG", "Copied full diagnostics log (\(report.count) chars)")
+        return report.count
     }
 
     func clearTerminal() {
