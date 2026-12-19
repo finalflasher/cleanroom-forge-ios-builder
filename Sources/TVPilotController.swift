@@ -32,7 +32,7 @@ final class TVPilotController: ObservableObject {
     private var handshakeHistory: [HandshakeTurn] = []
     let adb = ADBClient()
     let scanner = WiFiScanner()
-    let downloader = MultiStreamDownloader()
+    let downloader = MultiStreamDownloader.shared
     private let gemini = GeminiAIService()
 
     init() {

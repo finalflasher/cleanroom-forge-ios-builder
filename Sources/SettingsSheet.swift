@@ -264,7 +264,7 @@ struct SettingsSheet: View {
     private var offlineModelsCard: some View {
         glassSection(
             title: "OFFLINE MODELS · 8-STREAM HIGH-SPEED",
-            footer: "Models download over 8 parallel high-speed HTTP streams and stay saved locally on your iPhone."
+            footer: "8-stream background downloads continue when minimized or locked, with live progress on Dynamic Island & Lock Screen."
         ) {
             ForEach(Array(OfflineModelCatalog.all.enumerated()), id: \.element.id) { idx, spec in
                 if idx > 0 { glassDivider }
@@ -416,7 +416,7 @@ struct SettingsSheet: View {
                     .font(.system(size: 14 * txtS, weight: .medium, design: .rounded))
                     .foregroundStyle(.white)
                 Spacer()
-                Text("TVPilot 1.2.1 (4)")
+                Text("TVPilot 1.3.0 (5)")
                     .font(.system(size: 13 * txtS, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.6))
             }
