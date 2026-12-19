@@ -135,7 +135,7 @@ void injectVisionAIHomographies(
     Sinv.at<double>(0, 0) = 1.0 / sx;
     Sinv.at<double>(1, 1) = 1.0 / sy;
 
-    const double maxDiscrepancy3DRad = 16.0 * M_PI / 180.0;
+    const double maxDiscrepancy3DRad = 12.0 * M_PI / 180.0;
 
     for (const auto &vp : visionPairs) {
         if (vp.srcIdx < 0 || vp.srcIdx >= numImages || vp.dstIdx < 0 || vp.dstIdx >= numImages) continue;
@@ -485,7 +485,7 @@ bool runGyroStabilizedDetailStitch(
         for (int i = 0; i < numImages; i++) {
             gyroCam2World[i] = gyroToCam2World(gyros[i]);
         }
-        const double maxDiscrepancy3DRad = 20.0 * M_PI / 180.0;
+        const double maxDiscrepancy3DRad = 12.0 * M_PI / 180.0;
         NSMutableArray<NSString *> *rejDetails = [NSMutableArray array];
 
         for (auto &m : pairwiseMatches) {
@@ -514,7 +514,7 @@ bool runGyroStabilizedDetailStitch(
             }
         }
         if (rejDetails.count > 0) {
-            diag([NSString stringWithFormat:@"GyroRej(>20°): %@", [rejDetails componentsJoinedByString:@" "]]);
+            diag([NSString stringWithFormat:@"GyroRej(>12°): %@", [rejDetails componentsJoinedByString:@" "]]);
         }
 
         // 2b2. v14.2.7 Gyro-Guided SIFT Rescue:
@@ -529,7 +529,7 @@ bool runGyroStabilizedDetailStitch(
         cv::Mat KworkInv = Kwork.inv();
         cv::BFMatcher bfMatcher(cv::NORM_L2);
         const double spatialGatePx = std::max(45.0, workW * 0.16);
-        const double maxRescueRad = 18.0 * M_PI / 180.0;
+        const double maxRescueRad = 12.0 * M_PI / 180.0;
 
         for (int i = 0; i < numImages; i++) {
             for (int j = i + 1; j < numImages; j++) {
@@ -749,6 +749,7 @@ bool runGyroStabilizedDetailStitch(
 
         double maxDevDeg = 0.0, sumDevDeg = 0.0;
         int solvedUsedCount = 0, gyroFallbackCount = 0;
+        std::vector<bool> isSolvedFrame(numImages, false);
         NSMutableArray<NSString *> *perFrameDev = [NSMutableArray arrayWithCapacity:numImages];
         for (int i = 0; i < numImages; i++) {
             usedFullImgs.push_back(fullImgs[i]);
@@ -776,6 +777,7 @@ bool runGyroStabilizedDetailStitch(
                 if (devRad <= maxPoseDeviationRad) {
                     finalR64 = R_aligned;
                     solvedUsedCount++;
+                    isSolvedFrame[i] = true;
                     [perFrameDev addObject:[NSString stringWithFormat:@"#%d:%.1f°", i, devDeg]];
                 } else {
                     gyroFallbackCount++;
@@ -787,6 +789,46 @@ bool runGyroStabilizedDetailStitch(
             }
             finalR64.convertTo(cam.R, CV_32F);
             cameras.push_back(cam);
+        }
+
+        // v14.2.8: Instant Outlier Rotation Snap (<1ms) — if any frame fell back to raw gyro,
+        // snap its rotation to its solved neighbors via gyro-validated pairwise homographies!
+        if (gyroFallbackCount > 0 && solvedUsedCount >= 1) {
+            NSMutableArray<NSString *> *snappedStrs = [NSMutableArray array];
+            for (int i = 0; i < numImages; i++) {
+                if (isSolvedFrame[i]) continue;
+                cv::Mat M_snap = cv::Mat::zeros(3, 3, CV_64F);
+                int snapNbrs = 0;
+                for (int j = 0; j < numImages; j++) {
+                    if (!isSolvedFrame[j] || j == i) continue;
+                    int idxJI = j * numImages + i;
+                    if (idxJI < 0 || idxJI >= (int)pairwiseMatches.size()) continue;
+                    const auto &m = pairwiseMatches[idxJI];
+                    if (m.confidence < 0.45 || m.H.empty()) continue;
+                    cv::Mat R_rel;
+                    if (!homographyToRotation(m.H, (double)warpedImageScale, 0.0, 0.0, R_rel)) continue;
+                    cv::Mat R_j64;
+                    cameras[j].R.convertTo(R_j64, CV_64F);
+                    cv::Mat R_cand = R_j64 * R_rel.t();
+                    double candDev = rotationGeodesicAngleRad(R_cand, R_gyro_cv[i]);
+                    if (candDev <= maxPoseDeviationRad) {
+                        M_snap += std::max(0.5, m.confidence) * R_cand;
+                        snapNbrs++;
+                    }
+                }
+                if (snapNbrs > 0) {
+                    cv::Mat R_snapped = projectToSO3(M_snap);
+                    double snapDevDeg = rotationGeodesicAngleRad(R_snapped, R_gyro_cv[i]) * 180.0 / M_PI;
+                    R_snapped.convertTo(cameras[i].R, CV_32F);
+                    isSolvedFrame[i] = true;
+                    solvedUsedCount++;
+                    gyroFallbackCount--;
+                    [snappedStrs addObject:[NSString stringWithFormat:@"#%d->%.1f°(%dnbr)", i, snapDevDeg, snapNbrs]];
+                }
+            }
+            if (snappedStrs.count > 0) {
+                diag([NSString stringWithFormat:@"PoseSnap: %@", [snappedStrs componentsJoinedByString:@" "]]);
+            }
         }
         diag([NSString stringWithFormat:@"PosePerFrame: %@", [perFrameDev componentsJoinedByString:@" "]]);
 

@@ -1,5 +1,5 @@
 {
-  "title": "Orbis v14.2.7 \u2014 <1s Fast Seams, Gyro-Guided SIFT Rescue & Power Telemetry",
-  "description": "Replaced 50s GraphCut ring hang with ultra-fast <0.5s DpSeamFinder (~100x faster, ~70% lower heat/battery), added Gyro-Guided SIFT Rescue to prevent UNSOLVED frames on repetitive indoor walls/curtains, and added CPU-seconds, avg CPU% & start->end battery telemetry.",
-  "caption": "Eliminates 50s seam hang & thermal spike (<0.5s DpSeamFinder), rescues repetitive-wall pairs via Gyro-Guided SIFT, and logs CPU/battery efficiency."
+  "title": "Orbis v14.2.8 \u2014 12\u00b0 Gyro Guard & Instant Outlier Rotation Snap",
+  "description": "Tightened SIFT & Vision AI gyro validation to 12\u00b0 to block blank-ceiling/sky bundle poisoning, and added <1ms Instant Outlier Rotation Snap so any fallback frame aligns cleanly to its solved neighbors instead of stepping on ceiling fans, coves, or horizons.",
+  "caption": "Tighter 12\u00b0 gyro guard prevents blank-ceiling bundle drift, plus <1ms outlier rotation snap for clean ceiling fan/cove/horizon alignment."
 }
