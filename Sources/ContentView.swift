@@ -5,132 +5,138 @@ struct ContentView: View {
     @State private var inputText: String = ""
     @State private var showScanner: Bool = false
     @State private var showSettings: Bool = false
+    @State private var showQuickActions: Bool = false
     @FocusState private var inputFocused: Bool
 
     private var isRawMode: Bool {
         inputText.trimmingCharacters(in: .whitespaces).hasPrefix("!")
     }
 
+    private var uiS: CGFloat { CGFloat(controller.uiScale) }
+    private var txtS: CGFloat { CGFloat(controller.textScale) }
+
     var body: some View {
-        VStack(spacing: 0) {
-            topBar
-            quickTweaksBar
-            terminalFeed
-            inputBar
+        ZStack {
+            // Refined Apple-native obsidian glass backdrop
+            LinearGradient(
+                colors: [
+                    Color(red: 0.05, green: 0.05, blue: 0.06),
+                    Color(red: 0.08, green: 0.08, blue: 0.10),
+                    Color(red: 0.04, green: 0.04, blue: 0.05)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                topGlassBar
+                if showQuickActions {
+                    quickActionsStrip
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+                terminalFeed
+                floatingGlassInputBar
+            }
         }
-        .background(Color(red: 0.06, green: 0.06, blue: 0.07).ignoresSafeArea())
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showScanner) {
             ScannerSheet(controller: controller, scanner: controller.scanner)
         }
         .sheet(isPresented: $showSettings) {
-            SettingsSheet(controller: controller)
+            SettingsSheet(controller: controller, downloader: controller.downloader)
         }
     }
 
-    private var topBar: some View {
-        HStack(spacing: 8) {
+    private var topGlassBar: some View {
+        HStack(spacing: 8 * uiS) {
             Button {
                 showScanner = true
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: 9 * uiS) {
                     Circle()
-                        .fill(controller.connectedDevice != nil ? Color.green : (controller.isConnecting ? Color.yellow : Color.red.opacity(0.85)))
-                        .frame(width: 9, height: 9)
+                        .fill(controller.connectedDevice != nil ? Color.green : (controller.isConnecting ? Color.white.opacity(0.6) : Color.white.opacity(0.28)))
+                        .frame(width: 8 * uiS, height: 8 * uiS)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(controller.connectedDevice?.name ?? (controller.isConnecting ? "Connecting…" : "Scan Wi-Fi TVs"))
-                            .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                        Text(controller.connectedDevice?.name ?? (controller.isConnecting ? "Connecting…" : "Connect TV"))
+                            .font(.system(size: 14 * txtS, weight: .semibold, design: .rounded))
                             .foregroundStyle(.white)
                             .lineLimit(1)
-                        Text(controller.connectedDevice.map { "\($0.host):\(String($0.port))" } ?? "Port 5555 • Tap to connect")
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(.secondary)
+                        Text(controller.connectedDevice.map { "\($0.host):\(String($0.port))" } ?? "Wi-Fi Port 5555")
+                            .font(.system(size: 10.5 * txtS, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.55))
                     }
                     Image(systemName: "chevron.down")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 10 * uiS, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.45))
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(.ultraThinMaterial)
-                .clipShape(Capsule())
-                .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1))
+                .padding(.horizontal, 13 * uiS)
+                .padding(.vertical, 8 * uiS)
+                .background(liquidGlassCapsule)
             }
 
             Spacer()
 
             Button {
-                controller.handsFreeMode.toggle()
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                    showQuickActions.toggle()
+                }
             } label: {
-                Image(systemName: controller.handsFreeMode ? "bolt.circle.fill" : "bolt.slash.circle")
-                    .font(.subheadline)
-                    .foregroundStyle(controller.handsFreeMode ? .green : .secondary)
-                    .frame(width: 34, height: 34)
-                    .background(.ultraThinMaterial)
-                    .clipShape(Circle())
-            }
-
-            Button {
-                controller.clearTerminal()
-            } label: {
-                Image(systemName: "trash")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 34, height: 34)
-                    .background(.ultraThinMaterial)
-                    .clipShape(Circle())
+                Image(systemName: showQuickActions ? "slider.horizontal.3" : "square.grid.2x2")
+                    .font(.system(size: 14 * uiS, weight: .medium))
+                    .foregroundStyle(showQuickActions ? .white : .white.opacity(0.75))
+                    .frame(width: 36 * uiS, height: 36 * uiS)
+                    .background(liquidGlassCircle)
             }
 
             Button {
                 showSettings = true
             } label: {
-                Image(systemName: "gearshape.fill")
-                    .font(.subheadline)
-                    .foregroundStyle(.white)
-                    .frame(width: 34, height: 34)
-                    .background(.ultraThinMaterial)
-                    .clipShape(Circle())
+                Image(systemName: "gearshape")
+                    .font(.system(size: 15 * uiS, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .frame(width: 36 * uiS, height: 36 * uiS)
+                    .background(liquidGlassCircle)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
     }
 
-    private var quickTweaksBar: some View {
+    private var quickActionsStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: 8 * uiS) {
                 ForEach(QuickTweakLibrary.all) { tweak in
                     Button {
                         Task { await controller.runQuickTweak(tweak) }
                     } label: {
                         Label(tweak.label, systemImage: tweak.icon)
-                            .font(.system(.caption, design: .rounded).weight(.medium))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 7)
-                            .background(Color.white.opacity(0.08))
-                            .clipShape(Capsule())
-                            .overlay(Capsule().stroke(Color.white.opacity(0.1), lineWidth: 1))
+                            .font(.system(size: 12 * txtS, weight: .medium, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.9))
+                            .padding(.horizontal, 12 * uiS)
+                            .padding(.vertical, 7 * uiS)
+                            .background(liquidGlassCapsule)
                     }
                     .disabled(controller.isBusy)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 8)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
         }
     }
 
     private var terminalFeed: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
+                LazyVStack(alignment: .leading, spacing: 10 * uiS) {
                     ForEach(controller.entries) { entry in
-                        entryCard(entry)
+                        glassCard(entry)
                             .id(entry.id)
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
             }
             .onChange(of: controller.entries.count) { _, _ in
                 if let last = controller.entries.last {
@@ -144,23 +150,27 @@ struct ContentView: View {
     }
 
     @ViewBuilder
-    private func entryCard(_ entry: TerminalEntry) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
+    private func glassCard(_ entry: TerminalEntry) -> some View {
+        let isMono = (entry.kind == .output || entry.kind == .aiCommand || entry.kind == .userRaw || entry.kind == .handover)
+        VStack(alignment: .leading, spacing: 6 * uiS) {
+            HStack(spacing: 8) {
                 Text(entry.title)
-                    .font(.system(.caption, design: entry.kind == .output ? .monospaced : .rounded).weight(.semibold))
-                    .foregroundStyle(titleColor(for: entry.kind))
+                    .font(.system(size: 12 * txtS, weight: .semibold, design: entry.kind == .output ? .monospaced : .rounded))
+                    .foregroundStyle(entry.kind == .error ? Color.red.opacity(0.9) : .white.opacity(0.65))
                     .lineLimit(1)
+
                 if let badge = entry.badge {
                     Text(badge)
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .padding(.horizontal, 6)
+                        .font(.system(size: 10 * txtS, weight: .medium, design: .monospaced))
+                        .padding(.horizontal, 7)
                         .padding(.vertical, 2)
-                        .background(badgeColor(for: entry.kind).opacity(0.2))
-                        .foregroundStyle(badgeColor(for: entry.kind))
+                        .background(Color.white.opacity(0.08))
+                        .foregroundStyle(.white.opacity(0.75))
                         .clipShape(Capsule())
                 }
+
                 Spacer()
+
                 if entry.isRunning {
                     ProgressView().scaleEffect(0.7)
                 } else if !entry.body.isEmpty {
@@ -168,17 +178,16 @@ struct ContentView: View {
                         UIPasteboard.general.string = entry.body
                     } label: {
                         Image(systemName: "doc.on.doc")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 11 * uiS))
+                            .foregroundStyle(.white.opacity(0.4))
                     }
                 }
             }
 
             if !entry.body.isEmpty {
                 Text(entry.body)
-                    .font(.system(entry.kind == .output || entry.kind == .aiCommand || entry.kind == .userRaw || entry.kind == .handover ? .caption : .subheadline,
-                                  design: entry.kind == .output || entry.kind == .aiCommand || entry.kind == .userRaw || entry.kind == .handover ? .monospaced : .rounded))
-                    .foregroundStyle(entry.kind == .error ? Color.red.opacity(0.95) : Color.white.opacity(0.9))
+                    .font(.system(size: (isMono ? 12.5 : 14.5) * txtS, design: isMono ? .monospaced : .rounded))
+                    .foregroundStyle(entry.kind == .error ? Color.red.opacity(0.92) : .white.opacity(0.92))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -187,12 +196,12 @@ struct ContentView: View {
                 Button {
                     Task { await controller.approvePendingCommand(entryID: entry.id) }
                 } label: {
-                    Label("Run on TV", systemImage: "play.fill")
-                        .font(.caption.bold())
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Color.green.opacity(0.25))
-                        .foregroundStyle(.green)
+                    Label("Run Command", systemImage: "play.fill")
+                        .font(.system(size: 12 * txtS, weight: .semibold, design: .rounded))
+                        .padding(.horizontal, 14 * uiS)
+                        .padding(.vertical, 7 * uiS)
+                        .background(Color.white)
+                        .foregroundStyle(.black)
                         .clipShape(Capsule())
                 }
                 .padding(.top, 4)
@@ -201,25 +210,25 @@ struct ContentView: View {
             if entry.kind == .offlineSuggestion, let orig = entry.originalPrompt {
                 HStack(spacing: 8) {
                     Button {
-                        controller.offlineAIMode = true
+                        controller.aiMode = .offlineOnly
                         Task { await controller.runOfflineAI(prompt: orig) }
                     } label: {
-                        Label("Use Offline AI Now", systemImage: "wifi.slash")
-                            .font(.caption.bold())
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(Color.yellow.opacity(0.22))
-                            .foregroundStyle(.yellow)
+                        Text("Use Offline AI")
+                            .font(.system(size: 12 * txtS, weight: .semibold, design: .rounded))
+                            .padding(.horizontal, 13 * uiS)
+                            .padding(.vertical, 7 * uiS)
+                            .background(Color.white)
+                            .foregroundStyle(.black)
                             .clipShape(Capsule())
                     }
                     Button {
                         Task { await controller.refreshModels(silent: false) }
                     } label: {
-                        Label("Refresh Models", systemImage: "arrow.clockwise")
-                            .font(.caption.bold())
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(Color.white.opacity(0.12))
+                        Text("Refresh Models")
+                            .font(.system(size: 12 * txtS, weight: .medium, design: .rounded))
+                            .padding(.horizontal, 13 * uiS)
+                            .padding(.vertical, 7 * uiS)
+                            .background(Color.white.opacity(0.1))
                             .foregroundStyle(.white)
                             .clipShape(Capsule())
                     }
@@ -227,89 +236,118 @@ struct ContentView: View {
                 .padding(.top, 4)
             }
         }
-        .padding(12)
-        .background(cardBackground(for: entry.kind))
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(14 * uiS)
+        .background(
+            RoundedRectangle(cornerRadius: 18 * uiS, style: .continuous)
+                .fill(entry.kind == .output ? AnyShapeStyle(Color.black.opacity(0.45)) : AnyShapeStyle(.ultraThinMaterial))
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 18 * uiS, style: .continuous)
+                .stroke(
+                    LinearGradient(
+                        colors: [
+                            entry.kind == .error ? Color.red.opacity(0.35) : Color.white.opacity(0.16),
+                            Color.white.opacity(0.04)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.75
+                )
         )
     }
 
-    private func titleColor(for kind: EntryKind) -> Color {
-        switch kind {
-        case .userAI: return .cyan
-        case .userRaw: return .orange
-        case .aiCommand: return .mint
-        case .handover: return .yellow
-        case .output: return .green
-        case .error: return .red
-        case .offlineSuggestion: return .yellow
-        case .system: return .secondary
-        }
-    }
-
-    private func badgeColor(for kind: EntryKind) -> Color {
-        switch kind {
-        case .userAI: return .cyan
-        case .userRaw: return .orange
-        case .aiCommand: return .mint
-        case .handover, .offlineSuggestion: return .yellow
-        default: return .secondary
-        }
-    }
-
-    private func cardBackground(for kind: EntryKind) -> Color {
-        switch kind {
-        case .output: return Color.black.opacity(0.65)
-        case .error: return Color.red.opacity(0.12)
-        case .aiCommand: return Color.mint.opacity(0.08)
-        case .handover, .offlineSuggestion: return Color.yellow.opacity(0.09)
-        default: return Color.white.opacity(0.06)
-        }
-    }
-
-    private var inputBar: some View {
+    private var floatingGlassInputBar: some View {
         VStack(spacing: 6) {
             HStack {
-                Label(
-                    isRawMode ? "Direct Raw ADB Mode (!)" : (controller.offlineAIMode ? "Offline AI Mode" : (controller.handsFreeMode ? "Hands-Free Gemini AI (\(controller.availableModels.first ?? "auto"))" : "Gemini AI Preview Mode")),
-                    systemImage: isRawMode ? "terminal.fill" : (controller.offlineAIMode ? "wifi.slash" : "sparkles")
-                )
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                .foregroundStyle(isRawMode ? .orange : (controller.offlineAIMode ? .yellow : .mint))
-                .lineLimit(1)
+                Text(modeSubtitle)
+                    .font(.system(size: 11 * txtS, weight: .medium, design: .rounded))
+                    .foregroundStyle(isRawMode ? Color.orange.opacity(0.9) : .white.opacity(0.55))
+                    .lineLimit(1)
                 Spacer()
-                Text("Prefix ! for raw ADB")
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                if !controller.entries.isEmpty {
+                    Button("Clear") {
+                        controller.clearTerminal()
+                    }
+                    .font(.system(size: 11 * txtS, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.45))
+                }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 20)
 
-            HStack(spacing: 10) {
-                TextField(isRawMode ? "!pm list packages -3" : "Bolo kya karna hai TV pe… (ya !raw cmd)", text: $inputText, axis: .vertical)
+            HStack(spacing: 10 * uiS) {
+                TextField(isRawMode ? "!pm list packages -3" : "Ask TVPilot or prefix ! for ADB…", text: $inputText, axis: .vertical)
                     .lineLimit(1...3)
-                    .font(.system(.subheadline, design: isRawMode ? .monospaced : .rounded))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(Color.white.opacity(0.09))
-                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .font(.system(size: 15 * txtS, design: isRawMode ? .monospaced : .rounded))
+                    .foregroundStyle(.white)
+                    .padding(.leading, 6)
                     .focused($inputFocused)
                     .submitLabel(.send)
                     .onSubmit { sendCurrent() }
 
                 Button(action: sendCurrent) {
-                    Image(systemName: isRawMode ? "terminal.fill" : "arrow.up.circle.fill")
-                        .font(.system(size: 30))
-                        .foregroundStyle(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || controller.isBusy ? Color.gray : (isRawMode ? Color.orange : Color.white))
+                    Image(systemName: isRawMode ? "terminal.fill" : "arrow.up")
+                        .font(.system(size: 14 * uiS, weight: .bold))
+                        .foregroundStyle(canSend ? .black : .white.opacity(0.35))
+                        .frame(width: 32 * uiS, height: 32 * uiS)
+                        .background(canSend ? Color.white : Color.white.opacity(0.1))
+                        .clipShape(Circle())
                 }
-                .disabled(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || controller.isBusy)
+                .disabled(!canSend)
             }
+            .padding(.horizontal, 12 * uiS)
+            .padding(.vertical, 8 * uiS)
+            .background(liquidGlassCapsule)
             .padding(.horizontal, 14)
             .padding(.bottom, 10)
         }
-        .padding(.top, 8)
-        .background(.ultraThinMaterial)
+        .padding(.top, 6)
+    }
+
+    private var canSend: Bool {
+        !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !controller.isBusy
+    }
+
+    private var modeSubtitle: String {
+        if isRawMode { return "Raw ADB Shell" }
+        let modeName = controller.aiMode.displayLabel
+        let autoTag = controller.handsFreeMode ? "Hands-Free" : "Preview"
+        if controller.aiMode == .offlineOnly {
+            return "\(modeName) · \(autoTag)"
+        }
+        return "\(modeName) · \(controller.availableModels.first ?? "Auto") · \(autoTag)"
+    }
+
+    private var liquidGlassCapsule: some View {
+        Capsule()
+            .fill(.ultraThinMaterial)
+            .overlay(
+                Capsule()
+                    .stroke(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.22), Color.white.opacity(0.05)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.75
+                    )
+            )
+    }
+
+    private var liquidGlassCircle: some View {
+        Circle()
+            .fill(.ultraThinMaterial)
+            .overlay(
+                Circle()
+                    .stroke(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.22), Color.white.opacity(0.05)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.75
+                    )
+            )
     }
 
     private func sendCurrent() {

@@ -10,12 +10,19 @@ final class TVPilotController: ObservableObject {
     @Published var recentDevices: [TVDevice] = []
     @Published var availableModels: [String] = GeminiAIService.fallbackModels
     @Published var isRefreshingModels: Bool = false
-    @Published var modelsStatus: String = "Tap Refresh to load live models"
+    @Published var modelsStatus: String = "Tap Refresh to fetch active models"
+
+    @Published var aiMode: AIMode {
+        didSet { UserDefaults.standard.set(aiMode.rawValue, forKey: "tvpilot.aiMode") }
+    }
     @Published var handsFreeMode: Bool {
         didSet { UserDefaults.standard.set(handsFreeMode, forKey: "tvpilot.handsFreeMode") }
     }
-    @Published var offlineAIMode: Bool {
-        didSet { UserDefaults.standard.set(offlineAIMode, forKey: "tvpilot.offlineAIMode") }
+    @Published var uiScale: Double {
+        didSet { UserDefaults.standard.set(uiScale, forKey: "tvpilot.uiScale") }
+    }
+    @Published var textScale: Double {
+        didSet { UserDefaults.standard.set(textScale, forKey: "tvpilot.textScale") }
     }
     @Published var geminiAPIKey: String {
         didSet { KeychainHelper.save(geminiAPIKey, account: "gemini_api_key") }
@@ -25,10 +32,10 @@ final class TVPilotController: ObservableObject {
     private var handshakeHistory: [HandshakeTurn] = []
     let adb = ADBClient()
     let scanner = WiFiScanner()
+    let downloader = MultiStreamDownloader()
     private let gemini = GeminiAIService()
 
     init() {
-        // Load hardware-encrypted API key from iOS Keychain (migrate any old UserDefaults value securely)
         if let kcKey = KeychainHelper.load(account: "gemini_api_key"), !kcKey.isEmpty {
             self.geminiAPIKey = kcKey
         } else if let legacy = UserDefaults.standard.string(forKey: "tvpilot.geminiApiKey"), !legacy.isEmpty {
@@ -39,12 +46,23 @@ final class TVPilotController: ObservableObject {
             self.geminiAPIKey = ""
         }
 
+        if let rawMode = UserDefaults.standard.string(forKey: "tvpilot.aiMode"), let m = AIMode(rawValue: rawMode) {
+            self.aiMode = m
+        } else {
+            self.aiMode = .hybrid
+        }
+
         if UserDefaults.standard.object(forKey: "tvpilot.handsFreeMode") == nil {
             self.handsFreeMode = true
         } else {
             self.handsFreeMode = UserDefaults.standard.bool(forKey: "tvpilot.handsFreeMode")
         }
-        self.offlineAIMode = UserDefaults.standard.bool(forKey: "tvpilot.offlineAIMode")
+
+        let savedUI = UserDefaults.standard.double(forKey: "tvpilot.uiScale")
+        self.uiScale = (savedUI >= 0.85 && savedUI <= 1.20) ? savedUI : 1.0
+
+        let savedTxt = UserDefaults.standard.double(forKey: "tvpilot.textScale")
+        self.textScale = (savedTxt >= 0.85 && savedTxt <= 1.30) ? savedTxt : 1.0
 
         if let savedModels = UserDefaults.standard.stringArray(forKey: "tvpilot.availableModels"), !savedModels.isEmpty {
             self.availableModels = savedModels
@@ -56,8 +74,8 @@ final class TVPilotController: ObservableObject {
 
         entries.append(TerminalEntry(
             kind: .system,
-            title: "TVPilot v1.1 Ready",
-            body: "• Normal text → Gemini AI Best-First Auto-Handover (Hands-Free: \(handsFreeMode ? "ON" : "OFF"))\n• !command → Direct Raw ADB Shell\n• API key is stored hardware-encrypted in iOS Keychain."
+            title: "TVPilot",
+            body: "Select your Android TV above to begin. Type normally for AI control, or prefix with ! for raw ADB."
         ))
 
         Task {
@@ -74,17 +92,17 @@ final class TVPilotController: ObservableObject {
             return
         }
         isRefreshingModels = true
-        modelsStatus = "Fetching live available models…"
+        modelsStatus = "Fetching active models…"
         do {
             let live = try await gemini.fetchAvailableModels(apiKey: geminiAPIKey)
             availableModels = live
             UserDefaults.standard.set(live, forKey: "tvpilot.availableModels")
-            modelsStatus = "Loaded \(live.count) live models (Best: \(live.first ?? "-"))"
+            modelsStatus = "\(live.count) active models · Best: \(live.first ?? "-")"
             if !silent {
                 entries.append(TerminalEntry(
                     kind: .system,
-                    title: "Live Models Refreshed (\(live.count))",
-                    body: "Priority order: " + live.prefix(6).joined(separator: " → ")
+                    title: "Models Updated (\(live.count))",
+                    body: live.prefix(5).joined(separator: " → ")
                 ))
             }
         } catch {
@@ -98,7 +116,7 @@ final class TVPilotController: ObservableObject {
 
     func connect(to device: TVDevice) async {
         isConnecting = true
-        entries.append(TerminalEntry(kind: .system, title: "Connecting", body: "Connecting to \(device.host):\(String(device.port))…"))
+        entries.append(TerminalEntry(kind: .system, title: "Connecting", body: "\(device.host):\(String(device.port))"))
         do {
             let banner = try await adb.connect(host: device.host, port: device.port)
             var updated = device
@@ -113,12 +131,12 @@ final class TVPilotController: ObservableObject {
             saveRecent(updated)
             entries.append(TerminalEntry(
                 kind: .system,
-                title: "Connected: \(updated.name)",
-                body: "\(updated.host):\(String(updated.port)) • \(updated.androidVersion ?? banner)"
+                title: updated.name,
+                body: "Connected · \(updated.host):\(String(updated.port)) · \(updated.androidVersion ?? banner)"
             ))
         } catch {
             connectedDevice = nil
-            entries.append(TerminalEntry(kind: .error, title: "Connect Failed", body: error.localizedDescription))
+            entries.append(TerminalEntry(kind: .error, title: "Connection Failed", body: error.localizedDescription))
         }
         isConnecting = false
     }
@@ -132,7 +150,7 @@ final class TVPilotController: ObservableObject {
     func resetRSAKey() async {
         await adb.resetAuthKey()
         keyFingerprint = await adb.keyFingerprint()
-        entries.append(TerminalEntry(kind: .system, title: "RSA Key Regenerated", body: "New ADB key fingerprint: \(keyFingerprint)"))
+        entries.append(TerminalEntry(kind: .system, title: "RSA Key Reset", body: keyFingerprint))
     }
 
     func clearTerminal() {
@@ -147,19 +165,19 @@ final class TVPilotController: ObservableObject {
         if trimmed.hasPrefix("!") {
             let cmd = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !cmd.isEmpty else { return }
-            entries.append(TerminalEntry(kind: .userRaw, title: "Raw ADB", body: cmd, badge: "!RAW"))
+            entries.append(TerminalEntry(kind: .userRaw, title: "Raw ADB", body: cmd, badge: "ADB"))
             await runADBCommand(cmd, userPrompt: trimmed)
-        } else if offlineAIMode {
-            entries.append(TerminalEntry(kind: .userAI, title: "Offline AI", body: trimmed, badge: "OFFLINE"))
+        } else if aiMode == .offlineOnly {
+            entries.append(TerminalEntry(kind: .userAI, title: "Prompt", body: trimmed, badge: "Offline"))
             await runOfflineAI(prompt: trimmed)
         } else {
-            entries.append(TerminalEntry(kind: .userAI, title: handsFreeMode ? "Hands-Free AI" : "AI Preview", body: trimmed, badge: handsFreeMode ? "AUTO" : "AI"))
-            await runAIAutoPush(prompt: trimmed)
+            entries.append(TerminalEntry(kind: .userAI, title: "Prompt", body: trimmed, badge: handsFreeMode ? "Auto" : "Preview"))
+            await runOnlineAI(prompt: trimmed)
         }
     }
 
     func runQuickTweak(_ tweak: QuickTweak) async {
-        entries.append(TerminalEntry(kind: .userRaw, title: tweak.label, body: tweak.command, badge: "QUICK"))
+        entries.append(TerminalEntry(kind: .userRaw, title: tweak.label, body: tweak.command, badge: "Quick"))
         await runADBCommand(tweak.command, userPrompt: tweak.label)
     }
 
@@ -173,18 +191,30 @@ final class TVPilotController: ObservableObject {
 
     func runOfflineAI(prompt: String) async {
         let offline = GeminiAIService.offlineFallbackCommand(for: prompt)
-        entries.append(TerminalEntry(
-            kind: .aiCommand,
-            title: offline.summary,
-            body: offline.command,
-            badge: "OFFLINE AI"
-        ))
-        await runADBCommand(offline.command, userPrompt: prompt)
+        let activeTag = downloader.activeOfflineModelID.isEmpty ? "Offline Engine" : downloader.activeOfflineModelID
+        if handsFreeMode {
+            entries.append(TerminalEntry(
+                kind: .aiCommand,
+                title: offline.summary,
+                body: offline.command,
+                badge: activeTag
+            ))
+            await runADBCommand(offline.command, userPrompt: prompt)
+        } else {
+            entries.append(TerminalEntry(
+                kind: .aiCommand,
+                title: offline.summary,
+                body: offline.command,
+                badge: activeTag,
+                pendingCommand: offline.command,
+                originalPrompt: prompt
+            ))
+        }
     }
 
-    private func runAIAutoPush(prompt: String) async {
+    private func runOnlineAI(prompt: String) async {
         guard connectedDevice != nil else {
-            entries.append(TerminalEntry(kind: .error, title: "No TV Connected", body: "Pehle top bar se Android TV connect karo."))
+            entries.append(TerminalEntry(kind: .error, title: "No TV Connected", body: "Connect to your Android TV from the top bar first."))
             return
         }
         isBusy = true
@@ -200,9 +230,9 @@ final class TVPilotController: ObservableObject {
             if !aiRes.handoverLog.isEmpty {
                 entries.append(TerminalEntry(
                     kind: .handover,
-                    title: "Auto-Handover (Data Handshake Synced)",
+                    title: "Model Handover · Data Handshake Synced",
                     body: aiRes.handoverLog.joined(separator: "\n"),
-                    badge: "FAILOVER"
+                    badge: "Handover"
                 ))
             }
             if handsFreeMode {
@@ -225,21 +255,31 @@ final class TVPilotController: ObservableObject {
                 isBusy = false
             }
         } catch {
-            entries.append(TerminalEntry(kind: .error, title: "Online AI Unavailable", body: error.localizedDescription))
-            entries.append(TerminalEntry(
-                kind: .offlineSuggestion,
-                title: "Switch to Offline AI Mode?",
-                body: "Koi bhi online Gemini model respond nahi kar paya. Neeche tap karke built-in Offline AI Engine se turant run kar sakte ho (ya Settings mein Refresh Models karo).",
-                badge: "OFFLINE",
-                originalPrompt: prompt
-            ))
-            isBusy = false
+            if aiMode == .hybrid {
+                entries.append(TerminalEntry(
+                    kind: .handover,
+                    title: "Online Unavailable · Switching to Offline",
+                    body: error.localizedDescription,
+                    badge: "Fallback"
+                ))
+                await runOfflineAI(prompt: prompt)
+            } else {
+                entries.append(TerminalEntry(kind: .error, title: "Online AI Unavailable", body: error.localizedDescription))
+                entries.append(TerminalEntry(
+                    kind: .offlineSuggestion,
+                    title: "Use Offline Mode?",
+                    body: "No online model responded. Switch to Offline AI to run locally without internet.",
+                    badge: "Offline",
+                    originalPrompt: prompt
+                ))
+                isBusy = false
+            }
         }
     }
 
     private func runADBCommand(_ command: String, userPrompt: String) async {
         guard connectedDevice != nil else {
-            entries.append(TerminalEntry(kind: .error, title: "No TV Connected", body: "Tap the top bar to scan & connect to your TV."))
+            entries.append(TerminalEntry(kind: .error, title: "No TV Connected", body: "Connect to your Android TV first."))
             isBusy = false
             return
         }
@@ -258,7 +298,7 @@ final class TVPilotController: ObservableObject {
             }
             let cleaned = finalOut.trimmingCharacters(in: .whitespacesAndNewlines)
             if let idx = entries.firstIndex(where: { $0.id == entryID }) {
-                entries[idx].body = cleaned.isEmpty ? "(Command executed — no output)" : cleaned
+                entries[idx].body = cleaned.isEmpty ? "Done (no output)" : cleaned
                 entries[idx].isRunning = false
             }
             handshakeHistory.append(HandshakeTurn(
@@ -274,7 +314,7 @@ final class TVPilotController: ObservableObject {
                 entries[idx].isRunning = false
                 if entries[idx].body.isEmpty { entries.remove(at: idx) }
             }
-            entries.append(TerminalEntry(kind: .error, title: "ADB Shell Error", body: error.localizedDescription))
+            entries.append(TerminalEntry(kind: .error, title: "ADB Error", body: error.localizedDescription))
         }
         isBusy = false
     }
