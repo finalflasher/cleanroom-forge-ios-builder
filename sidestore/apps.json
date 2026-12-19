@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "14.2.8",
+          "buildVersion": "67",
+          "date": "2026-12-19T05:43:47Z",
+          "localizedDescription": "Tightened SIFT & Vision AI gyro validation to 12\u00b0 to block blank-ceiling/sky bundle poisoning, and added <1ms Instant Outlier Rotation Snap so any fallback frame aligns cleanly to its solved neighbors instead of stepping on ceiling fans, coves, or horizons.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.2.8/SphereHDR.ipa",
+          "size": 4401466,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "14.2.7",
           "buildVersion": "66",
           "date": "2026-12-19T04:51:26Z",
@@ -545,6 +554,16 @@
     }
   ],
   "news": [
+    {
+      "title": "Orbis v14.2.8 \u2014 12\u00b0 Gyro Guard & Instant Outlier Rotation Snap",
+      "identifier": "orbis-v14-2-8",
+      "caption": "Tighter 12\u00b0 gyro guard prevents blank-ceiling bundle drift, plus <1ms outlier rotation snap for clean ceiling fan/cove/horizon alignment.",
+      "date": "2026-12-19T05:43:47Z",
+      "tintColor": "#545458",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v14.2.7 \u2014 <1s Fast Seams, Gyro-Guided SIFT Rescue & Power Telemetry",
       "identifier": "orbis-v14-2-7",
