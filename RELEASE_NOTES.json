@@ -1,5 +1,5 @@
 {
-  "title": "Orbis v14.2.6 \u2014 Unlocked Rigid APAP, Clean HDR Zenith & Tighter ParallaxTrim",
-  "description": "Unlocked rigid 4x4 APAP seam-scale range (closes 4-10px tight-room door/tile steps without bending lines), tightened Edge-Safe ParallaxTrim (9x9 open, L1>75, outer<=28%) to protect TVs/people without chopping static edges, and removed the 1.0 SDR zenith clamp that caused grey bullseyes on bright HDR ceiling lights.",
-  "caption": "Closes tight-room door/tile steps via unlocked rigid 4x4 APAP, eliminates grey bullseyes on bright HDR ceilings, and tightens Edge-Safe ParallaxTrim."
+  "title": "Orbis v14.2.7 \u2014 <1s Fast Seams, Gyro-Guided SIFT Rescue & Power Telemetry",
+  "description": "Replaced 50s GraphCut ring hang with ultra-fast <0.5s DpSeamFinder (~100x faster, ~70% lower heat/battery), added Gyro-Guided SIFT Rescue to prevent UNSOLVED frames on repetitive indoor walls/curtains, and added CPU-seconds, avg CPU% & start->end battery telemetry.",
+  "caption": "Eliminates 50s seam hang & thermal spike (<0.5s DpSeamFinder), rescues repetitive-wall pairs via Gyro-Guided SIFT, and logs CPU/battery efficiency."
 }

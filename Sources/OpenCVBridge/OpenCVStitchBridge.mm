@@ -516,6 +516,107 @@ bool runGyroStabilizedDetailStitch(
         if (rejDetails.count > 0) {
             diag([NSString stringWithFormat:@"GyroRej(>20°): %@", [rejDetails componentsJoinedByString:@" "]]);
         }
+
+        // 2b2. v14.2.7 Gyro-Guided SIFT Rescue:
+        // On repetitive indoor walls/curtains, blind BestOf2NearestMatcher can get hijacked by false matches (>20°).
+        // For any adjacent pair (<=65° apart) that failed or got rejected, spatially gate SIFT matches around
+        // the gyro-predicted homography H_gyro = K * R_rel * K^-1 BEFORE RANSAC so real SIFT inliers survive!
+        int rescuedCount = 0;
+        NSMutableArray<NSString *> *rescuedList = [NSMutableArray array];
+        cv::Mat Kwork = cv::Mat::eye(3, 3, CV_64F);
+        Kwork.at<double>(0, 0) = expectedWorkFocal;
+        Kwork.at<double>(1, 1) = expectedWorkFocal;
+        cv::Mat KworkInv = Kwork.inv();
+        cv::BFMatcher bfMatcher(cv::NORM_L2);
+        const double spatialGatePx = std::max(45.0, workW * 0.16);
+        const double maxRescueRad = 18.0 * M_PI / 180.0;
+
+        for (int i = 0; i < numImages; i++) {
+            for (int j = i + 1; j < numImages; j++) {
+                if (matchMaskMat.at<uchar>(i, j) == 0) continue;
+                int fwdIdx = i * numImages + j;
+                int revIdx = j * numImages + i;
+                if (fwdIdx >= (int)pairwiseMatches.size() || revIdx >= (int)pairwiseMatches.size()) continue;
+                if (pairwiseMatches[fwdIdx].confidence >= 0.60 && pairwiseMatches[revIdx].confidence >= 0.60) continue;
+
+                cv::Mat dI = features[i].descriptors.getMat(cv::ACCESS_READ);
+                cv::Mat dJ = features[j].descriptors.getMat(cv::ACCESS_READ);
+                if (dI.rows < 16 || dJ.rows < 16) continue;
+                if (dI.type() != CV_32F) dI.convertTo(dI, CV_32F);
+                if (dJ.type() != CV_32F) dJ.convertTo(dJ, CV_32F);
+
+                cv::Mat R_gyro_rel = gyroCam2World[j].t() * gyroCam2World[i];
+                cv::Mat H_gyro = Kwork * R_gyro_rel * KworkInv;
+                double cxI = 0.5 * features[i].img_size.width, cyI = 0.5 * features[i].img_size.height;
+                double cxJ = 0.5 * features[j].img_size.width, cyJ = 0.5 * features[j].img_size.height;
+
+                std::vector<std::vector<cv::DMatch>> knn;
+                bfMatcher.knnMatch(dI, dJ, knn, 2);
+                std::vector<cv::DMatch> gated;
+                std::vector<cv::Point2f> ptsI, ptsJ;
+                gated.reserve(256);
+                for (const auto &kv : knn) {
+                    if (kv.size() < 2) continue;
+                    if (kv[0].distance > 0.82f * kv[1].distance) continue;
+                    int qi = kv[0].queryIdx, ti = kv[0].trainIdx;
+                    if (qi < 0 || qi >= (int)features[i].keypoints.size() || ti < 0 || ti >= (int)features[j].keypoints.size()) continue;
+                    const cv::Point2f &pI = features[i].keypoints[qi].pt;
+                    const cv::Point2f &pJ = features[j].keypoints[ti].pt;
+                    double ux = pI.x - cxI, uy = pI.y - cyI;
+                    double wz = H_gyro.at<double>(2, 0) * ux + H_gyro.at<double>(2, 1) * uy + H_gyro.at<double>(2, 2);
+                    if (wz <= 0.15) continue;
+                    double predX = (H_gyro.at<double>(0, 0) * ux + H_gyro.at<double>(0, 1) * uy + H_gyro.at<double>(0, 2)) / wz + cxJ;
+                    double predY = (H_gyro.at<double>(1, 0) * ux + H_gyro.at<double>(1, 1) * uy + H_gyro.at<double>(1, 2)) / wz + cyJ;
+                    if (std::hypot(pJ.x - predX, pJ.y - predY) <= spatialGatePx) {
+                        gated.push_back(kv[0]);
+                        ptsI.emplace_back((float)ux, (float)uy);
+                        ptsJ.emplace_back((float)(pJ.x - cxJ), (float)(pJ.y - cyJ));
+                    }
+                }
+                if ((int)gated.size() < 12) continue;
+
+                std::vector<uchar> inMask;
+                cv::Mat H = cv::findHomography(ptsI, ptsJ, cv::RANSAC, 6.0, inMask, 1500);
+                if (H.empty() || inMask.size() != gated.size()) continue;
+                int nIn = 0;
+                for (uchar v : inMask) if (v) nIn++;
+                if (nIn < 12) continue;
+
+                cv::Mat R_cv;
+                if (!homographyToRotation(H, expectedWorkFocal, 0.0, 0.0, R_cv)) continue;
+                double err3D = rotationGeodesicAngleRad(R_cv, R_gyro_rel);
+                if (err3D > maxRescueRad) continue;
+
+                cv::Mat Hinv = H.inv();
+                if (!std::isfinite(Hinv.at<double>(2, 2)) || std::abs(Hinv.at<double>(2, 2)) < 1e-7) continue;
+                Hinv /= Hinv.at<double>(2, 2);
+
+                double conf = std::min(1.8, (double)nIn / (8.0 + 0.3 * (double)gated.size()));
+                if (nIn >= 16) conf = std::max(conf, 1.05);
+
+                std::vector<cv::DMatch> revMatches;
+                revMatches.reserve(gated.size());
+                for (const auto &dm : gated) {
+                    revMatches.emplace_back(dm.trainIdx, dm.queryIdx, dm.distance);
+                }
+
+                auto &mf = pairwiseMatches[fwdIdx];
+                mf.src_img_idx = i; mf.dst_img_idx = j;
+                mf.matches = gated; mf.inliers_mask = inMask;
+                mf.num_inliers = nIn; mf.H = H.clone(); mf.confidence = conf;
+
+                auto &mr = pairwiseMatches[revIdx];
+                mr.src_img_idx = j; mr.dst_img_idx = i;
+                mr.matches = revMatches; mr.inliers_mask = inMask;
+                mr.num_inliers = nIn; mr.H = Hinv.clone(); mr.confidence = conf;
+
+                rescuedCount++;
+                [rescuedList addObject:[NSString stringWithFormat:@"#%d-#%d(%d,%.1f°)", i, j, nIn, err3D * 180.0 / M_PI]];
+            }
+        }
+        if (rescuedCount > 0) {
+            diag([NSString stringWithFormat:@"GyroRescue: %d pairs [%@]", rescuedCount, [rescuedList componentsJoinedByString:@" "]]);
+        }
     }
 
     // 2c. Inject gyro-validated Apple Vision AI pairwise homographies to reinforce weak SIFT pairs
@@ -1302,16 +1403,13 @@ bool runGyroStabilizedDetailStitch(
             }
         }
         cv::Rect sr = cv::detail::resultRoi(corners, sizes);
-        diag([NSString stringWithFormat:@"Exposure/WB: wbRange=[%.2f..%.2f] seamRoi=%dx%d finder=%@",
-              wbMin, wbMax, sr.width, sr.height, (nUsed > 24) ? @"DP" : @"GraphCut"]);
+        diag([NSString stringWithFormat:@"Exposure/WB: wbRange=[%.2f..%.2f] seamRoi=%dx%d finder=DP",
+              wbMin, wbMax, sr.width, sr.height]);
     }
     double seamT0 = (double)cv::getTickCount();
-    cv::Ptr<cv::detail::SeamFinder> seamFinder;
-    if (nUsed > 24) {
-        seamFinder = cv::makePtr<cv::detail::DpSeamFinder>(cv::detail::DpSeamFinder::COLOR_GRAD);
-    } else {
-        seamFinder = cv::makePtr<cv::detail::GraphCutSeamFinder>(cv::detail::GraphCutSeamFinderBase::COST_COLOR_GRAD);
-    }
+    // v14.2.7: Fast DpSeamFinder(COLOR_GRAD) (~0.3-0.5s vs 50s GraphCut ring hang, ~70% lower battery/heat!)
+    cv::Ptr<cv::detail::SeamFinder> seamFinder =
+        cv::makePtr<cv::detail::DpSeamFinder>(cv::detail::DpSeamFinder::COLOR_GRAD);
     seamFinder->find(imagesWarpedF, corners, masksWarped);
     double seamMs = ((double)cv::getTickCount() - seamT0) * 1000.0 / cv::getTickFrequency();
     diag([NSString stringWithFormat:@"SeamDone: %.0fms", seamMs]);

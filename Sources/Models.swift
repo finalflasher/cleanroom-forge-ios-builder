@@ -1060,9 +1060,39 @@ final class StitchDebugLog {
         lock.unlock()
     }
 
+    private var runStartWall: TimeInterval = 0
+    private var runStartCpu: Double = 0
+    private var runStartBattPct: Int = -1
+
+    private static func processCpuSeconds() -> Double {
+        var ru = rusage()
+        getrusage(RUSAGE_SELF, &ru)
+        let u = Double(ru.ru_utime.tv_sec) + Double(ru.ru_utime.tv_usec) * 1e-6
+        let s = Double(ru.ru_stime.tv_sec) + Double(ru.ru_stime.tv_usec) * 1e-6
+        return u + s
+    }
+
+    private static func currentBatteryPercent() -> Int {
+        var pct = -1
+        let readBatt = {
+            let dev = UIDevice.current
+            let prev = dev.isBatteryMonitoringEnabled
+            dev.isBatteryMonitoringEnabled = true
+            let lvl = dev.batteryLevel
+            if lvl >= 0 { pct = Int(round(lvl * 100.0)) }
+            if !prev { dev.isBatteryMonitoringEnabled = false }
+        }
+        if Thread.isMainThread { readBatt() } else { DispatchQueue.main.sync(execute: readBatt) }
+        return pct
+    }
+
     func beginRun(engine: StitchingEngine, frameCount: Int, width: Int, height: Int, density: SphereTargetDensity) {
         let deviceLines = Self.collectDeviceSnapshot()
+        let startBatt = Self.currentBatteryPercent()
         lock.lock()
+        runStartWall = Date().timeIntervalSince1970
+        runStartCpu = Self.processCpuSeconds()
+        runStartBattPct = startBatt
         entries.removeAll(keepingCapacity: true)
         let ts = ISO8601DateFormatter().string(from: Date())
         entries.append("=== Orbis Stitch Log (\(ts)) ===")
@@ -1090,8 +1120,16 @@ final class StitchDebugLog {
         let availMB = Double(os_proc_available_memory()) / (1024.0 * 1024.0)
         let thermal = ProcessInfo.processInfo.thermalState
         let thStr = (thermal == .nominal ? "nominal" : thermal == .fair ? "fair" : thermal == .serious ? "serious" : "critical")
+        let endBatt = Self.currentBatteryPercent()
+        let endCpu = Self.processCpuSeconds()
+        let endWall = Date().timeIntervalSince1970
         lock.lock()
-        entries.append(String(format: "EndState: availRAM=%.0fMB | thermal=%@", availMB, thStr))
+        let wallSec = max(0.01, endWall - runStartWall)
+        let cpuSec = max(0.0, endCpu - runStartCpu)
+        let avgCpuPct = (cpuSec / wallSec) * 100.0
+        let battDelta = (runStartBattPct >= 0 && endBatt >= 0) ? "\(runStartBattPct)%->\(endBatt)%" : "?"
+        entries.append(String(format: "EndState: availRAM=%.0fMB | thermal=%@ | CPU=%.1fs(avg %.0f%%) | batt=%@",
+                              availMB, thStr, cpuSec, avgCpuPct, battDelta))
         entries.append("Result: \(success ? "SUCCESS" : "FAILED") — \(summary)")
         persistLocked()
         lock.unlock()
