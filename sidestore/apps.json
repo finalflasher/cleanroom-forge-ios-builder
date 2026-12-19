@@ -579,13 +579,22 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/tvpilot_icon.png?v=1",
       "tintColor": "#545458",
       "category": "utilities",
-      "version": "1.0.0",
-      "versionDate": "2026-12-19T07:41:00Z",
-      "versionDescription": "TVPilot v1.0.0 \u2014 Wi-Fi Port 5555 TV Scanner, Native RSA-2048 Wireless ADB Shell, Online Gemini AI Auto-Push (multi-model failover), and Dual Mode (! raw ADB).",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/tvpilot-v1.0.0/TVPilot.ipa",
-      "size": 235133,
+      "version": "1.1.0",
+      "versionDate": "2026-12-19T08:10:00Z",
+      "versionDescription": "Live Gemini model discovery + Refresh button (Gemini 4 / 3.8 Flash / 3.6 Flash / Gemma 4), Best-First Auto-Handover with Data Handshake, Built-in Offline AI fallback suggestion, Hands-Free Auto-Agree toggle, hardware-encrypted iOS Keychain API storage, and clean 5555 port formatting.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/tvpilot-v1.1.0/TVPilot.ipa",
+      "size": 275968,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.1.0",
+          "buildVersion": "2",
+          "date": "2026-12-19T08:10:00Z",
+          "localizedDescription": "Live Gemini model discovery + Refresh button (Gemini 4 / 3.8 Flash / 3.6 Flash / Gemma 4), Best-First Auto-Handover with Data Handshake, Built-in Offline AI fallback suggestion, Hands-Free Auto-Agree toggle, hardware-encrypted iOS Keychain API storage, and clean 5555 port formatting.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/tvpilot-v1.1.0/TVPilot.ipa",
+          "size": 275968,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "1.0.0",
           "buildVersion": "1",
@@ -605,6 +614,16 @@
     }
   ],
   "news": [
+    {
+      "title": "TVPilot v1.1.0 \u2014 Live Models, Auto-Handover & Hands-Free Mode",
+      "identifier": "tvpilot-1.1.0",
+      "caption": "Live model refresh (Gemini 4 / 3.8 Flash), Best-First Auto-Handover with Data Handshake, Offline AI fallback, Hands-Free mode, and Keychain key encryption.",
+      "date": "2026-12-19T08:10:00Z",
+      "tintColor": "#545458",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/tvpilot_icon.png?v=1",
+      "notify": true,
+      "appID": "com.finalflasher.tvpilot"
+    },
     {
       "title": "TVPilot v1.0.0 \u2014 Wireless ADB + Gemini AI TV Controller",
       "identifier": "tvpilot-1.0.0",
@@ -735,15 +754,6 @@
       "identifier": "orbis-v14-1-2",
       "caption": "Keeps close foreground objects intact across all locations by automatically preferring the centered frame over clipped outer edges.",
       "date": "2026-12-18T16:36:34Z",
-      "tintColor": "#545458",
-      "notify": true,
-      "appID": "com.finalflasher.spherehdr"
-    },
-    {
-      "title": "Orbis v14.1.1 \u2014 Zero Ghost Halos & Invisible Shading",
-      "identifier": "orbis-v14-1-1",
-      "caption": "Graduated pyramid blending + 0.15 MP GraphCut eliminates vertical shading lines and thin-object ghost shadows universally.",
-      "date": "2026-12-18T16:16:00Z",
       "tintColor": "#545458",
       "notify": true,
       "appID": "com.finalflasher.spherehdr"
