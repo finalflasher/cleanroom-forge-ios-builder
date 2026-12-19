@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "14.2.5",
+          "buildVersion": "64",
+          "date": "2026-12-19T04:04:23Z",
+          "localizedDescription": "Edge-Safe ParallaxTrim (7x7 MORPH_OPEN keeps door/cornice lines free for GraphCut while still protecting moving TVs/people), stronger close-range row-to-row APAP + 20\u00b0 gyro match gate, and full GyroRej, Reproj, per-frame APAP, SeamHealth & capture shake/drift telemetry.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.2.5/SphereHDR.ipa",
+          "size": 4380986,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "14.2.4",
           "buildVersion": "63",
           "date": "2026-12-18T20:55:29Z",
@@ -518,6 +527,16 @@
     }
   ],
   "news": [
+    {
+      "title": "Orbis v14.2.5 \u2014 Edge-Safe Seams, Tight-Parallax APAP & SeamHealth Logs",
+      "identifier": "orbis-v14-2-5",
+      "caption": "Cleaner door/cornice seams via Edge-Safe ParallaxTrim + stronger APAP alignment, plus SeamHealth, GyroRej, Reproj & capture shake/drift logs.",
+      "date": "2026-12-19T04:04:23Z",
+      "tintColor": "#545458",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v14.2.4 \u2014 Flat HDR Fit & Library Metal EDR",
       "identifier": "orbis-v14-2-4",
