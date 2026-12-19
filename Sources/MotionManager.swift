@@ -4,6 +4,8 @@ import simd
 import CoreGraphics
 
 final class MotionManager: ObservableObject {
+    static var latestRotRateDegPerSec: Float = 0
+    static var latestNodalDriftCm: Float = 0
     private let motion = CMMotionManager()
     private let queue = OperationQueue()
 
@@ -61,6 +63,8 @@ final class MotionManager: ObservableObject {
             let rawBasis = CameraBasis(rotationMatrix: data.attitude.rotationMatrix)
             let rr = data.rotationRate
             let speed = Float(sqrt(rr.x * rr.x + rr.y * rr.y + rr.z * rr.z))
+            MotionManager.latestRotRateDegPerSec = speed * 180.0 / .pi
+            MotionManager.latestNodalDriftCm = simd_length(self.positionWorld) * 100.0
 
             // 6-DoF Nodal-Point Drift Estimation via gravity-subtracted userAcceleration
             let dt: Float

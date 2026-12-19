@@ -23,6 +23,7 @@ static std::atomic<bool> g_cancelStitch{false};
 #import <cstring>
 #import <algorithm>
 #import <numeric>
+#import <map>
 #endif
 
 #import "OpenCVStitchBridge.h"
@@ -484,7 +485,8 @@ bool runGyroStabilizedDetailStitch(
         for (int i = 0; i < numImages; i++) {
             gyroCam2World[i] = gyroToCam2World(gyros[i]);
         }
-        const double maxDiscrepancy3DRad = 16.0 * M_PI / 180.0;
+        const double maxDiscrepancy3DRad = 20.0 * M_PI / 180.0;
+        NSMutableArray<NSString *> *rejDetails = [NSMutableArray array];
 
         for (auto &m : pairwiseMatches) {
             if (m.src_img_idx < 0 || m.dst_img_idx < 0 || m.src_img_idx == m.dst_img_idx) continue;
@@ -496,7 +498,13 @@ bool runGyroStabilizedDetailStitch(
             if (homographyToRotation(m.H, expectedWorkFocal, 0.0, 0.0, R_cv)) {
                 double err3D = rotationGeodesicAngleRad(R_cv, R_gyro_rel);
                 if (err3D > maxDiscrepancy3DRad) {
-                    if (m.src_img_idx < m.dst_img_idx) gyroRejectedPairs++;
+                    if (m.src_img_idx < m.dst_img_idx) {
+                        gyroRejectedPairs++;
+                        if (rejDetails.count < 10) {
+                            [rejDetails addObject:[NSString stringWithFormat:@"#%d-#%d:%.1f°",
+                                m.src_img_idx, m.dst_img_idx, err3D * 180.0 / M_PI]];
+                        }
+                    }
                     m.confidence = 0.0;
                     m.num_inliers = 0;
                     m.matches.clear();
@@ -504,6 +512,9 @@ bool runGyroStabilizedDetailStitch(
                     m.H = cv::Mat();
                 }
             }
+        }
+        if (rejDetails.count > 0) {
+            diag([NSString stringWithFormat:@"GyroRej(>20°): %@", [rejDetails componentsJoinedByString:@" "]]);
         }
     }
 
@@ -806,14 +817,17 @@ bool runGyroStabilizedDetailStitch(
             accDx[u].at<float>(y1, x1) += dx * w11; accDy[u].at<float>(y1, x1) += dy * w11; accW[u].at<float>(y1, x1) += w11;
         };
 
-        // Reference width ratio: ~1200px per frame at compose scale -> ±28px max outlier rejection, ±10px smooth clamp
+        // Reference width ratio: ~1200px per frame at compose scale -> ±32px outlier gate, ±14px smooth clamp
         float refW = (float)std::max(100, sizes[0].width);
-        const float maxParallaxSeam = 28.0f * (refW / 1200.0f);
-        const float maxClampSeam    = 12.0f * (refW / 1200.0f);
+        const float maxParallaxSeam = 32.0f * (refW / 1200.0f);
+        const float maxClampSeam    = 14.0f * (refW / 1200.0f);
+
+        double reprojSum = 0.0, reprojMax = 0.0;
+        long long reprojCnt = 0;
 
         for (const auto &m : pairwiseMatches) {
             if (m.src_img_idx < 0 || m.dst_img_idx < 0 || m.src_img_idx >= m.dst_img_idx) continue;
-            if (m.confidence < 0.60 || m.matches.empty() || m.inliers_mask.size() != m.matches.size()) continue;
+            if (m.confidence < 0.45 || m.matches.empty() || m.inliers_mask.size() != m.matches.size()) continue;
             int uI = origToUsed[m.src_img_idx];
             int uJ = origToUsed[m.dst_img_idx];
             if (uI < 0 || uJ < 0) continue;
@@ -834,9 +848,18 @@ bool runGyroStabilizedDetailStitch(
                 float dy = pJ_sph.y - pI_sph.y;
                 if (std::abs(dx) > maxParallaxSeam || std::abs(dy) > maxParallaxSeam) continue;
 
+                double errPx = std::hypot(dx, dy);
+                reprojSum += errPx;
+                reprojMax = std::max(reprojMax, errPx);
+                reprojCnt++;
+
                 splatVertex(uI, pI_sph.x - corners[uI].x, pI_sph.y - corners[uI].y,  0.5f * dx,  0.5f * dy, 1.0f);
                 splatVertex(uJ, pJ_sph.x - corners[uJ].x, pJ_sph.y - corners[uJ].y, -0.5f * dx, -0.5f * dy, 1.0f);
             }
+        }
+        if (reprojCnt > 0) {
+            diag([NSString stringWithFormat:@"Reproj(seam): inliers=%lld avg=%.2fpx max=%.2fpx",
+                  reprojCnt, reprojSum / (double)reprojCnt, reprojMax]);
         }
 
         for (int u = 0; u < nUsed; u++) {
@@ -847,17 +870,17 @@ bool runGyroStabilizedDetailStitch(
                 for (int x = 0; x < kGridN; x++) {
                     float w = accW[u].at<float>(y, x);
                     if (w > 0.5f) {
-                        // Sweet-spot Tikhonov damping (w + 2.5) aligns horizons/edges cleanly while keeping straight lines rigid
-                        dxM.at<float>(y, x) = accDx[u].at<float>(y, x) / (w + 2.5f);
-                        dyM.at<float>(y, x) = accDy[u].at<float>(y, x) / (w + 2.5f);
+                        // Balanced Tikhonov damping (w + 1.5) closes close-range parallax steps while keeping lines rigid
+                        dxM.at<float>(y, x) = accDx[u].at<float>(y, x) / (w + 1.5f);
+                        dyM.at<float>(y, x) = accDy[u].at<float>(y, x) / (w + 1.5f);
                         anyData = true;
                     }
                 }
             }
             if (!anyData) continue;
 
-            // 4 passes of C1 Laplacian smoothing keeps horizons, buildings & indoor lines straight without over-damping
-            for (int iter = 0; iter < 4; iter++) {
+            // 3 passes of C1 Laplacian smoothing keeps horizons & architectural lines straight without over-damping
+            for (int iter = 0; iter < 3; iter++) {
                 cv::Mat nx = dxM.clone(), ny = dyM.clone();
                 for (int y = 0; y < kGridN; y++) {
                     for (int x = 0; x < kGridN; x++) {
@@ -872,7 +895,7 @@ bool runGyroStabilizedDetailStitch(
                             }
                         }
                         if (cnt > 0) {
-                            float selfW = (accW[u].at<float>(y, x) > 0.5f) ? 0.45f : 0.10f;
+                            float selfW = (accW[u].at<float>(y, x) > 0.5f) ? 0.55f : 0.12f;
                             nx.at<float>(y, x) = selfW * dxM.at<float>(y, x) + (1.0f - selfW) * (sx / cnt);
                             ny.at<float>(y, x) = selfW * dyM.at<float>(y, x) + (1.0f - selfW) * (sy / cnt);
                         }
@@ -932,16 +955,24 @@ bool runGyroStabilizedDetailStitch(
     {
         int apapActive = 0;
         float apapMaxPx = 0.0f;
+        NSMutableArray<NSString *> *perFrame = [NSMutableArray array];
         for (int u = 0; u < nUsed; u++) {
+            float fp = 0.0f;
             if (meshActive[u]) {
                 apapActive++;
                 double mxX = 0, mxY = 0;
                 cv::minMaxLoc(cv::abs(meshDxNorm[u]), nullptr, &mxX);
                 cv::minMaxLoc(cv::abs(meshDyNorm[u]), nullptr, &mxY);
-                apapMaxPx = std::max(apapMaxPx, (float)std::hypot(mxX * sizes[u].width, mxY * sizes[u].height));
+                fp = (float)std::hypot(mxX * sizes[u].width, mxY * sizes[u].height);
+                apapMaxPx = std::max(apapMaxPx, fp);
+            }
+            if (nUsed <= 16) {
+                [perFrame addObject:[NSString stringWithFormat:@"#%d:%.2fpx", usedOrigIdx[u], fp]];
             }
         }
-        diag([NSString stringWithFormat:@"APAP: active=%d/%d maxSeamDisp=%.2fpx", apapActive, nUsed, apapMaxPx]);
+        diag([NSString stringWithFormat:@"APAP: active=%d/%d maxSeamDisp=%.2fpx%@",
+              apapActive, nUsed, apapMaxPx,
+              perFrame.count > 0 ? [NSString stringWithFormat:@" [%@]", [perFrame componentsJoinedByString:@" "]] : @""]);
     }
 
     // 5. Smooth Global Gain Compensation + High-Res Center-Biased GraphCut Seam Finder (0.22 MP)
@@ -1165,10 +1196,11 @@ bool runGyroStabilizedDetailStitch(
                 }
             }
 
-            // v14.2.3: Wider moving-object/TV/parallax rim yield (41x41 dilation, L1>52, outer<=42%)
-            // Keeps moving TV screens & edge foreground objects whole in whichever frame centers them!
+            // v14.2.5: Edge-Safe ParallaxTrim — 7x7 MORPH_OPEN filters out thin architectural edges (doors/cornices/tiles)
+            // so GraphCut keeps full freedom to route cleanly around them, while thick moving TVs/people stay protected!
             std::vector<cv::Mat> parallaxRimWarped(nUsed);
-            cv::Mat parallaxDilateK = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(41, 41));
+            cv::Mat parallaxOpenK   = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(7, 7));
+            cv::Mat parallaxDilateK = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(31, 31));
             int parallaxFramesCount = 0;
             long long parallaxTrimmedPx = 0, totalOrigMaskPx = 0;
             for (int i = 0; i < nUsed; i++) {
@@ -1192,13 +1224,13 @@ bool runGyroStabilizedDetailStitch(
                         if (mp[x] == 0) continue;
                         float d = dp[x];
                         float bd = bdp[x];
-                        if (d < 0.42f && bd > d + 0.05f) {
+                        if (d < 0.36f && bd > d + 0.06f) {
                             oap[x] = 255;
-                            if (d < 0.34f && bd > d + 0.10f) {
+                            if (d < 0.30f && bd > d + 0.12f) {
                                 float diff = std::abs(bp[x][0] - bbp[x][0])
                                            + std::abs(bp[x][1] - bbp[x][1])
                                            + std::abs(bp[x][2] - bbp[x][2]);
-                                if (diff > 52.0f) {
+                                if (diff > 56.0f) {
                                     pmp[x] = 255;
                                     anyParallax = true;
                                 }
@@ -1207,8 +1239,10 @@ bool runGyroStabilizedDetailStitch(
                     }
                 }
                 if (anyParallax) {
-                    cv::Mat dilatedP;
-                    cv::dilate(pMask, dilatedP, parallaxDilateK);
+                    cv::Mat openedP, dilatedP;
+                    cv::morphologyEx(pMask, openedP, cv::MORPH_OPEN, parallaxOpenK);
+                    if (cv::countNonZero(openedP) == 0) continue;
+                    cv::dilate(openedP, dilatedP, parallaxDilateK);
                     parallaxRimWarped[i] = dilatedP & outerAllowed;
                     int cnt = cv::countNonZero(parallaxRimWarped[i]);
                     if (cnt > 0) {
@@ -1281,6 +1315,83 @@ bool runGyroStabilizedDetailStitch(
     double seamMs = ((double)cv::getTickCount() - seamT0) * 1000.0 / cv::getTickFrequency();
     diag([NSString stringWithFormat:@"SeamDone: %.0fms", seamMs]);
     if (g_cancelStitch.load()) { outStatusCode = -99; return false; }
+
+    // v14.2.5: SeamHealth diagnostic — measure actual color jump (L1) along every final GraphCut seam boundary
+    try {
+        cv::Rect shRoi = cv::detail::resultRoi(corners, sizes);
+        if (shRoi.width > 0 && shRoi.height > 0 && shRoi.width <= 4096 && shRoi.height <= 4096) {
+            cv::Mat ownerMap(shRoi.size(), CV_16S, cv::Scalar(-1));
+            std::vector<cv::Mat> seamImgs8(nUsed);
+            for (int i = 0; i < nUsed; i++) {
+                seamImgs8[i] = imagesWarped[i].getMat(cv::ACCESS_READ);
+                cv::Mat m = masksWarped[i].getMat(cv::ACCESS_READ);
+                cv::Point rel = corners[i] - shRoi.tl();
+                cv::Rect r = cv::Rect(rel.x, rel.y, m.cols, m.rows) & cv::Rect(0, 0, shRoi.width, shRoi.height);
+                if (r.width <= 0 || r.height <= 0) continue;
+                int sx0 = r.x - rel.x, sy0 = r.y - rel.y;
+                for (int y = 0; y < r.height; y++) {
+                    const uchar *mp = m.ptr<uchar>(sy0 + y) + sx0;
+                    int16_t *op = ownerMap.ptr<int16_t>(r.y + y) + r.x;
+                    for (int x = 0; x < r.width; x++) {
+                        if (mp[x] > 0) op[x] = (int16_t)i;
+                    }
+                }
+            }
+            struct SeamStat { std::vector<float> l1s; };
+            std::map<int, SeamStat> pairStats;
+            auto recordEdge = [&](int a, int b, int gx, int gy) {
+                if (a < 0 || b < 0 || a == b) return;
+                int lo = std::min(a, b), hi = std::max(a, b);
+                int ax = gx + shRoi.x - corners[lo].x, ay = gy + shRoi.y - corners[lo].y;
+                int bx = gx + shRoi.x - corners[hi].x, by = gy + shRoi.y - corners[hi].y;
+                if (ax < 0 || ay < 0 || ax >= seamImgs8[lo].cols || ay >= seamImgs8[lo].rows) return;
+                if (bx < 0 || by < 0 || bx >= seamImgs8[hi].cols || by >= seamImgs8[hi].rows) return;
+                cv::Vec3b ca = seamImgs8[lo].at<cv::Vec3b>(ay, ax);
+                cv::Vec3b cb = seamImgs8[hi].at<cv::Vec3b>(by, bx);
+                float l1 = (float)(std::abs((int)ca[0] - (int)cb[0]) + std::abs((int)ca[1] - (int)cb[1]) + std::abs((int)ca[2] - (int)cb[2])) / 3.0f;
+                pairStats[(lo << 16) | hi].l1s.push_back(l1);
+            };
+            for (int y = 0; y < shRoi.height - 1; y++) {
+                const int16_t *r0 = ownerMap.ptr<int16_t>(y);
+                const int16_t *r1 = ownerMap.ptr<int16_t>(y + 1);
+                for (int x = 0; x < shRoi.width - 1; x++) {
+                    int c = r0[x];
+                    if (c < 0) continue;
+                    if (r0[x + 1] != c && r0[x + 1] >= 0) recordEdge(c, r0[x + 1], x, y);
+                    if (r1[x] != c && r1[x] >= 0) recordEdge(c, r1[x], x, y);
+                }
+            }
+            struct PairSummary { int lo, hi, px; float avg, p95; };
+            std::vector<PairSummary> sums;
+            double totalSum = 0.0;
+            long long totalPx = 0;
+            for (auto &kv : pairStats) {
+                auto &v = kv.second.l1s;
+                if (v.size() < 5) continue;
+                std::sort(v.begin(), v.end());
+                double s = 0.0;
+                for (float f : v) s += f;
+                totalSum += s;
+                totalPx += (long long)v.size();
+                float avg = (float)(s / (double)v.size());
+                float p95 = v[(size_t)std::min((int)v.size() - 1, (int)(v.size() * 0.95))];
+                sums.push_back({ kv.first >> 16, kv.first & 0xFFFF, (int)v.size(), avg, p95 });
+            }
+            std::sort(sums.begin(), sums.end(), [](const PairSummary &a, const PairSummary &b) {
+                return a.p95 > b.p95;
+            });
+            NSMutableArray<NSString *> *topStrs = [NSMutableArray array];
+            for (size_t k = 0; k < std::min((size_t)4, sums.size()); k++) {
+                const auto &ps = sums[k];
+                [topStrs addObject:[NSString stringWithFormat:@"#%d-#%d(avg=%.1f,p95=%.1f,px=%d)",
+                    usedOrigIdx[ps.lo], usedOrigIdx[ps.hi], ps.avg, ps.p95, ps.px]];
+            }
+            if (totalPx > 0) {
+                diag([NSString stringWithFormat:@"SeamHealth: avgL1=%.1f worst=[%@]",
+                      totalSum / (double)totalPx, [topStrs componentsJoinedByString:@" "]]);
+            }
+        }
+    } catch (...) {}
 
     imagesWarped.clear();
     imagesWarpedF.clear();

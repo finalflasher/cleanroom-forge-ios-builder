@@ -470,8 +470,9 @@ final class CameraManager: NSObject, ObservableObject {
                     bracketed = pairs.map { $0.setting }
                     let shMs = CMTimeGetSeconds(baseDur) * 1000.0
                     let evStr = self.activeBiases.map { String(format: "%+.2f", $0) }.joined(separator: ",")
-                    StitchDebugLog.shared.logCapture(String(format: "Cap[LOCK] lens=%@ ISO=%.0f sh=%.1fms EV=[%@] fPos=%.2f",
-                        device.deviceType.rawValue, baseISO, shMs, evStr, device.lensPosition))
+                    StitchDebugLog.shared.logCapture(String(format: "Cap[LOCK] lens=%@ ISO=%.0f sh=%.1fms EV=[%@] fPos=%.2f shake=%.1f°/s drift=%.1fcm",
+                        device.deviceType.rawValue, baseISO, shMs, evStr, device.lensPosition,
+                        MotionManager.latestRotRateDegPerSec, MotionManager.latestNodalDriftCm))
                 } else {
                     let minBias = device.minExposureTargetBias
                     let maxBias = device.maxExposureTargetBias
@@ -479,8 +480,9 @@ final class CameraManager: NSObject, ObservableObject {
                     let midB = max(minBias, min(maxBias, baseEV))
                     let highB = min(maxBias, baseEV + 2.0)
                     let shMs = CMTimeGetSeconds(device.exposureDuration) * 1000.0
-                    StitchDebugLog.shared.logCapture(String(format: "Cap[AUTO] lens=%@ ISO=%.0f sh=%.1fms EV=[%+.1f,%+.1f,%+.1f]",
-                        device.deviceType.rawValue, device.iso, shMs, lowB, midB, highB))
+                    StitchDebugLog.shared.logCapture(String(format: "Cap[AUTO] lens=%@ ISO=%.0f sh=%.1fms EV=[%+.1f,%+.1f,%+.1f] shake=%.1f°/s drift=%.1fcm",
+                        device.deviceType.rawValue, device.iso, shMs, lowB, midB, highB,
+                        MotionManager.latestRotRateDegPerSec, MotionManager.latestNodalDriftCm))
                     let biases: [Float] = (burstFrames >= 4 && maxBracket >= 4)
                         ? [lowB, midB, midB, highB]
                         : [lowB, midB, highB]
