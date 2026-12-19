@@ -569,9 +569,52 @@
       "versionDescription": "Fixed 360\u00b0 horizontal swipe direction, added Settings-toggled Touch Points overlay (default OFF), wider moving-screen/TV seam protection, and GainComp/ParallaxTrim log telemetry.",
       "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.2.3/Orbis.ipa",
       "size": 4372699
+    },
+    {
+      "name": "TVPilot",
+      "bundleIdentifier": "com.finalflasher.tvpilot",
+      "developerName": "FinalFlasher",
+      "subtitle": "Wireless ADB & Gemini AI TV Controller",
+      "localizedDescription": "Native SwiftUI iOS Wireless ADB controller for Android TVs: auto-scans local Wi-Fi port 5555, full RSA-2048 ADB shell with live output & quick speed/debloat tweaks, online Gemini AI auto-push with multi-model failover, and dual mode (! prefix for direct raw ADB).",
+      "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/tvpilot_icon.png?v=1",
+      "tintColor": "#545458",
+      "category": "utilities",
+      "version": "1.0.0",
+      "versionDate": "2026-12-19T07:41:00Z",
+      "versionDescription": "TVPilot v1.0.0 \u2014 Wi-Fi Port 5555 TV Scanner, Native RSA-2048 Wireless ADB Shell, Online Gemini AI Auto-Push (multi-model failover), and Dual Mode (! raw ADB).",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/tvpilot-v1.0.0/TVPilot.ipa",
+      "size": 235133,
+      "minOSVersion": "17.0",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "buildVersion": "1",
+          "date": "2026-12-19T07:41:00Z",
+          "localizedDescription": "Initial release: Wi-Fi Port 5555 TV Scanner, Native RSA-2048 Wireless ADB Shell, Online Gemini AI Auto-Push (multi-model failover), and Dual Mode (! raw ADB).",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/tvpilot-v1.0.0/TVPilot.ipa",
+          "size": 235133,
+          "minOSVersion": "17.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSLocalNetworkUsageDescription": "TVPilot scans your local Wi-Fi network on port 5555 to auto-detect Android TVs and send wireless ADB commands."
+        }
+      }
     }
   ],
   "news": [
+    {
+      "title": "TVPilot v1.0.0 \u2014 Wireless ADB + Gemini AI TV Controller",
+      "identifier": "tvpilot-1.0.0",
+      "caption": "Auto-scan Wi-Fi port 5555 Android TVs, run direct ADB shell (!), or let Gemini AI auto-push commands.",
+      "date": "2026-12-19T07:41:00Z",
+      "tintColor": "#545458",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/tvpilot_icon.png?v=1",
+      "notify": true,
+      "appID": "com.finalflasher.tvpilot"
+    },
     {
       "title": "Orbis v14.3.0 \u2014 Gyro-Anchored Focal Sweep & Anti-Freeze Bundle Recovery",
       "identifier": "orbis-v14-3-0",
@@ -704,247 +747,6 @@
       "tintColor": "#545458",
       "notify": true,
       "appID": "com.finalflasher.spherehdr"
-    },
-    {
-      "title": "Orbis v14.1.0 \u2014 Auto-Horizon, Pivot-Assist & Faster Queue",
-      "identifier": "orbis-v14-1-0",
-      "caption": "5\u00d75 seam anti-aliasing, instant SIMD/LZ4 buffering, subtle Pivot-Assist pill & Gravity-Locked Auto-Horizon.",
-      "date": "2026-12-18T15:54:47Z",
-      "tintColor": "#545458",
-      "notify": true,
-      "appID": "com.finalflasher.spherehdr"
-    },
-    {
-      "title": "Orbis v14.0.7 \u2014 True 4:3 Focal Convergence",
-      "identifier": "orbis-v14-0-7",
-      "caption": "Fixes forced video-FOV focal clamping so indoor lines and outdoor 360\u00b0 horizons align seamlessly across every seam.",
-      "date": "2026-12-18",
-      "tintColor": "#545458",
-      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
-      "notify": true,
-      "appID": "com.finalflasher.spherehdr"
-    },
-    {
-      "title": "Orbis v14.0.6 \u2014 Universal Alignment & Fast 360\u00b0 Seams",
-      "identifier": "orbis-v14-0-6",
-      "caption": "Sweet-spot 4\u00d74 APAP keeps outdoor horizons and indoor edges straight, while 0.10MP GraphCut cuts stitching time across full 360\u00b0 spheres.",
-      "date": "2026-12-18",
-      "tintColor": "#545458",
-      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
-      "notify": true,
-      "appID": "com.finalflasher.spherehdr"
-    },
-    {
-      "title": "Orbis v14.0.5 \u2014 Fast ~8s Stitching & Razor-Sharp Doors/Fan",
-      "identifier": "orbis-v14-0-5",
-      "caption": "Fixes the 35s GraphCut slowdown, restores stiff 4\u00d74 APAP for rigid doors/TV/fan, and tightens detail sigmoid to remove double-edge halos.",
-      "date": "2026-12-18",
-      "tintColor": "#545458",
-      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
-      "notify": true,
-      "appID": "com.finalflasher.spherehdr"
-    },
-    {
-      "title": "Orbis v14.0.4 \u2014 4\u00d7 Faster GraphCut & Intact Close Objects",
-      "identifier": "orbis-v14-0-4",
-      "caption": "Restores fast ~10\u201312s stitching with 0.18MP GraphCut and gentle 3% rim trim so close objects stay single and clean.",
-      "date": "2026-12-18",
-      "tintColor": "#545458",
-      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
-      "notify": true,
-      "appID": "com.finalflasher.spherehdr"
-    },
-    {
-      "title": "Orbis v14.0.3 \u2014 Vision Human Protection & Cleaner 0.5x Seams",
-      "identifier": "orbis-v14-0-3",
-      "caption": "Built-in Vision human protection prevents sliced people, 10% rim trim avoids 0.5x border distortion, and balanced APAP closes door/cove steps.",
-      "date": "2026-12-18",
-      "tintColor": "#545458",
-      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
-      "notify": true,
-      "appID": "com.finalflasher.spherehdr"
-    },
-    {
-      "title": "Orbis v14.0.2 \u2014 Cleaner Seams Around Dark Edges",
-      "identifier": "orbis-v14-0-2",
-      "caption": "Gamma-lifted 0.35MP GraphCut seam routing + finer 6\u00d76 APAP alignment eliminates bezel & ceiling cove steps.",
-      "date": "2026-12-18",
-      "tintColor": "#545458",
-      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
-      "notify": true,
-      "appID": "com.finalflasher.spherehdr"
-    },
-    {
-      "title": "Orbis v14.0.1 \u2014 7-Level Frequency-Split Blend",
-      "identifier": "orbis-v14-0-1",
-      "caption": "Crisp zero-ghosting edges on close objects + 160px invisible ceiling lighting blend + smooth partial-sphere horizon.",
-      "date": "2026-12-18",
-      "tintColor": "#545458",
-      "notify": true,
-      "appID": "com.finalflasher.spherehdr"
-    },
-    {
-      "title": "Orbis v14.0.0 \u2014 Custom Float32 Pro Stitch Engine",
-      "identifier": "orbis-v14-0-0",
-      "caption": "Brand-new Float32 5-level pyramid blender, Vision-aligned scalar-gain HDR 3x, and clean parallax-aware seams.",
-      "date": "2026-12-18",
-      "tintColor": "#545458",
-      "notify": true,
-      "appID": "com.finalflasher.spherehdr"
-    },
-    {
-      "title": "Orbis v13.7.0 \u2014 Clean TV, Coves & Zenith",
-      "identifier": "orbis-v13-7-0",
-      "caption": "2-band TV-safe blender, stronger 0.85 edge-barrier for ceiling coves, and dark-outlier-free Zenith Auto-Cap.",
-      "date": "2026-12-18",
-      "tintColor": "#545458",
-      "notify": true,
-      "appID": "com.finalflasher.spherehdr"
-    },
-    {
-      "title": "Orbis v13.6.0 \u2014 Dark Smoked Glass & Zero-Smudge Seams",
-      "identifier": "orbis-v13-6-0",
-      "caption": "Darker smoked frosted glass with crisp white text, APAP-first watertight seams, and straighter \u00b110px alignment.",
-      "date": "2026-12-18",
-      "tintColor": "#545458",
-      "notify": true,
-      "appID": "com.finalflasher.spherehdr"
-    },
-    {
-      "title": "Orbis v13.5.0 \u2014 Full Frosted Glass & SF Rounded UI",
-      "identifier": "orbis-v13-5-0",
-      "caption": "Stitch Queue, Gallery, 360\u00b0 Viewer & Settings now feature unified frosted glass, SF Rounded nav titles, and APAP-aligned seams.",
-      "date": "2026-12-18",
-      "tintColor": "#545458",
-      "notify": true,
-      "appID": "com.finalflasher.spherehdr"
-    },
-    {
-      "title": "Orbis v13.4.1 \u2014 Smooth Dark Shadows & Full Frosted Glass",
-      "identifier": "orbis-v13-4-1",
-      "caption": "Eliminates black-TV shadow banding, fixes Gyro-First sub-pixel alignment, and brings frosted glass to the Processing pill & Settings.",
-      "date": "2026-12-18T08:49:07Z",
-      "tintColor": "#3A3A3C",
-      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
-      "notify": true,
-      "appID": "com.finalflasher.spherehdr"
-    },
-    {
-      "title": "Orbis v13.4.0 \u2014 Gyro-First Precision & Minimal Glass UI",
-      "identifier": "orbis-v13-4-0",
-      "caption": "True Gyro-First 3D stitching (zero squished partitions or vertical wrap lines) + sleek modern frosted-glass UI revamp.",
-      "date": "2026-12-18T08:34:48Z",
-      "tintColor": "#3A3A3C",
-      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
-      "notify": true,
-      "appID": "com.finalflasher.spherehdr"
-    },
-    {
-      "title": "Orbis v13.3.0 \u2014 Zero Background Vibration & Cleaner Reflections",
-      "identifier": "orbis-v13-3-0",
-      "caption": "Pauses camera & haptics in Gallery/Viewer, fixes dark TV reflection blotches, removes floor streaks & speeds up stitch startup.",
-      "date": "2026-12-18T07:52:58Z",
-      "tintColor": "#3A3A3C",
-      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
-      "notify": true,
-      "appID": "com.finalflasher.spherehdr"
-    },
-    {
-      "title": "Orbis v13.2.0 \u2014 True Locked HDR 3\u00d7 & Seamless Lighting",
-      "identifier": "orbis-v13-2-0",
-      "caption": "Hardware-locked manual HDR 3\u00d7 brackets (zero per-dot AE drift!), 2-pass R/G/B color matching & 5-band smooth blending.",
-      "date": "2026-12-18T07:27:14Z",
-      "tintColor": "#3A3A3C",
-      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
-      "notify": true,
-      "appID": "com.finalflasher.spherehdr"
-    },
-    {
-      "title": "Orbis v13.1.0 \u2014 4\u00d74 APAP Mesh & Smooth Seams",
-      "identifier": "orbis-v13-1-0",
-      "caption": "Coarse 4\u00d74 Smooth Mesh Alignment fixes tight-room door/tile steps without wobble, plus 4-band MultiBand blending & fast 0.10 MP GraphCut.",
-      "date": "2026-12-18T07:04:05Z",
-      "tintColor": "#3A3A3C",
-      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
-      "notify": true,
-      "appID": "com.finalflasher.spherehdr"
-    },
-    {
-      "title": "Orbis v13.0.1 \u2014 Monochrome Icon",
-      "identifier": "orbis-v13-0-1",
-      "caption": "Pure monochrome white-on-black Orbis logo with crisp white center dot.",
-      "date": "2026-12-18T06:50:02Z",
-      "tintColor": "#3A3A3C",
-      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
-      "notify": true,
-      "appID": "com.finalflasher.spherehdr"
-    },
-    {
-      "title": "Meet Orbis v13.0.0 \u2014 Cleaner Seams",
-      "identifier": "orbis-v13-0-0",
-      "caption": "SphereHDR is now Orbis! Includes No-Bleed Sharp Seams, Wide Edge-Barrier seam routing, and 32\u00d732 local block exposure compensation for cleaner indoor stitches.",
-      "date": "2026-12-18T06:35:51Z",
-      "tintColor": "#3A3A3C",
-      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=125",
-      "notify": true,
-      "appID": "com.finalflasher.spherehdr"
-    },
-    {
-      "title": "SphereHDR v12.6.2 \u2014 Glass Live Activity & Centered 360\u00b0",
-      "identifier": "spherehdr-v12-6-2",
-      "caption": "Transparent glass Lock Screen Live Activity banner + optically centered '360' on the Lock Screen circular widget.",
-      "date": "2026-12-17T19:31:22Z",
-      "tintColor": "#F4D35E",
-      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=125",
-      "notify": true,
-      "appID": "com.finalflasher.spherehdr"
-    },
-    {
-      "title": "SphereHDR v12.6.1 \u2014 92% Freeze & Cancel Fixed",
-      "identifier": "spherehdr-v12-6-1",
-      "caption": "Fixed full-sphere 92% seam hang (50x faster DpSeamFinder for 22\u201346 frames), instant C++ task Cancel with disk cleanup, and live persistent Stitch Debug Logs.",
-      "date": "2026-12-17T19:25:16Z",
-      "tintColor": "#F4D35E",
-      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=125",
-      "notify": true,
-      "appID": "com.finalflasher.spherehdr"
-    },
-    {
-      "title": "SphereHDR v12.6.0 \u2014 94% Crash Fixed & Lean Engine",
-      "identifier": "spherehdr-v12-6-0",
-      "caption": "Fixed the random 94% OOM crash (>70% lower peak RAM during 8K\u201316K EDR export) and removed downloadable AI models for a cleaner, faster built-in Vision AI + OpenCV experience.",
-      "date": "2026-12-17T18:26:42Z",
-      "tintColor": "#F4D35E",
-      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=125",
-      "notify": true,
-      "appID": "com.finalflasher.spherehdr"
-    },
-    {
-      "title": "SphereHDR v12.5.0 \u2014 Depth AI & Minimalist UI",
-      "identifier": "spherehdr-v12-5-0-release",
-      "caption": "Depth Anything V2 CoreML AI seam guard, zero-wobble Edge-Barrier GraphCut, 8K\u201316K resolution, bold app icon, and SF Rounded UI revamp.",
-      "date": "2026-12-17T17:31:17Z",
-      "tintColor": "#FFD60A",
-      "appID": "com.finalflasher.spherehdr",
-      "notify": true
-    },
-    {
-      "title": "SphereHDR v9.0.0 \u2014 Dynamic Island & Themes",
-      "identifier": "spherehdr-v9-0-0",
-      "caption": "Live background stitching progress in Dynamic Island + 8 Color Theme Presets, Custom Wallpaper Color Picker, and System Light/Dark Surface mode.",
-      "date": "2026-12-16",
-      "tintColor": "#FFD60A",
-      "appID": "com.finalflasher.spherehdr",
-      "notify": true
-    },
-    {
-      "title": "SphereHDR v8.0.0 Released",
-      "identifier": "spherehdr-v8-0-0",
-      "caption": "Streamlined 3.22 MB OpenCV AutoStitch build with minimizable background stitching, red Clear-All button, and Adaptive Night-Mode Multi-Frame Fusion.",
-      "date": "2026-12-16",
-      "tintColor": "#FFD60A",
-      "appID": "com.finalflasher.spherehdr",
-      "notify": true
     }
   ]
 }
