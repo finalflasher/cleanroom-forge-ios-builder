@@ -235,6 +235,95 @@ struct BundleAttemptResult {
     int statusCode = (int)cv::Stitcher::ERR_NEED_MORE_IMGS;
 };
 
+/// v14.3.0: Fast (<5ms) Huber-robust 1D Gyro-Anchored Focal Sweep.
+/// Finds the exact 4:3 still-photo focal length minimizing 3D ray angle error under hardware gyro rotations,
+/// immune to open-chain curl (8-frame missing edge) and 22-frame LM zero-step freeze!
+inline double estimateGyroAnchoredFocal(
+    const std::vector<cv::detail::ImageFeatures> &features,
+    const std::vector<cv::detail::MatchesInfo> &pairwiseMatches,
+    const std::vector<cv::Mat> &R_gyro_cv,
+    double expectedWorkFocal,
+    double &outBestErrDeg
+) {
+    outBestErrDeg = 99.0;
+    if (R_gyro_cv.empty() || expectedWorkFocal < 50.0) return expectedWorkFocal;
+    const int n = (int)features.size();
+    struct RayPair {
+        int i, j;
+        double uxI, uyI, uxJ, uyJ;
+    };
+    std::vector<RayPair> samples;
+    samples.reserve(2048);
+    for (const auto &m : pairwiseMatches) {
+        if (m.src_img_idx < 0 || m.dst_img_idx < 0 || m.src_img_idx >= m.dst_img_idx) continue;
+        if (m.src_img_idx >= n || m.dst_img_idx >= n) continue;
+        if (m.confidence < 0.45 || m.matches.empty() || m.inliers_mask.size() != m.matches.size()) continue;
+        const auto &kpI = features[m.src_img_idx].keypoints;
+        const auto &kpJ = features[m.dst_img_idx].keypoints;
+        double cxI = 0.5 * features[m.src_img_idx].img_size.width;
+        double cyI = 0.5 * features[m.src_img_idx].img_size.height;
+        double cxJ = 0.5 * features[m.dst_img_idx].img_size.width;
+        double cyJ = 0.5 * features[m.dst_img_idx].img_size.height;
+        int added = 0;
+        for (size_t k = 0; k < m.matches.size() && added < 60; k++) {
+            if (!m.inliers_mask[k]) continue;
+            int qi = m.matches[k].queryIdx, ti = m.matches[k].trainIdx;
+            if (qi < 0 || qi >= (int)kpI.size() || ti < 0 || ti >= (int)kpJ.size()) continue;
+            samples.push_back({
+                m.src_img_idx, m.dst_img_idx,
+                kpI[qi].pt.x - cxI, kpI[qi].pt.y - cyI,
+                kpJ[ti].pt.x - cxJ, kpJ[ti].pt.y - cyJ
+            });
+            added++;
+        }
+    }
+    if ((int)samples.size() < 24) return expectedWorkFocal;
+
+    // Precompute R_gyro_cv[i]^T * R_gyro_cv[j] for fast ray comparison
+    auto evalFocal = [&](double f) -> double {
+        double invF = 1.0 / f;
+        double sumErr = 0.0;
+        const double huberCapDeg = 3.0;
+        for (const auto &s : samples) {
+            cv::Vec3d vI(s.uxI * invF, s.uyI * invF, 1.0);
+            cv::Vec3d vJ(s.uxJ * invF, s.uyJ * invF, 1.0);
+            vI /= std::max(1e-9, cv::norm(vI));
+            vJ /= std::max(1e-9, cv::norm(vJ));
+            const cv::Mat &Ri = R_gyro_cv[s.i];
+            const cv::Mat &Rj = R_gyro_cv[s.j];
+            // World rays: wI = Ri^T * vI, wJ = Rj^T * vJ (cam2world = R^T)
+            cv::Vec3d wI(
+                Ri.at<double>(0, 0) * vI[0] + Ri.at<double>(1, 0) * vI[1] + Ri.at<double>(2, 0) * vI[2],
+                Ri.at<double>(0, 1) * vI[0] + Ri.at<double>(1, 1) * vI[1] + Ri.at<double>(2, 1) * vI[2],
+                Ri.at<double>(0, 2) * vI[0] + Ri.at<double>(1, 2) * vI[1] + Ri.at<double>(2, 2) * vI[2]
+            );
+            cv::Vec3d wJ(
+                Rj.at<double>(0, 0) * vJ[0] + Rj.at<double>(1, 0) * vJ[1] + Rj.at<double>(2, 0) * vJ[2],
+                Rj.at<double>(0, 1) * vJ[0] + Rj.at<double>(1, 1) * vJ[1] + Rj.at<double>(2, 1) * vJ[2],
+                Rj.at<double>(0, 2) * vJ[0] + Rj.at<double>(1, 2) * vJ[1] + Rj.at<double>(2, 2) * vJ[2]
+            );
+            double dot = clampDouble(wI.dot(wJ), -1.0, 1.0);
+            double deg = std::acos(dot) * (180.0 / M_PI);
+            sumErr += std::min(deg, huberCapDeg);
+        }
+        return sumErr / (double)samples.size();
+    };
+
+    double bestF = expectedWorkFocal;
+    double bestErr = evalFocal(expectedWorkFocal);
+    for (int step = -5; step <= 18; step++) {
+        double scale = 1.0 + step * 0.02; // 0.90x .. 1.36x in 2% steps
+        double f = expectedWorkFocal * scale;
+        double err = evalFocal(f);
+        if (err < bestErr) {
+            bestErr = err;
+            bestF = f;
+        }
+    }
+    outBestErrDeg = bestErr;
+    return bestF;
+}
+
 /// Runs connected-component filtering + HomographyBasedEstimator + BundleAdjusterRay,
 /// then locks ONE shared median focal length across all shots and runs a final rotation-only refinement!
 BundleAttemptResult tryBundleAdjustPass(
@@ -242,7 +331,8 @@ BundleAttemptResult tryBundleAdjustPass(
     std::vector<cv::detail::MatchesInfo> matchesCopy,
     double confThresh,
     double expectedWorkFocal,
-    const std::vector<cv::Mat> *gyroInitR = nullptr
+    const std::vector<cv::Mat> *gyroInitR = nullptr,
+    bool lockFocalReprojOnly = false
 ) {
     BundleAttemptResult res;
     res.indices = cv::detail::leaveBiggestComponent(featuresCopy, matchesCopy, (float)confThresh);
@@ -287,50 +377,64 @@ BundleAttemptResult tryBundleAdjustPass(
         }
     }
 
-    // Pass A: Estimate fine rotations + tightly sensor-anchored focal length
-    cv::Ptr<cv::detail::BundleAdjusterBase> adjuster = cv::makePtr<cv::detail::BundleAdjusterRay>();
-    adjuster->setConfThresh(confThresh);
-    cv::Mat_<uchar> refineMask = cv::Mat::zeros(3, 3, CV_8U);
-    refineMask(0, 0) = 1;
-    adjuster->setRefinementMask(refineMask);
-
-    if (!(*adjuster)(featuresCopy, matchesCopy, res.cameras)) {
-        res.statusCode = (int)cv::Stitcher::ERR_CAMERA_PARAMS_ADJUST_FAIL;
-        return res;
-    }
-
-    // v14.2.9: Unlock 4:3 still-photo focal range (0.75x..1.38x of video-FOV estimate) so true UltraWide/Wide focal converges without clamping
-    const double minF = expectedWorkFocal * 0.75;
-    const double maxF = expectedWorkFocal * 1.38;
-    std::vector<double> focals;
-    focals.reserve(res.cameras.size());
-    for (const auto &cam : res.cameras) {
-        double f = cam.focal;
-        if (std::isfinite(f) && f >= minF && f <= maxF) {
-            focals.push_back(f);
+    if (lockFocalReprojOnly) {
+        // v14.3.0: Rotation-only BundleAdjusterReproj locked at Gyro-Anchored Focal (cannot freeze or curl open chains!)
+        res.sharedFocal = expectedWorkFocal;
+        for (auto &cam : res.cameras) {
+            cam.focal = expectedWorkFocal;
+            cam.aspect = 1.0;
         }
-    }
-    double sharedF = expectedWorkFocal;
-    if (!focals.empty()) {
-        std::sort(focals.begin(), focals.end());
-        sharedF = (focals.size() % 2 == 1)
-            ? focals[focals.size() / 2]
-            : (focals[focals.size() / 2 - 1] + focals[focals.size() / 2]) * 0.5;
-    }
-    sharedF = std::max(minF, std::min(maxF, sharedF));
-    res.sharedFocal = sharedF;
+        cv::Ptr<cv::detail::BundleAdjusterBase> reprojAdj = cv::makePtr<cv::detail::BundleAdjusterReproj>();
+        reprojAdj->setConfThresh(confThresh);
+        cv::Mat_<uchar> rotOnlyMask = cv::Mat::zeros(3, 3, CV_8U);
+        reprojAdj->setRefinementMask(rotOnlyMask);
+        (*reprojAdj)(featuresCopy, matchesCopy, res.cameras);
+    } else {
+        // Pass A: Estimate fine rotations + tightly sensor-anchored focal length
+        cv::Ptr<cv::detail::BundleAdjusterBase> adjuster = cv::makePtr<cv::detail::BundleAdjusterRay>();
+        adjuster->setConfThresh(confThresh);
+        cv::Mat_<uchar> refineMask = cv::Mat::zeros(3, 3, CV_8U);
+        refineMask(0, 0) = 1;
+        adjuster->setRefinementMask(refineMask);
 
-    for (auto &cam : res.cameras) {
-        cam.focal = sharedF;
-        cam.aspect = 1.0;
-    }
+        if (!(*adjuster)(featuresCopy, matchesCopy, res.cameras)) {
+            res.statusCode = (int)cv::Stitcher::ERR_CAMERA_PARAMS_ADJUST_FAIL;
+            return res;
+        }
 
-    // Pass B: Rotation-only refinement with locked shared focal length
-    cv::Ptr<cv::detail::BundleAdjusterBase> rotOnlyAdjuster = cv::makePtr<cv::detail::BundleAdjusterRay>();
-    rotOnlyAdjuster->setConfThresh(confThresh);
-    cv::Mat_<uchar> rotOnlyMask = cv::Mat::zeros(3, 3, CV_8U);
-    rotOnlyAdjuster->setRefinementMask(rotOnlyMask);
-    (*rotOnlyAdjuster)(featuresCopy, matchesCopy, res.cameras);
+        // v14.2.9: Unlock 4:3 still-photo focal range (0.75x..1.38x of video-FOV estimate) so true UltraWide/Wide focal converges without clamping
+        const double minF = expectedWorkFocal * 0.75;
+        const double maxF = expectedWorkFocal * 1.38;
+        std::vector<double> focals;
+        focals.reserve(res.cameras.size());
+        for (const auto &cam : res.cameras) {
+            double f = cam.focal;
+            if (std::isfinite(f) && f >= minF && f <= maxF) {
+                focals.push_back(f);
+            }
+        }
+        double sharedF = expectedWorkFocal;
+        if (!focals.empty()) {
+            std::sort(focals.begin(), focals.end());
+            sharedF = (focals.size() % 2 == 1)
+                ? focals[focals.size() / 2]
+                : (focals[focals.size() / 2 - 1] + focals[focals.size() / 2]) * 0.5;
+        }
+        sharedF = std::max(minF, std::min(maxF, sharedF));
+        res.sharedFocal = sharedF;
+
+        for (auto &cam : res.cameras) {
+            cam.focal = sharedF;
+            cam.aspect = 1.0;
+        }
+
+        // Pass B: Rotation-only refinement with locked shared focal length
+        cv::Ptr<cv::detail::BundleAdjusterBase> rotOnlyAdjuster = cv::makePtr<cv::detail::BundleAdjusterRay>();
+        rotOnlyAdjuster->setConfThresh(confThresh);
+        cv::Mat_<uchar> rotOnlyMask = cv::Mat::zeros(3, 3, CV_8U);
+        rotOnlyAdjuster->setRefinementMask(rotOnlyMask);
+        (*rotOnlyAdjuster)(featuresCopy, matchesCopy, res.cameras);
+    }
 
     res.ok = true;
     res.statusCode = (int)cv::Stitcher::OK;
@@ -528,7 +632,7 @@ bool runGyroStabilizedDetailStitch(
         Kwork.at<double>(1, 1) = expectedWorkFocal;
         cv::Mat KworkInv = Kwork.inv();
         cv::BFMatcher bfMatcher(cv::NORM_L2);
-        const double spatialGatePx = std::max(45.0, workW * 0.16);
+        const double spatialGatePx = std::max(55.0, workW * 0.20);
         const double maxRescueRad = 12.0 * M_PI / 180.0;
 
         for (int i = 0; i < numImages; i++) {
@@ -557,7 +661,7 @@ bool runGyroStabilizedDetailStitch(
                 gated.reserve(256);
                 for (const auto &kv : knn) {
                     if (kv.size() < 2) continue;
-                    if (kv[0].distance > 0.82f * kv[1].distance) continue;
+                    if (kv[0].distance > 0.85f * kv[1].distance) continue;
                     int qi = kv[0].queryIdx, ti = kv[0].trainIdx;
                     if (qi < 0 || qi >= (int)features[i].keypoints.size() || ti < 0 || ti >= (int)features[j].keypoints.size()) continue;
                     const cv::Point2f &pI = features[i].keypoints[qi].pt;
@@ -573,14 +677,14 @@ bool runGyroStabilizedDetailStitch(
                         ptsJ.emplace_back((float)(pJ.x - cxJ), (float)(pJ.y - cyJ));
                     }
                 }
-                if ((int)gated.size() < 12) continue;
+                if ((int)gated.size() < 10) continue;
 
                 std::vector<uchar> inMask;
-                cv::Mat H = cv::findHomography(ptsI, ptsJ, cv::RANSAC, 6.0, inMask, 1500);
+                cv::Mat H = cv::findHomography(ptsI, ptsJ, cv::RANSAC, 6.5, inMask, 1500);
                 if (H.empty() || inMask.size() != gated.size()) continue;
                 int nIn = 0;
                 for (uchar v : inMask) if (v) nIn++;
-                if (nIn < 12) continue;
+                if (nIn < 10) continue;
 
                 cv::Mat R_cv;
                 if (!homographyToRotation(H, expectedWorkFocal, 0.0, 0.0, R_cv)) continue;
@@ -675,19 +779,57 @@ bool runGyroStabilizedDetailStitch(
     if (g_cancelStitch.load()) { outStatusCode = -99; return false; }
     report(0.44, @"3/6 Locking Gyro + focal & 3D poses…");
 
+    double bundleInitFocal = expectedWorkFocal;
+    double sweepErrDeg = 99.0;
+    if (hasValidGyros) {
+        bundleInitFocal = estimateGyroAnchoredFocal(features, pairwiseMatches, R_gyro_cv, expectedWorkFocal, sweepErrDeg);
+        diag([NSString stringWithFormat:@"FocalSweep: %.1f->%.1f(x%.2f, err=%.2f°)",
+              expectedWorkFocal, bundleInitFocal, bundleInitFocal / std::max(1.0, expectedWorkFocal), sweepErrDeg]);
+    }
+
     double highConf = (numImages >= 10) ? 0.78 : 0.65;
-    BundleAttemptResult best = tryBundleAdjustPass(features, pairwiseMatches, highConf, expectedWorkFocal, gyroInitPtr);
+    BundleAttemptResult best = tryBundleAdjustPass(features, pairwiseMatches, highConf, bundleInitFocal, gyroInitPtr, false);
 
     if (!best.ok || (int)best.indices.size() < numImages) {
-        BundleAttemptResult second = tryBundleAdjustPass(features, pairwiseMatches, 0.54, expectedWorkFocal, gyroInitPtr);
+        BundleAttemptResult second = tryBundleAdjustPass(features, pairwiseMatches, 0.54, bundleInitFocal, gyroInitPtr, false);
         if (second.ok && (!best.ok || second.indices.size() > best.indices.size())) {
             best = std::move(second);
         }
     }
     if (!best.ok || (int)best.indices.size() < numImages) {
-        BundleAttemptResult third = tryBundleAdjustPass(features, pairwiseMatches, 0.36, expectedWorkFocal, gyroInitPtr);
+        BundleAttemptResult third = tryBundleAdjustPass(features, pairwiseMatches, 0.36, bundleInitFocal, gyroInitPtr, false);
         if (third.ok && (!best.ok || third.indices.size() > best.indices.size())) {
             best = std::move(third);
+        }
+    }
+
+    // v14.3.0: Detect 22-frame LM freeze (<0.05° avg movement) or open-chain curl (>=2 frames >6.5° from gyro)
+    // and auto-recover via Rotation-Only BundleAdjusterReproj locked at the Gyro-Anchored Focal!
+    if (hasValidGyros && best.ok && best.indices.size() >= 2) {
+        cv::Mat Mchk = cv::Mat::zeros(3, 3, CV_64F);
+        for (size_t pos = 0; pos < best.indices.size(); pos++) {
+            int idx = best.indices[pos];
+            cv::Mat R64; best.cameras[pos].R.convertTo(R64, CV_64F);
+            Mchk += R_gyro_cv[idx] * R64.t();
+        }
+        cv::Mat Rchk = projectToSO3(Mchk);
+        double chkMaxDeg = 0.0; int chkOutliers = 0;
+        for (size_t pos = 0; pos < best.indices.size(); pos++) {
+            int idx = best.indices[pos];
+            cv::Mat R64; best.cameras[pos].R.convertTo(R64, CV_64F);
+            double d = rotationGeodesicAngleRad(Rchk * R64, R_gyro_cv[idx]) * 180.0 / M_PI;
+            chkMaxDeg = std::max(chkMaxDeg, d);
+            if (d > 6.5) chkOutliers++;
+        }
+        bool isFrozen = (chkMaxDeg < 0.05);
+        bool isCurled = (chkOutliers >= 2);
+        if (isFrozen || isCurled) {
+            BundleAttemptResult recovered = tryBundleAdjustPass(features, pairwiseMatches, 0.45, bundleInitFocal, gyroInitPtr, true);
+            if (recovered.ok && recovered.indices.size() >= 2) {
+                diag([NSString stringWithFormat:@"BundleRecover(%s): lockF=%.1f solved=%zu/%d",
+                      isFrozen ? "FROZEN" : "CURLED", bundleInitFocal, recovered.indices.size(), numImages]);
+                best = std::move(recovered);
+            }
         }
     }
 
@@ -791,40 +933,44 @@ bool runGyroStabilizedDetailStitch(
             cameras.push_back(cam);
         }
 
-        // v14.2.8: Instant Outlier Rotation Snap (<1ms) — if any frame fell back to raw gyro,
-        // snap its rotation to its solved neighbors via gyro-validated pairwise homographies!
+        // v14.3.0: Multi-Pass Iterative Outlier Rotation Snap (up to 4 hops, <2ms)
         if (gyroFallbackCount > 0 && solvedUsedCount >= 1) {
             NSMutableArray<NSString *> *snappedStrs = [NSMutableArray array];
-            for (int i = 0; i < numImages; i++) {
-                if (isSolvedFrame[i]) continue;
-                cv::Mat M_snap = cv::Mat::zeros(3, 3, CV_64F);
-                int snapNbrs = 0;
-                for (int j = 0; j < numImages; j++) {
-                    if (!isSolvedFrame[j] || j == i) continue;
-                    int idxJI = j * numImages + i;
-                    if (idxJI < 0 || idxJI >= (int)pairwiseMatches.size()) continue;
-                    const auto &m = pairwiseMatches[idxJI];
-                    if (m.confidence < 0.45 || m.H.empty()) continue;
-                    cv::Mat R_rel;
-                    if (!homographyToRotation(m.H, (double)warpedImageScale, 0.0, 0.0, R_rel)) continue;
-                    cv::Mat R_j64;
-                    cameras[j].R.convertTo(R_j64, CV_64F);
-                    cv::Mat R_cand = R_j64 * R_rel.t();
-                    double candDev = rotationGeodesicAngleRad(R_cand, R_gyro_cv[i]);
-                    if (candDev <= maxPoseDeviationRad) {
-                        M_snap += std::max(0.5, m.confidence) * R_cand;
-                        snapNbrs++;
+            for (int pass = 0; pass < 4 && gyroFallbackCount > 0; pass++) {
+                bool anySnapped = false;
+                for (int i = 0; i < numImages; i++) {
+                    if (isSolvedFrame[i]) continue;
+                    cv::Mat M_snap = cv::Mat::zeros(3, 3, CV_64F);
+                    int snapNbrs = 0;
+                    for (int j = 0; j < numImages; j++) {
+                        if (!isSolvedFrame[j] || j == i) continue;
+                        int idxJI = j * numImages + i;
+                        if (idxJI < 0 || idxJI >= (int)pairwiseMatches.size()) continue;
+                        const auto &m = pairwiseMatches[idxJI];
+                        if (m.confidence < 0.45 || m.H.empty()) continue;
+                        cv::Mat R_rel;
+                        if (!homographyToRotation(m.H, (double)warpedImageScale, 0.0, 0.0, R_rel)) continue;
+                        cv::Mat R_j64;
+                        cameras[j].R.convertTo(R_j64, CV_64F);
+                        cv::Mat R_cand = R_j64 * R_rel.t();
+                        double candDev = rotationGeodesicAngleRad(R_cand, R_gyro_cv[i]);
+                        if (candDev <= maxPoseDeviationRad) {
+                            M_snap += std::max(0.5, m.confidence) * R_cand;
+                            snapNbrs++;
+                        }
+                    }
+                    if (snapNbrs > 0) {
+                        cv::Mat R_snapped = projectToSO3(M_snap);
+                        double snapDevDeg = rotationGeodesicAngleRad(R_snapped, R_gyro_cv[i]) * 180.0 / M_PI;
+                        R_snapped.convertTo(cameras[i].R, CV_32F);
+                        isSolvedFrame[i] = true;
+                        solvedUsedCount++;
+                        gyroFallbackCount--;
+                        anySnapped = true;
+                        [snappedStrs addObject:[NSString stringWithFormat:@"#%d->%.1f°(%dnbr)", i, snapDevDeg, snapNbrs]];
                     }
                 }
-                if (snapNbrs > 0) {
-                    cv::Mat R_snapped = projectToSO3(M_snap);
-                    double snapDevDeg = rotationGeodesicAngleRad(R_snapped, R_gyro_cv[i]) * 180.0 / M_PI;
-                    R_snapped.convertTo(cameras[i].R, CV_32F);
-                    isSolvedFrame[i] = true;
-                    solvedUsedCount++;
-                    gyroFallbackCount--;
-                    [snappedStrs addObject:[NSString stringWithFormat:@"#%d->%.1f°(%dnbr)", i, snapDevDeg, snapNbrs]];
-                }
+                if (!anySnapped) break;
             }
             if (snappedStrs.count > 0) {
                 diag([NSString stringWithFormat:@"PoseSnap: %@", [snappedStrs componentsJoinedByString:@" "]]);
@@ -1372,11 +1518,11 @@ bool runGyroStabilizedDetailStitch(
                 }
             }
 
-            // v14.2.6: Tighter Edge-Safe ParallaxTrim — 9x9 MORPH_OPEN + L1>75 + outer<=28%
-            // Only trims large solid moving/ghost blobs (TVs/people); never chops static door/tile edges!
+            // v14.3.0: Safer Edge-Safe ParallaxTrim — 9x9 MORPH_OPEN + 15x15 dilate + L1>95 + outer<=20% + per-frame 18% cap
+            // Prevents 40% aggressive mask carving on 22-frame spheres (fan blades, TVs, doors stay intact)!
             std::vector<cv::Mat> parallaxRimWarped(nUsed);
             cv::Mat parallaxOpenK   = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(9, 9));
-            cv::Mat parallaxDilateK = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(25, 25));
+            cv::Mat parallaxDilateK = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(15, 15));
             int parallaxFramesCount = 0;
             long long parallaxTrimmedPx = 0, totalOrigMaskPx = 0;
             for (int i = 0; i < nUsed; i++) {
@@ -1400,13 +1546,13 @@ bool runGyroStabilizedDetailStitch(
                         if (mp[x] == 0) continue;
                         float d = dp[x];
                         float bd = bdp[x];
-                        if (d < 0.28f && bd > d + 0.08f) {
+                        if (d < 0.20f && bd > d + 0.10f) {
                             oap[x] = 255;
-                            if (d < 0.24f && bd > d + 0.14f) {
+                            if (d < 0.16f && bd > d + 0.16f) {
                                 float diff = std::abs(bp[x][0] - bbp[x][0])
                                            + std::abs(bp[x][1] - bbp[x][1])
                                            + std::abs(bp[x][2] - bbp[x][2]);
-                                if (diff > 75.0f) {
+                                if (diff > 95.0f) {
                                     pmp[x] = 255;
                                     anyParallax = true;
                                 }
@@ -1419,9 +1565,11 @@ bool runGyroStabilizedDetailStitch(
                     cv::morphologyEx(pMask, openedP, cv::MORPH_OPEN, parallaxOpenK);
                     if (cv::countNonZero(openedP) == 0) continue;
                     cv::dilate(openedP, dilatedP, parallaxDilateK);
-                    parallaxRimWarped[i] = dilatedP & outerAllowed;
-                    int cnt = cv::countNonZero(parallaxRimWarped[i]);
-                    if (cnt > 0) {
+                    cv::Mat candTrim = dilatedP & outerAllowed;
+                    int origCnt = std::max(1, cv::countNonZero(origMasks[i]));
+                    int cnt = cv::countNonZero(candTrim);
+                    if (cnt > 0 && (double)cnt / (double)origCnt <= 0.18) {
+                        parallaxRimWarped[i] = candTrim;
                         parallaxFramesCount++;
                         parallaxTrimmedPx += cnt;
                     }

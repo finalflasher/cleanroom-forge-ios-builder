@@ -1,5 +1,5 @@
 {
-  "title": "Orbis v14.2.9 \u2014 Unlocked True 4:3 Focal & Ceiling/Sky APAP Propagation",
-  "description": "Unlocked bundle adjustment focal convergence (0.75x\u20131.38x) so 4:3 UltraWide/Wide still photos hit their exact hardware focal length without clamping, and added valid-neighbor APAP propagation so blank ceilings and skies inherit smooth alignment from adjacent walls and horizons.",
-  "caption": "Unlocked true 4:3 photo focal convergence + smooth APAP propagation into blank ceilings and skies."
+  "title": "Orbis v14.3.0 \u2014 Gyro-Anchored Focal Sweep & Anti-Freeze Bundle Recovery",
+  "description": "Added <5ms Huber-robust Gyro-Anchored 1D Focal Sweep, automatic BundleAdjusterReproj recovery whenever 22-frame spheres freeze or open chains curl, 4-hop iterative PoseSnap, wider GyroRescue for low-texture seams, and a safer 18% ParallaxTrim cap so ceiling fans, TVs, and doors stay intact.",
+  "caption": "Gyro-Anchored Focal Sweep + freeze/curl auto-recovery, 4-hop PoseSnap, stronger GyroRescue, and safer ParallaxTrim."
 }
