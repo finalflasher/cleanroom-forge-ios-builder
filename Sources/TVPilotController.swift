@@ -13,6 +13,10 @@ final class TVPilotController: ObservableObject {
     @Published var availableModels: [String] = GeminiAIService.fallbackModels
     @Published var isRefreshingModels: Bool = false
     @Published var modelsStatus: String = "Default model list"
+    @Published var pinnedOnlineModel: String {
+        didSet { UserDefaults.standard.set(pinnedOnlineModel, forKey: "tvpilot.pinnedOnlineModel") }
+    }
+    @Published var loadedLocalModelName: String? = nil
 
     // TV Health & App Manager state
     @Published var tvHealth: TVHealthSnapshot?
@@ -73,6 +77,7 @@ final class TVPilotController: ObservableObject {
 
         let savedTxt = UserDefaults.standard.double(forKey: "tvpilot.textScale")
         self.textScale = (savedTxt >= 0.80 && savedTxt <= 1.35) ? savedTxt : 1.0
+        self.pinnedOnlineModel = UserDefaults.standard.string(forKey: "tvpilot.pinnedOnlineModel") ?? "" 
 
         if let savedModels = UserDefaults.standard.stringArray(forKey: "tvpilot.availableModels"), !savedModels.isEmpty {
             let deprecated = Set(["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite", "gemini-2.0-flash"])
@@ -394,8 +399,8 @@ final class TVPilotController: ObservableObject {
         isBusy = true
         let ctx = deviceContextString()
 
-        guard let spec = OfflineModelCatalog.all.first(where: { $0.id == downloader.activeOfflineModelID })
-            ?? OfflineModelCatalog.all.first(where: { downloader.downloadedIDs.contains($0.id) }) else {
+        guard let spec = downloader.catalog.first(where: { $0.id == downloader.activeOfflineModelID })
+            ?? downloader.catalog.first(where: { downloader.downloadedIDs.contains($0.id) }) else {
             entries.append(TerminalEntry(
                 kind: .assistant,
                 title: "Local AI",
@@ -441,6 +446,7 @@ final class TVPilotController: ObservableObject {
                 }
             )
             entries.removeAll { $0.id == statusID }
+            loadedLocalModelName = spec.name
 
             appendChatTurn(user: prompt, assistant: llmRes.reply, command: llmRes.command)
 
@@ -486,6 +492,7 @@ final class TVPilotController: ObservableObject {
                 deviceContext: ctx,
                 history: chatHistory,
                 models: availableModels,
+                pinnedModel: pinnedOnlineModel.isEmpty ? nil : pinnedOnlineModel,
                 onStatus: { [weak self] msg in
                     Task { @MainActor [weak self] in
                         guard let self = self, let i = self.entries.firstIndex(where: { $0.id == thinkingID }) else { return }
@@ -606,9 +613,18 @@ final class TVPilotController: ObservableObject {
         isBusy = false
     }
 
+    func unloadLocalModel() async {
+        await LocalLLMEngine.shared.unload()
+        loadedLocalModelName = nil
+    }
+
     private func deviceContextString() -> String {
         if let dev = connectedDevice {
-            return "\(dev.name) (\(dev.androidVersion ?? "Android TV"), \(dev.host))"
+            var base = "\(dev.name) (\(dev.androidVersion ?? "Android TV"), \(dev.host))"
+            if let h = tvHealth, h.ramTotalMB > 0 {
+                base += " | RAM \(h.ramUsedMB)/\(h.ramTotalMB)MB, Storage free \(h.storageFree), Anim \(h.animScale)"
+            }
+            return base
         }
         if let last = lastDevice {
             return "\(last.name) (last connected, \(last.host))"

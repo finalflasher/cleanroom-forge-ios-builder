@@ -20,6 +20,10 @@ actor LocalLLMEngine {
 
     private init() {}
 
+    func loadedModelFilename() -> String? {
+        loadedModelPath.map { ($0 as NSString).lastPathComponent }
+    }
+
     func unload() {
         if let c = ctx {
             llama_free(c)
@@ -216,12 +220,14 @@ actor LocalLLMEngine {
             s += "<|start_header_id|>user<|end_header_id|>\n\n\(userPrompt)<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n"
             return s
         } else {
-            // Qwen 2.5 ChatML format
+            // Qwen 2.5 / Qwen 3 ChatML format (append /no_think for Qwen3 speed)
+            let isQwen3 = filename.contains("qwen3")
+            let finalUser = isQwen3 ? "\(userPrompt) /no_think" : userPrompt
             var s = "<|im_start|>system\n\(sys)<|im_end|>\n"
             for turn in recent {
                 s += "<|im_start|>\(turn.role)\n\(turn.text)<|im_end|>\n"
             }
-            s += "<|im_start|>user\n\(userPrompt)<|im_end|>\n<|im_start|>assistant\n"
+            s += "<|im_start|>user\n\(finalUser)<|im_end|>\n<|im_start|>assistant\n"
             return s
         }
     }

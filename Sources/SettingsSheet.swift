@@ -1,4 +1,5 @@
 import SwiftUI
+import Darwin
 
 struct SettingsSheet: View {
     @ObservedObject var controller: TVPilotController
@@ -6,9 +7,26 @@ struct SettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showKey = false
     @State private var copiedLogs = false
+    @State private var offlineFilter: OfflineModelFilter = .all
+    @State private var showCustomInput = false
+    @State private var customRepoText = ""
+    @State private var isAddingCustom = false
+    @State private var customError: String? = nil
 
     private var uiS: CGFloat { CGFloat(controller.uiScale) }
     private var txtS: CGFloat { CGFloat(controller.textScale) }
+
+    private var availableRAMGB: Double {
+        Double(os_proc_available_memory()) / (1024.0 * 1024.0 * 1024.0)
+    }
+
+    private var filteredOfflineModels: [OfflineModelSpec] {
+        switch offlineFilter {
+        case .all: return downloader.catalog
+        case .standard: return downloader.catalog.filter { !$0.isUncensored }
+        case .uncensored: return downloader.catalog.filter { $0.isUncensored }
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -59,7 +77,6 @@ struct SettingsSheet: View {
 
     private var displayTypographyCard: some View {
         glassSection(title: "DISPLAY & TYPOGRAPHY", footer: "Drag sliders to see UI and text scale live. Pull sheet halfway down to preview the main screen behind.") {
-            // Live Preview Strip
             VStack(alignment: .leading, spacing: 8 * uiS) {
                 HStack(spacing: 8 * uiS) {
                     Circle()
@@ -243,7 +260,7 @@ struct SettingsSheet: View {
                 Task { await controller.refreshModels(silent: false) }
             } label: {
                 HStack {
-                    Label(controller.isRefreshingModels ? "Refreshing…" : "Refresh Available Models", systemImage: "arrow.clockwise")
+                    Label(controller.isRefreshingModels ? "Refreshing Online Models…" : "Refresh Online Models", systemImage: "arrow.clockwise")
                         .font(.system(size: 13.5 * txtS, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white)
                     Spacer()
@@ -261,14 +278,152 @@ struct SettingsSheet: View {
         }
     }
 
-    // MARK: - 4. Offline Models
+    // MARK: - 4. Offline Models (Live HF Refresh + Uncensored + Custom URL + RAM Guard)
 
     private var offlineModelsCard: some View {
         glassSection(
-            title: "OFFLINE MODELS · 8-STREAM HIGH-SPEED",
-            footer: "On-device 3B–4B Metal GPU models. 8-stream downloads continue in background with Dynamic Island & Lock Screen Live Activity."
+            title: "OFFLINE MODELS · METAL GPU · 8-STREAM",
+            footer: "\(downloader.catalogStatus). Available app RAM: \(String(format: "%.1f GB", availableRAMGB))."
         ) {
-            ForEach(Array(OfflineModelCatalog.all.enumerated()), id: \.element.id) { idx, spec in
+            // Refresh + Custom Paste action row
+            HStack(spacing: 8 * uiS) {
+                Button {
+                    Task { await downloader.refreshLatestCatalog() }
+                } label: {
+                    HStack(spacing: 6 * uiS) {
+                        if downloader.isRefreshingCatalog {
+                            ProgressView().scaleEffect(0.75 * uiS).tint(.black)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 12.5 * uiS, weight: .semibold))
+                        }
+                        Text(downloader.isRefreshingCatalog ? "Refreshing…" : "Refresh Latest")
+                            .font(.system(size: 12.5 * txtS, weight: .semibold, design: .rounded))
+                    }
+                    .foregroundStyle(.black)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8.5 * uiS)
+                    .background(Capsule().fill(Color.white))
+                }
+                .disabled(downloader.isRefreshingCatalog)
+
+                Button {
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                        showCustomInput.toggle()
+                        customError = nil
+                    }
+                } label: {
+                    Label("Custom HF", systemImage: showCustomInput ? "xmark" : "plus")
+                        .font(.system(size: 12.5 * txtS, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12 * uiS)
+                        .padding(.vertical, 8.5 * uiS)
+                        .background(Capsule().fill(Color.white.opacity(0.12)))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.75))
+                }
+            }
+
+            if showCustomInput {
+                VStack(alignment: .leading, spacing: 8 * uiS) {
+                    TextField("bartowski/Dolphin3.0-Llama3.2-3B-GGUF or .gguf URL", text: $customRepoText)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .font(.system(size: 12.5 * txtS, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10 * uiS)
+                        .padding(.vertical, 8 * uiS)
+                        .background(RoundedRectangle(cornerRadius: 10 * uiS, style: .continuous).fill(Color.black.opacity(0.30)))
+                        .overlay(RoundedRectangle(cornerRadius: 10 * uiS, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.75))
+
+                    HStack {
+                        Button {
+                            Task {
+                                isAddingCustom = true
+                                customError = nil
+                                do {
+                                    _ = try await downloader.addCustomModel(input: customRepoText)
+                                    customRepoText = ""
+                                    showCustomInput = false
+                                } catch {
+                                    customError = error.localizedDescription
+                                }
+                                isAddingCustom = false
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if isAddingCustom {
+                                    ProgressView().scaleEffect(0.7).tint(.black)
+                                }
+                                Text(isAddingCustom ? "Resolving…" : "Resolve & Download")
+                                    .font(.system(size: 12 * txtS, weight: .semibold, design: .rounded))
+                            }
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 14 * uiS)
+                            .padding(.vertical, 7 * uiS)
+                            .background(Capsule().fill(Color.white))
+                        }
+                        .disabled(isAddingCustom || customRepoText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                        Spacer()
+                    }
+
+                    if let err = customError {
+                        Text(err)
+                            .font(.system(size: 11 * txtS, design: .rounded))
+                            .foregroundStyle(.red.opacity(0.9))
+                    }
+                }
+                .padding(10 * uiS)
+                .background(RoundedRectangle(cornerRadius: 12 * uiS, style: .continuous).fill(Color.white.opacity(0.05)))
+            }
+
+            // Filter Pill: All · Standard · Uncensored
+            HStack(spacing: 5 * uiS) {
+                ForEach(OfflineModelFilter.allCases) { f in
+                    let active = offlineFilter == f
+                    Button {
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                            offlineFilter = f
+                        }
+                    } label: {
+                        Text(f.rawValue)
+                            .font(.system(size: 11.5 * txtS, weight: active ? .semibold : .medium, design: .rounded))
+                            .foregroundStyle(active ? .black : .white.opacity(0.78))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6.5 * uiS)
+                            .background(Capsule().fill(active ? Color.white : Color.clear))
+                    }
+                }
+            }
+            .padding(3.5 * uiS)
+            .background(Capsule().fill(Color.black.opacity(0.25)))
+            .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 0.75))
+
+            // Loaded model RAM Unload pill
+            if let loadedName = controller.loadedLocalModelName {
+                HStack {
+                    Label("Loaded in RAM: \(loadedName)", systemImage: "memorychip")
+                        .font(.system(size: 11.5 * txtS, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .lineLimit(1)
+                    Spacer()
+                    Button("Unload") {
+                        Task { await controller.unloadLocalModel() }
+                    }
+                    .font(.system(size: 11 * txtS, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10 * uiS)
+                    .padding(.vertical, 4 * uiS)
+                    .background(Capsule().fill(Color.white.opacity(0.14)))
+                }
+                .padding(.horizontal, 10 * uiS)
+                .padding(.vertical, 7 * uiS)
+                .background(RoundedRectangle(cornerRadius: 11 * uiS, style: .continuous).fill(Color.white.opacity(0.06)))
+            }
+
+            glassDivider
+
+            ForEach(Array(filteredOfflineModels.enumerated()), id: \.element.id) { idx, spec in
                 if idx > 0 { glassDivider }
                 offlineModelRow(spec)
             }
@@ -280,16 +435,37 @@ struct SettingsSheet: View {
         let isDownloaded = downloader.downloadedIDs.contains(spec.id)
         let st = downloader.states[spec.id]
         let isActive = downloader.activeOfflineModelID == spec.id
+        let fitsRAM = spec.estimatedRAMGB <= max(2.8, availableRAMGB + 0.3)
 
         VStack(alignment: .leading, spacing: 8 * uiS) {
             HStack(spacing: 10 * uiS) {
-                VStack(alignment: .leading, spacing: 2 * uiS) {
-                    Text(spec.name)
-                        .font(.system(size: 14 * txtS, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white)
-                    Text("\(spec.subtitle) · \(spec.sizeLabel)")
-                        .font(.system(size: 11.5 * txtS, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.55))
+                VStack(alignment: .leading, spacing: 3 * uiS) {
+                    HStack(spacing: 6 * uiS) {
+                        Text(spec.name)
+                            .font(.system(size: 14 * txtS, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+
+                        if spec.isUncensored {
+                            Text("Uncensored")
+                                .font(.system(size: 9.5 * txtS, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.orange)
+                                .padding(.horizontal, 6 * uiS)
+                                .padding(.vertical, 2 * uiS)
+                                .background(Capsule().fill(Color.orange.opacity(0.16)))
+                        }
+                    }
+
+                    HStack(spacing: 6 * uiS) {
+                        Text("\(spec.subtitle) · \(spec.sizeLabel)")
+                            .font(.system(size: 11 * txtS, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.55))
+                            .lineLimit(2)
+                    }
+
+                    Text(fitsRAM ? "Fits iPhone · ~\(String(format: "%.1f GB", spec.estimatedRAMGB)) RAM" : "Tight RAM · ~\(String(format: "%.1f GB", spec.estimatedRAMGB))")
+                        .font(.system(size: 10 * txtS, weight: .medium, design: .monospaced))
+                        .foregroundStyle(fitsRAM ? Color.green.opacity(0.85) : Color.orange.opacity(0.85))
                 }
                 Spacer()
                 if let st = st, st.isDownloading {
@@ -354,31 +530,66 @@ struct SettingsSheet: View {
         .padding(.vertical, 2 * uiS)
     }
 
-    // MARK: - 5. Online Handover Priority
+    // MARK: - 5. Online Handover Priority (Tap to Pin Primary)
 
     private var handoverPriorityCard: some View {
-        glassSection(title: "ONLINE AUTO-HANDOVER PRIORITY") {
+        glassSection(
+            title: "ONLINE AUTO-HANDOVER PRIORITY",
+            footer: "Tap any model to pin it as #1 Primary, or tap Auto to let TVPilot pick the fastest working model."
+        ) {
+            HStack {
+                Text(controller.pinnedOnlineModel.isEmpty ? "Mode: Auto Best-First" : "Pinned: \(controller.pinnedOnlineModel)")
+                    .font(.system(size: 12 * txtS, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.75))
+                    .lineLimit(1)
+                Spacer()
+                if !controller.pinnedOnlineModel.isEmpty {
+                    Button("Auto") {
+                        controller.pinnedOnlineModel = ""
+                    }
+                    .font(.system(size: 11 * txtS, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 10 * uiS)
+                    .padding(.vertical, 4 * uiS)
+                    .background(Capsule().fill(Color.white))
+                }
+            }
+
+            glassDivider
+
             ForEach(Array(controller.availableModels.prefix(8).enumerated()), id: \.offset) { idx, model in
                 if idx > 0 { glassDivider }
-                HStack(spacing: 8 * uiS) {
-                    Text("\(idx + 1).")
-                        .foregroundStyle(.white.opacity(0.45))
-                        .font(.system(size: 12 * txtS, design: .monospaced))
-                    Text(model)
-                        .font(.system(size: 13 * txtS, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.9))
-                        .lineLimit(1)
-                    Spacer()
-                    if idx == 0 {
-                        Text("Primary")
-                            .font(.system(size: 10.5 * txtS, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.75))
-                            .padding(.horizontal, 8 * uiS)
-                            .padding(.vertical, 3 * uiS)
-                            .background(Capsule().fill(Color.white.opacity(0.10)))
+                let isPinned = controller.pinnedOnlineModel == model
+                Button {
+                    controller.pinnedOnlineModel = isPinned ? "" : model
+                } label: {
+                    HStack(spacing: 8 * uiS) {
+                        Text("\(idx + 1).")
+                            .foregroundStyle(.white.opacity(0.45))
+                            .font(.system(size: 12 * txtS, design: .monospaced))
+                        Text(model)
+                            .font(.system(size: 13 * txtS, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.92))
+                            .lineLimit(1)
+                        Spacer()
+                        if isPinned {
+                            Label("Pinned", systemImage: "pin.fill")
+                                .font(.system(size: 10 * txtS, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 8 * uiS)
+                                .padding(.vertical, 3 * uiS)
+                                .background(Capsule().fill(Color.white))
+                        } else if idx == 0 && controller.pinnedOnlineModel.isEmpty {
+                            Text("Primary")
+                                .font(.system(size: 10.5 * txtS, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.75))
+                                .padding(.horizontal, 8 * uiS)
+                                .padding(.vertical, 3 * uiS)
+                                .background(Capsule().fill(Color.white.opacity(0.10)))
+                        }
                     }
+                    .padding(.vertical, 2 * uiS)
                 }
-                .padding(.vertical, 2 * uiS)
             }
         }
     }
@@ -452,7 +663,7 @@ struct SettingsSheet: View {
                     .font(.system(size: 14 * txtS, weight: .medium, design: .rounded))
                     .foregroundStyle(.white)
                 Spacer()
-                Text("TVPilot 2.0.0 (10)")
+                Text("TVPilot 2.1.0 (11)")
                     .font(.system(size: 13 * txtS, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.6))
             }

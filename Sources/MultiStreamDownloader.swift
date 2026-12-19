@@ -110,11 +110,15 @@ final class MultiStreamDownloader: ObservableObject {
     static let shared = MultiStreamDownloader()
     static let backgroundSessionID = "com.finalflasher.tvpilot.bgdownload"
 
+    @Published var catalog: [OfflineModelSpec] = OfflineModelCatalog.builtIn
+    @Published var isRefreshingCatalog: Bool = false
+    @Published var catalogStatus: String = "Curated Standard & Uncensored · Tap Refresh for latest HF models"
     @Published var states: [String: ModelDownloadState] = [:]
     @Published var downloadedIDs: Set<String> = []
     @Published var activeOfflineModelID: String {
         didSet { UserDefaults.standard.set(activeOfflineModelID, forKey: "tvpilot.activeOfflineModelID") }
     }
+    private let catalogKey = "tvpilot.offlineCatalogV2" 
 
     private let streamCount = 8
     private let proxy = BackgroundSessionProxy()
@@ -141,6 +145,7 @@ final class MultiStreamDownloader: ObservableObject {
 
     init() {
         self.activeOfflineModelID = UserDefaults.standard.string(forKey: "tvpilot.activeOfflineModelID") ?? ""
+        loadSavedCatalog()
         configureProxy()
         loadPersistedJobs()
         refreshDownloadedSet()
@@ -205,9 +210,72 @@ final class MultiStreamDownloader: ObservableObject {
         _ = bgSession
     }
 
+    private func loadSavedCatalog() {
+        var merged = OfflineModelCatalog.builtIn
+        if let data = UserDefaults.standard.data(forKey: catalogKey),
+           let saved = try? JSONDecoder().decode([OfflineModelSpec].self, from: data) {
+            var seenFiles = Set(merged.map { $0.filename.lowercased() })
+            for item in saved where !seenFiles.contains(item.filename.lowercased()) {
+                seenFiles.insert(item.filename.lowercased())
+                merged.append(item)
+            }
+        }
+        self.catalog = merged
+    }
+
+    private func saveCatalog() {
+        if let data = try? JSONEncoder().encode(catalog) {
+            UserDefaults.standard.set(data, forKey: catalogKey)
+        }
+    }
+
+    func refreshLatestCatalog() async {
+        guard !isRefreshingCatalog else { return }
+        isRefreshingCatalog = true
+        catalogStatus = "Fetching latest iPhone-safe GGUFs from Hugging Face…"
+        defer { isRefreshingCatalog = false }
+
+        let live = await OfflineModelDiscoveryService.fetchLatestIPhoneModels()
+        var merged: [OfflineModelSpec] = []
+        var seenFiles = Set<String>()
+
+        // Keep user's custom models first, then curated built-ins, then live HF discoveries
+        for item in catalog where item.isCustom {
+            if seenFiles.insert(item.filename.lowercased()).inserted {
+                merged.append(item)
+            }
+        }
+        for item in OfflineModelCatalog.builtIn {
+            if seenFiles.insert(item.filename.lowercased()).inserted {
+                merged.append(item)
+            }
+        }
+        for item in live {
+            if seenFiles.insert(item.filename.lowercased()).inserted {
+                merged.append(item)
+            }
+        }
+
+        catalog = merged
+        saveCatalog()
+        refreshDownloadedSet()
+        let uncCount = merged.filter { $0.isUncensored }.count
+        catalogStatus = "\(merged.count) iPhone-safe models (\(uncCount) uncensored) · Live HF synced"
+    }
+
+    func addCustomModel(input: String) async throws -> OfflineModelSpec {
+        let spec = try await OfflineModelDiscoveryService.resolveCustomInput(input)
+        catalog.removeAll { $0.filename.lowercased() == spec.filename.lowercased() }
+        catalog.insert(spec, at: 0)
+        saveCatalog()
+        refreshDownloadedSet()
+        startDownload(spec)
+        return spec
+    }
+
     func refreshDownloadedSet() {
         var ids = Set<String>()
-        for spec in OfflineModelCatalog.all {
+        for spec in catalog {
             let url = fileURL(for: spec)
             if FileManager.default.fileExists(atPath: url.path) {
                 ids.insert(spec.id)

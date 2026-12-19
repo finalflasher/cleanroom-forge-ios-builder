@@ -129,16 +129,20 @@ final class GeminiAIService {
         deviceContext: String,
         history: [ChatTurn],
         models: [String],
+        pinnedModel: String? = nil,
         onStatus: (@Sendable (String) -> Void)? = nil
     ) async throws -> GeminiAgentResult {
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedKey.isEmpty else { throw GeminiError.missingAPIKey }
 
         var chain = Array((models.isEmpty ? Self.fallbackModels : models).prefix(8))
-        if let lastGood = UserDefaults.standard.string(forKey: lastWorkingModelKey),
-           !lastGood.isEmpty,
-           lastGood != "gemini-2.5-flash-lite",
-           lastGood != "gemini-2.5-flash" {
+        if let pinned = pinnedModel, !pinned.isEmpty {
+            chain.removeAll { $0 == pinned }
+            chain.insert(pinned, at: 0)
+        } else if let lastGood = UserDefaults.standard.string(forKey: lastWorkingModelKey),
+                  !lastGood.isEmpty,
+                  lastGood != "gemini-2.5-flash-lite",
+                  lastGood != "gemini-2.5-flash" {
             chain.removeAll { $0 == lastGood }
             chain.insert(lastGood, at: 0)
         }

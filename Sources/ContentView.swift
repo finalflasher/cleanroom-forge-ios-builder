@@ -593,7 +593,8 @@ struct ContentView: View {
             let localName = controller.downloader.activeOfflineModelID.isEmpty ? "No Local Model" : controller.downloader.activeOfflineModelID
             return "\(modeName) · \(localName) · \(autoTag)"
         }
-        return "\(modeName) · \(controller.availableModels.first ?? "Auto") · \(autoTag)"
+        let activeOnline = controller.pinnedOnlineModel.isEmpty ? (controller.availableModels.first ?? "Auto") : controller.pinnedOnlineModel
+        return "\(modeName) · \(activeOnline) · \(autoTag)"
     }
 
     private var liquidGlassCapsule: some View {

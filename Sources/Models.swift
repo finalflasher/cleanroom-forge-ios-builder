@@ -22,6 +22,14 @@ enum CommandRisk: String, Codable {
     case dangerous
 }
 
+enum OfflineModelFilter: String, CaseIterable, Identifiable {
+    case all = "All"
+    case standard = "Standard"
+    case uncensored = "Uncensored"
+
+    var id: String { rawValue }
+}
+
 struct TVAppItem: Identifiable, Hashable {
     var id: String { packageName }
     let packageName: String
@@ -68,36 +76,58 @@ enum AIMode: String, CaseIterable, Identifiable, Codable {
     }
 }
 
-struct OfflineModelSpec: Identifiable, Hashable {
+struct OfflineModelSpec: Identifiable, Hashable, Codable {
     let id: String
     let name: String
     let subtitle: String
     let filename: String
     let sizeBytes: Int64
     let urlString: String
+    var isUncensored: Bool = false
+    var downloads: Int = 0
+    var isCustom: Bool = false
 
     var sizeLabel: String {
         ByteCountFormatter.string(fromByteCount: sizeBytes, countStyle: .file)
     }
+
+    var estimatedRAMGB: Double {
+        (Double(sizeBytes) / (1024.0 * 1024.0 * 1024.0)) * 1.18
+    }
 }
 
 enum OfflineModelCatalog {
-    static let all: [OfflineModelSpec] = [
+    static let builtIn: [OfflineModelSpec] = [
+        // Standard iPhone-safe Flagships (1.5B – 4B Q4_K_M)
+        OfflineModelSpec(
+            id: "qwen3-4b",
+            name: "Qwen 3 · 4B Instruct",
+            subtitle: "Latest Flagship · Best Hinglish & ADB · Q4_K_M",
+            filename: "Qwen3-4B-Q4_K_M.gguf",
+            sizeBytes: 2_497_280_256,
+            urlString: "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf",
+            isUncensored: false,
+            downloads: 250_000
+        ),
         OfflineModelSpec(
             id: "qwen2.5-3b",
             name: "Qwen 2.5 · 3B Instruct",
-            subtitle: "Recommended · Smart Hinglish & ADB · Q4_K_M",
+            subtitle: "Recommended · Balanced Speed & Smarts · Q4_K_M",
             filename: "qwen2.5-3b-instruct-q4_k_m.gguf",
             sizeBytes: 2_104_932_768,
-            urlString: "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf"
+            urlString: "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf",
+            isUncensored: false,
+            downloads: 200_000
         ),
         OfflineModelSpec(
             id: "gemma3-4b",
             name: "Gemma 3 · 4B Instruct",
-            subtitle: "Best Reasoning · Deep Context · Q4_K_M",
+            subtitle: "Google Deep Context & Reasoning · Q4_K_M",
             filename: "google_gemma-3-4b-it-Q4_K_M.gguf",
             sizeBytes: 2_489_758_112,
-            urlString: "https://huggingface.co/bartowski/google_gemma-3-4b-it-GGUF/resolve/main/google_gemma-3-4b-it-Q4_K_M.gguf"
+            urlString: "https://huggingface.co/bartowski/google_gemma-3-4b-it-GGUF/resolve/main/google_gemma-3-4b-it-Q4_K_M.gguf",
+            isUncensored: false,
+            downloads: 190_000
         ),
         OfflineModelSpec(
             id: "llama3.2-3b",
@@ -105,17 +135,55 @@ enum OfflineModelCatalog {
             subtitle: "Meta Flagship Mobile · Q4_K_M",
             filename: "Llama-3.2-3B-Instruct-Q4_K_M.gguf",
             sizeBytes: 2_019_377_696,
-            urlString: "https://huggingface.co/bartowski/Llama-3.2-3B-Instruct-GGUF/resolve/main/Llama-3.2-3B-Instruct-Q4_K_M.gguf"
+            urlString: "https://huggingface.co/bartowski/Llama-3.2-3B-Instruct-GGUF/resolve/main/Llama-3.2-3B-Instruct-Q4_K_M.gguf",
+            isUncensored: false,
+            downloads: 184_000
         ),
         OfflineModelSpec(
             id: "qwen2.5-1.5b",
             name: "Qwen 2.5 · 1.5B Instruct",
-            subtitle: "Compact & Fast · Q4_K_M",
+            subtitle: "Compact & Ultra-Fast · Q4_K_M",
             filename: "qwen2.5-1.5b-instruct-q4_k_m.gguf",
             sizeBytes: 1_117_320_736,
-            urlString: "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf"
+            urlString: "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+            isUncensored: false,
+            downloads: 160_000
+        ),
+        // Uncensored / Abliterated iPhone-safe Models (3B – 4B Q4_K_M)
+        OfflineModelSpec(
+            id: "dolphin3-llama3.2-3b",
+            name: "Dolphin 3.0 · Llama 3.2 3B",
+            subtitle: "Uncensored · Fast & Direct · Q4_K_M",
+            filename: "Dolphin3.0-Llama3.2-3B-Q4_K_M.gguf",
+            sizeBytes: 2_019_382_400,
+            urlString: "https://huggingface.co/bartowski/Dolphin3.0-Llama3.2-3B-GGUF/resolve/main/Dolphin3.0-Llama3.2-3B-Q4_K_M.gguf",
+            isUncensored: true,
+            downloads: 43_500
+        ),
+        OfflineModelSpec(
+            id: "gemma3-4b-abliterated",
+            name: "Gemma 3 · 4B Abliterated",
+            subtitle: "Uncensored · Deep Reasoning · Q4_K_M",
+            filename: "mlabonne_gemma-3-4b-it-abliterated-Q4_K_M.gguf",
+            sizeBytes: 2_489_894_304,
+            urlString: "https://huggingface.co/bartowski/mlabonne_gemma-3-4b-it-abliterated-GGUF/resolve/main/mlabonne_gemma-3-4b-it-abliterated-Q4_K_M.gguf",
+            isUncensored: true,
+            downloads: 38_000
+        ),
+        OfflineModelSpec(
+            id: "qwen2.5-3b-abliterated",
+            name: "Qwen 2.5 · 3B Abliterated",
+            subtitle: "Uncensored · Hinglish & ADB · Q4_K_M",
+            filename: "Qwen2.5-3B-Instruct-Abliterated.Q4_K_M.gguf",
+            sizeBytes: 2_104_933_600,
+            urlString: "https://huggingface.co/mradermacher/Qwen2.5-3B-Instruct-abliterated-GGUF/resolve/main/Qwen2.5-3B-Instruct-Abliterated.Q4_K_M.gguf",
+            isUncensored: true,
+            downloads: 32_000
         )
     ]
+
+    /// Alias kept for any legacy references
+    static var all: [OfflineModelSpec] { builtIn }
 }
 
 struct TVDevice: Identifiable, Hashable, Codable {
@@ -178,26 +246,38 @@ enum QuickTweakLibrary {
 }
 
 enum CommandSanitizer {
-    /// Parses `<adb>...</adb>` out of natural assistant prose, sanitizes infinite streaming commands, and classifies risk.
+    /// Strips `<think>...</think>` reasoning blocks, extracts `<adb>...</adb>`, sanitizes infinite streaming commands, and classifies risk.
     static func extract(from rawText: String) -> (reply: String, command: String?, risk: CommandRisk) {
-        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        var reply = trimmed
+        var cleaned = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Strip Qwen3 / reasoning <think>...</think> blocks cleanly
+        while let tOpen = cleaned.range(of: "<think>", options: .caseInsensitive),
+              let tClose = cleaned.range(of: "</think>", options: .caseInsensitive, range: tOpen.upperBound..<cleaned.endIndex) {
+            cleaned.removeSubrange(tOpen.lowerBound..<tClose.upperBound)
+            cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let unclosedThink = cleaned.range(of: "<think>", options: .caseInsensitive) {
+            cleaned.removeSubrange(unclosedThink.lowerBound..<cleaned.endIndex)
+            cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        var reply = cleaned
         var extractedCmd: String? = nil
 
-        if let openRange = trimmed.range(of: "<adb>", options: .caseInsensitive),
-           let closeRange = trimmed.range(of: "</adb>", options: .caseInsensitive, range: openRange.upperBound..<trimmed.endIndex) {
-            let rawCmd = String(trimmed[openRange.upperBound..<closeRange.lowerBound])
+        if let openRange = cleaned.range(of: "<adb>", options: .caseInsensitive),
+           let closeRange = cleaned.range(of: "</adb>", options: .caseInsensitive, range: openRange.upperBound..<cleaned.endIndex) {
+            let rawCmd = String(cleaned[openRange.upperBound..<closeRange.lowerBound])
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if !rawCmd.isEmpty {
                 extractedCmd = sanitize(rawCmd)
             }
-            var mutable = trimmed
+            var mutable = cleaned
             mutable.removeSubrange(openRange.lowerBound..<closeRange.upperBound)
             reply = mutable.trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
-        // Also gracefully handle if a model still emitted JSON {"reply":..., "command":...}
-        if extractedCmd == nil, trimmed.hasPrefix("{"), let data = trimmed.data(using: .utf8),
+        // Also gracefully handle if a model emitted JSON {"reply":..., "command":...}
+        if extractedCmd == nil, cleaned.hasPrefix("{"), let data = cleaned.data(using: .utf8),
            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             if let r = obj["reply"] as? String, !r.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 reply = r.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -221,12 +301,10 @@ enum CommandSanitizer {
             .replacingOccurrences(of: "```", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // Strip accidental `adb shell ` prefix
         if cmd.lowercased().hasPrefix("adb shell ") {
             cmd = String(cmd.dropFirst("adb shell ".count)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
-        // Prevent infinite streaming commands that hang ADB sockets
         let lower = cmd.lowercased()
         if lower.hasPrefix("logcat") && !lower.contains("-d") {
             cmd = cmd.replacingOccurrences(of: "logcat", with: "logcat -d -t 40", options: [.anchored, .caseInsensitive])
