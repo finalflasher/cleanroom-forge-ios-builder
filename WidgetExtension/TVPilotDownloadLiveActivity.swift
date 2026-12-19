@@ -13,8 +13,8 @@ struct TVPilotDownloadLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: DownloadActivityAttributes.self) { context in
             lockScreenBanner(context: context)
-                .activityBackgroundTint(Color.black.opacity(0.72))
-                .activitySystemActionForegroundColor(.white)
+                .activityBackgroundTint(Color.clear)
+                .activitySystemActionForegroundColor(.primary)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
@@ -90,38 +90,38 @@ struct TVPilotDownloadLiveActivity: Widget {
             HStack(spacing: 8) {
                 Image(systemName: context.state.isCompleted ? "checkmark.circle.fill" : "arrow.down.circle.fill")
                     .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(context.state.isCompleted ? .green : .white)
+                    .foregroundStyle(context.state.isCompleted ? AnyShapeStyle(.green) : AnyShapeStyle(.primary))
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(context.attributes.modelName)
                         .font(.system(size: 14, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
                     Text("TVPilot · \(context.state.statusText)")
                         .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(.secondary)
                 }
 
                 Spacer()
 
                 Text(context.state.isCompleted ? "100%" : "\(Int((context.state.progress * 100).rounded()))%")
                     .font(.system(size: 15, weight: .bold, design: .monospaced))
-                    .foregroundStyle(context.state.isCompleted ? .green : .white)
+                    .foregroundStyle(context.state.isCompleted ? AnyShapeStyle(.green) : AnyShapeStyle(.primary))
             }
 
             ProgressView(value: min(1.0, max(0.0, context.state.progress)))
-                .tint(context.state.isCompleted ? .green : .white)
+                .tint(context.state.isCompleted ? .green : .primary)
 
             HStack {
                 Text(context.state.isCompleted
                      ? "Saved offline · \(context.attributes.totalSizeLabel)"
                      : "\(context.state.activeStreams) streams · \(context.state.speedLabel)")
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.75))
+                    .foregroundStyle(.secondary)
                 Spacer()
                 Text(context.state.isCompleted ? "Ready" : (context.state.etaLabel.isEmpty ? context.attributes.totalSizeLabel : context.state.etaLabel))
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.65))
+                    .foregroundStyle(.secondary)
             }
         }
         .padding(.horizontal, 16)
