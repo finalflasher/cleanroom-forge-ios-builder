@@ -579,13 +579,22 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/tvpilot_icon.png?v=1",
       "tintColor": "#545458",
       "category": "utilities",
-      "version": "1.4.0",
-      "versionDate": "2026-12-19T09:26:55Z",
-      "versionDescription": "Real on-device Metal GPU llama.cpp GGUF inference (runs downloaded Qwen2.5/Llama models locally!) + fast Flash-first Gemini AI handover with live thinking status & full AI/TV telemetry logs.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/tvpilot-v1.4.0/TVPilot.ipa",
-      "size": 5291785,
+      "version": "1.5.0",
+      "versionDate": "2026-12-19T09:41:05Z",
+      "versionDescription": "Auto-connect last TV on launch, ADB auto-reconnect on idle drop, Smart Chat+Action AI, Frosted Glass Remote/Keyboard/Live TV Snapshot, Safe Debloat App Manager, 3-tab glass bar & collapsible output cards.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/tvpilot-v1.5.0/TVPilot.ipa",
+      "size": 5448036,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.5.0",
+          "buildVersion": "9",
+          "date": "2026-12-19T09:41:05Z",
+          "localizedDescription": "Auto-connect last TV on launch, ADB auto-reconnect on idle drop, Smart Chat+Action AI, Frosted Glass Remote/Keyboard/Live TV Snapshot, Safe Debloat App Manager, 3-tab glass bar & collapsible output cards.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/tvpilot-v1.5.0/TVPilot.ipa",
+          "size": 5448036,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "1.4.0",
           "buildVersion": "8",
