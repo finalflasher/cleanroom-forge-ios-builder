@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "14.2.7",
+          "buildVersion": "66",
+          "date": "2026-12-19T04:51:26Z",
+          "localizedDescription": "Replaced 50s GraphCut ring hang with ultra-fast <0.5s DpSeamFinder (~100x faster, ~70% lower heat/battery), added Gyro-Guided SIFT Rescue to prevent UNSOLVED frames on repetitive indoor walls/curtains, and added CPU-seconds, avg CPU% & start->end battery telemetry.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.2.7/SphereHDR.ipa",
+          "size": 4398245,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "14.2.6",
           "buildVersion": "65",
           "date": "2026-12-19T04:21:51Z",
@@ -536,6 +545,16 @@
     }
   ],
   "news": [
+    {
+      "title": "Orbis v14.2.7 \u2014 <1s Fast Seams, Gyro-Guided SIFT Rescue & Power Telemetry",
+      "identifier": "orbis-v14-2-7",
+      "caption": "Eliminates 50s seam hang & thermal spike (<0.5s DpSeamFinder), rescues repetitive-wall pairs via Gyro-Guided SIFT, and logs CPU/battery efficiency.",
+      "date": "2026-12-19T04:51:26Z",
+      "tintColor": "#545458",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v14.2.6 \u2014 Unlocked Rigid APAP, Clean HDR Zenith & Tighter ParallaxTrim",
       "identifier": "orbis-v14-2-6",
