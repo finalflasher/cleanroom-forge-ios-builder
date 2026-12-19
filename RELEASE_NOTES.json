@@ -1,5 +1,5 @@
 {
-  "title": "Orbis v14.2.8 \u2014 12\u00b0 Gyro Guard & Instant Outlier Rotation Snap",
-  "description": "Tightened SIFT & Vision AI gyro validation to 12\u00b0 to block blank-ceiling/sky bundle poisoning, and added <1ms Instant Outlier Rotation Snap so any fallback frame aligns cleanly to its solved neighbors instead of stepping on ceiling fans, coves, or horizons.",
-  "caption": "Tighter 12\u00b0 gyro guard prevents blank-ceiling bundle drift, plus <1ms outlier rotation snap for clean ceiling fan/cove/horizon alignment."
+  "title": "Orbis v14.2.9 \u2014 Unlocked True 4:3 Focal & Ceiling/Sky APAP Propagation",
+  "description": "Unlocked bundle adjustment focal convergence (0.75x\u20131.38x) so 4:3 UltraWide/Wide still photos hit their exact hardware focal length without clamping, and added valid-neighbor APAP propagation so blank ceilings and skies inherit smooth alignment from adjacent walls and horizons.",
+  "caption": "Unlocked true 4:3 photo focal convergence + smooth APAP propagation into blank ceilings and skies."
 }

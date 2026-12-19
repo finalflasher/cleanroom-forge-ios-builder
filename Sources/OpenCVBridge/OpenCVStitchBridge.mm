@@ -299,9 +299,9 @@ BundleAttemptResult tryBundleAdjustPass(
         return res;
     }
 
-    // Lock ONE single shared median focal length within +-18% of video-FOV estimate so 4:3 still photo focal converges cleanly
-    const double minF = expectedWorkFocal * (gyroInitR ? 0.82 : 0.78);
-    const double maxF = expectedWorkFocal * (gyroInitR ? 1.18 : 1.26);
+    // v14.2.9: Unlock 4:3 still-photo focal range (0.75x..1.38x of video-FOV estimate) so true UltraWide/Wide focal converges without clamping
+    const double minF = expectedWorkFocal * 0.75;
+    const double maxF = expectedWorkFocal * 1.38;
     std::vector<double> focals;
     focals.reserve(res.cameras.size());
     for (const auto &cam : res.cameras) {
@@ -1009,6 +1009,7 @@ bool runGyroStabilizedDetailStitch(
         for (int u = 0; u < nUsed; u++) {
             cv::Mat dxM = cv::Mat::zeros(kGridN, kGridN, CV_32F);
             cv::Mat dyM = cv::Mat::zeros(kGridN, kGridN, CV_32F);
+            cv::Mat filled = cv::Mat::zeros(kGridN, kGridN, CV_8U);
             bool anyData = false;
             for (int y = 0; y < kGridN; y++) {
                 for (int x = 0; x < kGridN; x++) {
@@ -1017,11 +1018,42 @@ bool runGyroStabilizedDetailStitch(
                         // Responsive Tikhonov damping (w + 0.8) closes 4-10px indoor parallax while 4x4 grid keeps lines straight
                         dxM.at<float>(y, x) = accDx[u].at<float>(y, x) / (w + 0.8f);
                         dyM.at<float>(y, x) = accDy[u].at<float>(y, x) / (w + 0.8f);
+                        filled.at<uchar>(y, x) = 1;
                         anyData = true;
                     }
                 }
             }
             if (!anyData) continue;
+
+            // v14.2.9: Propagate valid wall/horizon shifts into blank ceiling/sky cells before Laplacian smooth
+            // so blank top/bottom cells never snap back to 0 or dilute adjacent wall alignment.
+            for (int hop = 0; hop < kGridN; hop++) {
+                cv::Mat nx = dxM.clone(), ny = dyM.clone(), nf = filled.clone();
+                bool changed = false;
+                const int ox[4] = {-1, 1, 0, 0}, oy[4] = {0, 0, -1, 1};
+                for (int y = 0; y < kGridN; y++) {
+                    for (int x = 0; x < kGridN; x++) {
+                        if (filled.at<uchar>(y, x)) continue;
+                        float sx = 0, sy = 0; int cnt = 0;
+                        for (int d = 0; d < 4; d++) {
+                            int xx = x + ox[d], yy = y + oy[d];
+                            if (xx >= 0 && xx < kGridN && yy >= 0 && yy < kGridN && filled.at<uchar>(yy, xx)) {
+                                sx += dxM.at<float>(yy, xx);
+                                sy += dyM.at<float>(yy, xx);
+                                cnt++;
+                            }
+                        }
+                        if (cnt > 0) {
+                            nx.at<float>(y, x) = 0.85f * (sx / cnt);
+                            ny.at<float>(y, x) = 0.85f * (sy / cnt);
+                            nf.at<uchar>(y, x) = 1;
+                            changed = true;
+                        }
+                    }
+                }
+                dxM = nx; dyM = ny; filled = nf;
+                if (!changed) break;
+            }
 
             // 2 passes of C1 Laplacian smoothing keeps horizons & architectural lines straight without squashing shifts
             for (int iter = 0; iter < 2; iter++) {
@@ -1039,7 +1071,7 @@ bool runGyroStabilizedDetailStitch(
                             }
                         }
                         if (cnt > 0) {
-                            float selfW = (accW[u].at<float>(y, x) > 0.5f) ? 0.60f : 0.15f;
+                            float selfW = (accW[u].at<float>(y, x) > 0.5f) ? 0.65f : 0.25f;
                             nx.at<float>(y, x) = selfW * dxM.at<float>(y, x) + (1.0f - selfW) * (sx / cnt);
                             ny.at<float>(y, x) = selfW * dyM.at<float>(y, x) + (1.0f - selfW) * (sy / cnt);
                         }
