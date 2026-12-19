@@ -2,9 +2,9 @@ import Foundation
 import llama
 
 struct LocalLLMResult {
-    let command: String
-    let summary: String
-    let rawOutput: String
+    let reply: String
+    let command: String?
+    let risk: CommandRisk
     let tokensGenerated: Int
     let tokensPerSecond: Double
     let loadTimeSec: Double
@@ -35,10 +35,11 @@ actor LocalLLMEngine {
         loadedModelPath = nil
     }
 
-    func generateADBCommand(
+    func generateResponse(
         modelURL: URL,
         userPrompt: String,
         deviceContext: String,
+        history: [ChatTurn],
         onStatus: (@Sendable (String) -> Void)? = nil
     ) async throws -> LocalLLMResult {
         guard FileManager.default.fileExists(atPath: modelURL.path) else {
@@ -65,7 +66,7 @@ actor LocalLLMEngine {
             }
 
             var cParams = llama_context_default_params()
-            cParams.n_ctx = 2048
+            cParams.n_ctx = 4096
             cParams.n_batch = 512
             cParams.n_threads = 4
             cParams.n_threads_batch = 4
@@ -86,19 +87,18 @@ actor LocalLLMEngine {
             throw NSError(domain: "LocalLLM", code: 4, userInfo: [NSLocalizedDescriptionKey: "Model context unavailable"])
         }
 
-        // Clear KV cache for fresh single-turn command generation
         if let mem = llama_get_memory(ctx) {
             llama_memory_clear(mem, true)
         }
 
-        onStatus?("Generating ADB command locally…")
+        onStatus?("Thinking locally on Metal GPU…")
         let formattedPrompt = buildFormattedPrompt(
             filename: modelURL.lastPathComponent.lowercased(),
             userPrompt: userPrompt,
-            deviceContext: deviceContext
+            deviceContext: deviceContext,
+            history: history
         )
 
-        // Tokenize
         let utf8Bytes = Array(formattedPrompt.utf8)
         let maxPromptTokens = Int32(utf8Bytes.count + 64)
         var promptTokens = [llama_token](repeating: 0, count: Int(maxPromptTokens))
@@ -110,7 +110,6 @@ actor LocalLLMEngine {
         }
         promptTokens.removeSubrange(Int(nTokens)..<promptTokens.count)
 
-        // Prefill prompt batch
         let genStart = Date()
         let batch = promptTokens.withUnsafeMutableBufferPointer { buf -> llama_batch in
             llama_batch_get_one(buf.baseAddress, Int32(buf.count))
@@ -119,15 +118,15 @@ actor LocalLLMEngine {
             throw NSError(domain: "LocalLLM", code: 6, userInfo: [NSLocalizedDescriptionKey: "Prompt decode failed"])
         }
 
-        // Sampler chain (low temp + greedy/deterministic for crisp JSON)
         let smpl = llama_sampler_chain_init(llama_sampler_chain_default_params())
         defer { llama_sampler_free(smpl) }
-        llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.1))
-        llama_sampler_chain_add(smpl, llama_sampler_init_greedy())
+        llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.35))
+        llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.9, 1))
+        llama_sampler_chain_add(smpl, llama_sampler_init_dist(UInt32.random(in: 1...99999)))
 
-        var generatedText = "{"
+        var generatedText = ""
         var generatedCount = 0
-        let maxGenTokens = 160
+        let maxGenTokens = 260
         var pieceBuf = [CChar](repeating: 0, count: 256)
 
         for _ in 0..<maxGenTokens {
@@ -145,18 +144,9 @@ actor LocalLLMEngine {
             }
             generatedCount += 1
 
-            // Stop early as soon as we have a complete JSON object
-            if generatedText.contains("{") && generatedText.contains("}") {
-                if let start = generatedText.firstIndex(of: "{"),
-                   let end = generatedText.lastIndex(of: "}"),
-                   start < end {
-                    let candidate = String(generatedText[start...end])
-                    if let d = candidate.data(using: .utf8),
-                       let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-                       obj["command"] is String {
-                        break
-                    }
-                }
+            // Stop cleanly if model emits end-of-turn markers as plain text
+            if generatedText.contains("<|im_end|>") || generatedText.contains("<end_of_turn>") || generatedText.contains("<|eot_id|>") {
+                break
             }
 
             var singleToken = nextToken
@@ -172,55 +162,67 @@ actor LocalLLMEngine {
         let tps = Double(generatedCount) / elapsed
         DiagnosticsLogger.shared.log("LLM", String(format: "Generated %d tokens in %.2fs (%.1f tok/s)", generatedCount, elapsed, tps))
 
-        // Parse JSON output
-        let cleaned = generatedText
-            .replacingOccurrences(of: "```json", with: "")
-            .replacingOccurrences(of: "```", with: "")
+        let cleanedRaw = generatedText
+            .replacingOccurrences(of: "<|im_end|>", with: "")
+            .replacingOccurrences(of: "<end_of_turn>", with: "")
+            .replacingOccurrences(of: "<|eot_id|>", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
-        var jsonString = cleaned
-        if let start = cleaned.firstIndex(of: "{"), let end = cleaned.lastIndex(of: "}"), start < end {
-            jsonString = String(cleaned[start...end])
-        }
-
-        if let cmdData = jsonString.data(using: .utf8),
-           let parsed = try? JSONSerialization.jsonObject(with: cmdData) as? [String: Any],
-           let rawCmd = parsed["command"] as? String {
-            let cmd = rawCmd.trimmingCharacters(in: .whitespacesAndNewlines)
-                .replacingOccurrences(of: "^adb shell\\s+", with: "", options: .regularExpression)
-            if !cmd.isEmpty {
-                let summary = (parsed["summary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Local AI ADB Command"
-                return LocalLLMResult(
-                    command: cmd,
-                    summary: summary,
-                    rawOutput: generatedText,
-                    tokensGenerated: generatedCount,
-                    tokensPerSecond: tps,
-                    loadTimeSec: loadTime
-                )
-            }
-        }
-
-        throw NSError(domain: "LocalLLM", code: 7, userInfo: [NSLocalizedDescriptionKey: "Local model did not emit valid JSON command"])
+        let parsed = CommandSanitizer.extract(from: cleanedRaw)
+        return LocalLLMResult(
+            reply: parsed.reply.isEmpty ? "Done." : parsed.reply,
+            command: parsed.command,
+            risk: parsed.risk,
+            tokensGenerated: generatedCount,
+            tokensPerSecond: tps,
+            loadTimeSec: loadTime
+        )
     }
 
-    private func buildFormattedPrompt(filename: String, userPrompt: String, deviceContext: String) -> String {
+    private func buildFormattedPrompt(
+        filename: String,
+        userPrompt: String,
+        deviceContext: String,
+        history: [ChatTurn]
+    ) -> String {
         let sys = """
-        You are TVPilot, an Android TV Wireless ADB shell assistant. Connected TV: \(deviceContext).
-        Convert the user's English/Hindi/Hinglish request into a single-line Android `adb shell` command (WITHOUT the `adb shell` prefix).
-        Reply with ONLY a raw JSON object: {"command": "<sh command>", "summary": "<short 3-8 word summary>"}.
-        Examples:
-        User: hello -> {"command": "echo \\"Hello from $(getprop ro.product.model) (Android $(getprop ro.build.version.release))\\"", "summary": "TV status greeting"}
-        User: tv fast kar do -> {"command": "settings put global window_animation_scale 0.5 && settings put global transition_animation_scale 0.5 && settings put global animator_duration_scale 0.5 && echo 'Animations set to 0.5x'", "summary": "Set TV animations to 0.5x"}
-        User: open youtube -> {"command": "monkey -p com.google.android.youtube.tv -c android.intent.category.LEANBACK_LAUNCHER 1", "summary": "Opening YouTube on TV"}
-        User: volume badhao -> {"command": "input keyevent 24 && input keyevent 24", "summary": "Increasing TV volume"}
+        You are TVPilot, a smart, helpful Android TV assistant running locally on iPhone with Wireless ADB access to: \(deviceContext).
+        Speak concisely in the user's language (English, Hindi, or Hinglish).
+        CRITICAL RULES:
+        1. If the user is greeting you, chatting, or asking a question (e.g. "hello", "what can you do?", "how to make TV faster?", "don't change anything"), ONLY reply in helpful plain text. Do NOT include any <adb> tag and do NOT run any command!
+        2. ONLY when the user explicitly asks you to execute an action, tweak a setting, or inspect live data on the TV, write a short 1-line explanation followed by the single-line shell command wrapped inside <adb>...</adb> (WITHOUT the `adb shell` prefix).
+        3. Never use infinite commands like `logcat` without `-d -t 40` or `top` without `-n 1`.
+        4. Respect user constraints from conversation history (e.g. if they ask you to explain first or not change settings).
         """
 
-        if filename.contains("llama") {
-            return "<|begin_of_text|><|start_header_id|>system<|end_header_id|>\n\n\(sys)<|eot_id|><|start_header_id|>user<|end_header_id|>\n\n\(userPrompt)<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n{"
+        let recent = Array(history.suffix(6))
+
+        if filename.contains("gemma") {
+            var s = "<bos><start_of_turn>user\n\(sys)\n\n"
+            for turn in recent {
+                if turn.role == "user" {
+                    s += "User: \(turn.text)\n"
+                } else {
+                    s += "Assistant: \(turn.text)\n"
+                }
+            }
+            s += "User: \(userPrompt)<end_of_turn>\n<start_of_turn>model\n"
+            return s
+        } else if filename.contains("llama") {
+            var s = "<|begin_of_text|><|start_header_id|>system<|end_header_id|>\n\n\(sys)<|eot_id|>"
+            for turn in recent {
+                s += "<|start_header_id|>\(turn.role)<|end_header_id|>\n\n\(turn.text)<|eot_id|>"
+            }
+            s += "<|start_header_id|>user<|end_header_id|>\n\n\(userPrompt)<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n"
+            return s
         } else {
-            // Qwen2.5 ChatML format
-            return "<|im_start|>system\n\(sys)<|im_end|>\n<|im_start|>user\n\(userPrompt)<|im_end|>\n<|im_start|>assistant\n{"
+            // Qwen 2.5 ChatML format
+            var s = "<|im_start|>system\n\(sys)<|im_end|>\n"
+            for turn in recent {
+                s += "<|im_start|>\(turn.role)\n\(turn.text)<|im_end|>\n"
+            }
+            s += "<|im_start|>user\n\(userPrompt)<|im_end|>\n<|im_start|>assistant\n"
+            return s
         }
     }
 }

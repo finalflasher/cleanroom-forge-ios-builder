@@ -37,7 +37,7 @@ final class TVPilotController: ObservableObject {
     }
     @Published var keyFingerprint: String = "…"
 
-    private var handshakeHistory: [HandshakeTurn] = []
+    private var chatHistory: [ChatTurn] = []
     private var lastDevice: TVDevice?
     let adb = ADBClient()
     let scanner = WiFiScanner()
@@ -75,8 +75,8 @@ final class TVPilotController: ObservableObject {
         self.textScale = (savedTxt >= 0.80 && savedTxt <= 1.35) ? savedTxt : 1.0
 
         if let savedModels = UserDefaults.standard.stringArray(forKey: "tvpilot.availableModels"), !savedModels.isEmpty {
-            // Filter out deprecated 2.5-flash/pro if cached from older build
-            let cleaned = savedModels.filter { $0 != "gemini-2.5-flash" && $0 != "gemini-2.5-pro" }
+            let deprecated = Set(["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite", "gemini-2.0-flash"])
+            let cleaned = savedModels.filter { !deprecated.contains($0.lowercased()) }
             self.availableModels = cleaned.isEmpty ? GeminiAIService.fallbackModels : cleaned
         }
         if let data = UserDefaults.standard.data(forKey: "tvpilot.recentDevices"),
@@ -92,7 +92,7 @@ final class TVPilotController: ObservableObject {
             TerminalEntry(
                 kind: .system,
                 title: "TVPilot",
-                body: "Type normally for AI control, prefix with ! for raw ADB, or switch to Remote & Apps below."
+                body: "Ask anything about your Android TV, request ADB tweaks, or prefix with ! for raw shell commands."
             )
         ]
 
@@ -101,7 +101,6 @@ final class TVPilotController: ObservableObject {
             if !self.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 await self.refreshModels(silent: true)
             }
-            // Auto-connect last used Android TV on app launch
             if let last = self.lastDevice ?? self.recentDevices.first {
                 await self.connect(to: last, silentAttempt: true)
             }
@@ -216,7 +215,7 @@ final class TVPilotController: ObservableObject {
 
     func clearTerminal() {
         entries.removeAll()
-        handshakeHistory.removeAll()
+        chatHistory.removeAll()
     }
 
     // MARK: - Remote, Keyboard, Health, Screenshot & App Manager
@@ -331,115 +330,136 @@ final class TVPilotController: ObservableObject {
         }
     }
 
-    // MARK: - AI Shell Submission
+    // MARK: - AI Chat & Command Execution
 
     func submit(input rawInput: String) async {
         let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
         if trimmed.hasPrefix("!") {
-            let cmd = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
+            let cmd = CommandSanitizer.sanitize(String(trimmed.dropFirst()))
             guard !cmd.isEmpty else { return }
-            entries.append(TerminalEntry(kind: .userRaw, title: "Raw ADB", body: cmd, badge: "ADB"))
-            await runADBCommand(cmd, userPrompt: trimmed)
+            let entry = TerminalEntry(
+                kind: .userRaw,
+                title: "ADB Shell",
+                body: "",
+                badge: "Raw",
+                command: cmd,
+                isRunningCommand: true,
+                commandRisk: CommandSanitizer.classifyRisk(cmd),
+                originalPrompt: trimmed
+            )
+            entries.append(entry)
+            await runEmbeddedADBCommand(entryID: entry.id, command: cmd, userPrompt: trimmed)
         } else if aiMode == .offlineOnly {
-            entries.append(TerminalEntry(kind: .userAI, title: "Prompt", body: trimmed, badge: "Offline"))
+            entries.append(TerminalEntry(kind: .userAI, title: "You", body: trimmed, badge: "Offline"))
             await runOfflineAI(prompt: trimmed)
         } else {
-            entries.append(TerminalEntry(kind: .userAI, title: "Prompt", body: trimmed, badge: handsFreeMode ? "Auto" : "Preview"))
+            entries.append(TerminalEntry(kind: .userAI, title: "You", body: trimmed, badge: handsFreeMode ? "Auto" : "Confirm"))
             await runOnlineAI(prompt: trimmed)
         }
     }
 
     func runQuickTweak(_ tweak: QuickTweak) async {
-        entries.append(TerminalEntry(kind: .userRaw, title: tweak.label, body: tweak.command, badge: "Quick"))
-        await runADBCommand(tweak.command, userPrompt: tweak.label)
+        let entry = TerminalEntry(
+            kind: .userRaw,
+            title: tweak.label,
+            body: "",
+            badge: "Quick",
+            command: tweak.command,
+            isRunningCommand: true,
+            commandRisk: CommandSanitizer.classifyRisk(tweak.command),
+            originalPrompt: tweak.label
+        )
+        entries.append(entry)
+        await runEmbeddedADBCommand(entryID: entry.id, command: tweak.command, userPrompt: tweak.label)
     }
 
     func approvePendingCommand(entryID: UUID) async {
         guard let idx = entries.firstIndex(where: { $0.id == entryID }),
-              let cmd = entries[idx].pendingCommand else { return }
+              let cmd = entries[idx].command else { return }
         let orig = entries[idx].originalPrompt ?? cmd
-        entries[idx].pendingCommand = nil
-        await runADBCommand(cmd, userPrompt: orig)
+        entries[idx].awaitingConfirmation = false
+        entries[idx].isRunningCommand = true
+        await runEmbeddedADBCommand(entryID: entryID, command: cmd, userPrompt: orig)
+    }
+
+    func dismissPendingCommand(entryID: UUID) {
+        guard let idx = entries.firstIndex(where: { $0.id == entryID }) else { return }
+        entries[idx].awaitingConfirmation = false
+        entries[idx].commandOutput = "Dismissed — not executed on TV."
     }
 
     func runOfflineAI(prompt: String) async {
         isBusy = true
-        let ctx = "\(connectedDevice?.name ?? "Android TV") (\(connectedDevice?.androidVersion ?? "Android"))"
+        let ctx = deviceContextString()
 
-        if let spec = OfflineModelCatalog.all.first(where: { $0.id == downloader.activeOfflineModelID })
-            ?? OfflineModelCatalog.all.first(where: { downloader.downloadedIDs.contains($0.id) }) {
-            let modelURL = downloader.fileURL(for: spec)
-            if FileManager.default.fileExists(atPath: modelURL.path) {
-                let statusEntry = TerminalEntry(
-                    kind: .system,
-                    title: "Local Metal AI · \(spec.name)",
-                    body: "Preparing on-device GGUF model…",
-                    badge: "Metal GPU",
-                    isRunning: true
-                )
-                entries.append(statusEntry)
-                let statusID = statusEntry.id
-
-                do {
-                    let llmRes = try await LocalLLMEngine.shared.generateADBCommand(
-                        modelURL: modelURL,
-                        userPrompt: prompt,
-                        deviceContext: ctx,
-                        onStatus: { [weak self] msg in
-                            Task { @MainActor [weak self] in
-                                guard let self = self, let i = self.entries.firstIndex(where: { $0.id == statusID }) else { return }
-                                self.entries[i].body = msg
-                            }
-                        }
-                    )
-                    entries.removeAll { $0.id == statusID }
-                    let speedTag = String(format: "%@ · %.0f tok/s", spec.id, llmRes.tokensPerSecond)
-                    if handsFreeMode {
-                        entries.append(TerminalEntry(
-                            kind: .aiCommand,
-                            title: llmRes.summary,
-                            body: llmRes.command,
-                            badge: speedTag
-                        ))
-                        await runADBCommand(llmRes.command, userPrompt: prompt)
-                    } else {
-                        entries.append(TerminalEntry(
-                            kind: .aiCommand,
-                            title: llmRes.summary,
-                            body: llmRes.command,
-                            badge: speedTag,
-                            pendingCommand: llmRes.command,
-                            originalPrompt: prompt
-                        ))
-                        isBusy = false
-                    }
-                    return
-                } catch {
-                    entries.removeAll { $0.id == statusID }
-                    DiagnosticsLogger.shared.log("LLM", "Local GGUF fallback to Rule Engine: \(error.localizedDescription)")
-                }
-            }
+        guard let spec = OfflineModelCatalog.all.first(where: { $0.id == downloader.activeOfflineModelID })
+            ?? OfflineModelCatalog.all.first(where: { downloader.downloadedIDs.contains($0.id) }) else {
+            entries.append(TerminalEntry(
+                kind: .assistant,
+                title: "Local AI",
+                body: "No offline model downloaded yet. Open Settings → Offline Models and download Qwen 2.5 · 3B Instruct or Gemma 3 · 4B Instruct to run smart AI locally on your iPhone.",
+                badge: "Setup"
+            ))
+            isBusy = false
+            return
         }
 
-        let offline = GeminiAIService.offlineFallbackCommand(for: prompt)
-        if handsFreeMode {
+        let modelURL = downloader.fileURL(for: spec)
+        guard FileManager.default.fileExists(atPath: modelURL.path) else {
             entries.append(TerminalEntry(
-                kind: .aiCommand,
-                title: offline.summary,
-                body: offline.command,
-                badge: "Rule Engine"
+                kind: .error,
+                title: "Model File Missing",
+                body: "Re-download \(spec.name) from Settings → Offline Models."
             ))
-            await runADBCommand(offline.command, userPrompt: prompt)
-        } else {
-            entries.append(TerminalEntry(
-                kind: .aiCommand,
-                title: offline.summary,
-                body: offline.command,
-                badge: "Rule Engine",
-                pendingCommand: offline.command,
+            isBusy = false
+            return
+        }
+
+        let statusEntry = TerminalEntry(
+            kind: .system,
+            title: spec.name,
+            body: "Preparing on-device Metal GPU…",
+            badge: "Local",
+            isRunning: true
+        )
+        entries.append(statusEntry)
+        let statusID = statusEntry.id
+
+        do {
+            let llmRes = try await LocalLLMEngine.shared.generateResponse(
+                modelURL: modelURL,
+                userPrompt: prompt,
+                deviceContext: ctx,
+                history: chatHistory,
+                onStatus: { [weak self] msg in
+                    Task { @MainActor [weak self] in
+                        guard let self = self, let i = self.entries.firstIndex(where: { $0.id == statusID }) else { return }
+                        self.entries[i].body = msg
+                    }
+                }
+            )
+            entries.removeAll { $0.id == statusID }
+
+            appendChatTurn(user: prompt, assistant: llmRes.reply, command: llmRes.command)
+
+            let speedTag = String(format: "%.0f tok/s", llmRes.tokensPerSecond)
+            await presentAssistantResponse(
+                title: spec.name,
+                reply: llmRes.reply,
+                badge: speedTag,
+                command: llmRes.command,
+                risk: llmRes.risk,
                 originalPrompt: prompt
+            )
+        } catch {
+            entries.removeAll { $0.id == statusID }
+            DiagnosticsLogger.shared.log("LLM", "Local GGUF error: \(error.localizedDescription)")
+            entries.append(TerminalEntry(
+                kind: .error,
+                title: "Local AI Error",
+                body: error.localizedDescription
             ))
             isBusy = false
         }
@@ -447,24 +467,24 @@ final class TVPilotController: ObservableObject {
 
     private func runOnlineAI(prompt: String) async {
         isBusy = true
-        let ctx = "\(connectedDevice?.name ?? "Android TV (not connected)") (\(connectedDevice?.androidVersion ?? "Android"))"
+        let ctx = deviceContextString()
 
         let thinking = TerminalEntry(
             kind: .system,
             title: "Gemini AI",
-            body: "Connecting to best available model…",
-            badge: "Thinking",
+            body: "Thinking…",
+            badge: "Online",
             isRunning: true
         )
         entries.append(thinking)
         let thinkingID = thinking.id
 
         do {
-            let aiRes = try await gemini.generateADBCommand(
+            let aiRes = try await gemini.generateResponse(
                 prompt: prompt,
                 apiKey: geminiAPIKey,
                 deviceContext: ctx,
-                handshakeHistory: handshakeHistory,
+                history: chatHistory,
                 models: availableModels,
                 onStatus: { [weak self] msg in
                     Task { @MainActor [weak self] in
@@ -474,55 +494,34 @@ final class TVPilotController: ObservableObject {
                 }
             )
             entries.removeAll { $0.id == thinkingID }
+
             if !aiRes.handoverLog.isEmpty {
                 entries.append(TerminalEntry(
                     kind: .handover,
-                    title: "Model Handover · Data Handshake Synced",
+                    title: "Model Handover",
                     body: aiRes.handoverLog.joined(separator: "\n"),
-                    badge: "Handover"
+                    badge: "Synced"
                 ))
             }
 
-            if let reply = aiRes.reply, !reply.isEmpty {
-                entries.append(TerminalEntry(
-                    kind: .aiReply,
-                    title: aiRes.summary,
-                    body: reply,
-                    badge: aiRes.modelUsed
-                ))
-            }
+            appendChatTurn(user: prompt, assistant: aiRes.reply, command: aiRes.command)
 
-            if let cmd = aiRes.command, !cmd.isEmpty {
-                if handsFreeMode {
-                    entries.append(TerminalEntry(
-                        kind: .aiCommand,
-                        title: aiRes.summary,
-                        body: cmd,
-                        badge: aiRes.modelUsed
-                    ))
-                    await runADBCommand(cmd, userPrompt: prompt)
-                } else {
-                    entries.append(TerminalEntry(
-                        kind: .aiCommand,
-                        title: aiRes.summary,
-                        body: cmd,
-                        badge: aiRes.modelUsed,
-                        pendingCommand: cmd,
-                        originalPrompt: prompt
-                    ))
-                    isBusy = false
-                }
-            } else {
-                isBusy = false
-            }
+            await presentAssistantResponse(
+                title: "TVPilot",
+                reply: aiRes.reply,
+                badge: aiRes.modelUsed,
+                command: aiRes.command,
+                risk: aiRes.risk,
+                originalPrompt: prompt
+            )
         } catch {
             entries.removeAll { $0.id == thinkingID }
             if aiMode == .hybrid {
                 entries.append(TerminalEntry(
                     kind: .handover,
-                    title: "Online Unavailable · Switching to Local AI",
+                    title: "Switching to Local Metal AI",
                     body: error.localizedDescription,
-                    badge: "Fallback"
+                    badge: "Offline"
                 ))
                 await runOfflineAI(prompt: prompt)
             } else {
@@ -539,41 +538,91 @@ final class TVPilotController: ObservableObject {
         }
     }
 
-    private func runADBCommand(_ command: String, userPrompt: String) async {
+    private func presentAssistantResponse(
+        title: String,
+        reply: String,
+        badge: String,
+        command: String?,
+        risk: CommandRisk,
+        originalPrompt: String
+    ) async {
+        let shouldAutoRun = (command != nil) && handsFreeMode && (risk != .dangerous)
+        let needsConfirm = (command != nil) && !shouldAutoRun
+
+        let entry = TerminalEntry(
+            kind: .assistant,
+            title: title,
+            body: reply,
+            badge: badge,
+            command: command,
+            isRunningCommand: shouldAutoRun,
+            awaitingConfirmation: needsConfirm,
+            commandRisk: risk,
+            originalPrompt: originalPrompt
+        )
+        entries.append(entry)
+
+        if shouldAutoRun, let cmd = command {
+            await runEmbeddedADBCommand(entryID: entry.id, command: cmd, userPrompt: originalPrompt)
+        } else {
+            isBusy = false
+        }
+    }
+
+    private func runEmbeddedADBCommand(entryID: UUID, command: String, userPrompt: String) async {
         guard connectedDevice != nil || lastDevice != nil else {
-            entries.append(TerminalEntry(kind: .error, title: "No TV Connected", body: "Connect to your Android TV first."))
+            if let idx = entries.firstIndex(where: { $0.id == entryID }) {
+                entries[idx].isRunningCommand = false
+                entries[idx].commandOutput = "No TV connected. Tap Connect TV at the top first."
+            }
             isBusy = false
             return
         }
+
         isBusy = true
-        let outputEntry = TerminalEntry(kind: .output, title: "$ \(command)", body: "", isRunning: true)
-        entries.append(outputEntry)
-        let entryID = outputEntry.id
+        if let idx = entries.firstIndex(where: { $0.id == entryID }) {
+            entries[idx].commandOutput = ""
+            entries[idx].isRunningCommand = true
+        }
 
         do {
             let finalOutput = try await executeShellWithAutoReconnect(command) { [weak self] chunk in
                 Task { @MainActor [weak self] in
                     guard let self = self, let idx = self.entries.firstIndex(where: { $0.id == entryID }) else { return }
-                    self.entries[idx].body += chunk
+                    self.entries[idx].commandOutput = (self.entries[idx].commandOutput ?? "") + chunk
                 }
             }
             if let idx = entries.firstIndex(where: { $0.id == entryID }) {
                 let trimmed = finalOutput.trimmingCharacters(in: .whitespacesAndNewlines)
-                entries[idx].body = trimmed.isEmpty ? "Done (no output)" : trimmed
-                entries[idx].isRunning = false
-                handshakeHistory.append(HandshakeTurn(
-                    prompt: userPrompt,
-                    command: command,
-                    resultSnippet: String((trimmed.isEmpty ? "OK" : trimmed).prefix(140))
-                ))
-                if handshakeHistory.count > 10 { handshakeHistory.removeFirst() }
+                entries[idx].commandOutput = trimmed.isEmpty ? "Done (no output)" : trimmed
+                entries[idx].isRunningCommand = false
             }
         } catch {
             if let idx = entries.firstIndex(where: { $0.id == entryID }) {
-                entries[idx] = TerminalEntry(kind: .error, title: "ADB Error", body: error.localizedDescription)
+                entries[idx].commandOutput = "ADB Error: \(error.localizedDescription)"
+                entries[idx].isRunningCommand = false
             }
         }
         isBusy = false
+    }
+
+    private func deviceContextString() -> String {
+        if let dev = connectedDevice {
+            return "\(dev.name) (\(dev.androidVersion ?? "Android TV"), \(dev.host))"
+        }
+        if let last = lastDevice {
+            return "\(last.name) (last connected, \(last.host))"
+        }
+        return "Android TV (not connected)"
+    }
+
+    private func appendChatTurn(user: String, assistant: String, command: String?) {
+        chatHistory.append(ChatTurn(role: "user", text: user))
+        let assistantText = command.map { "\(assistant)\n<adb>\($0)</adb>" } ?? assistant
+        chatHistory.append(ChatTurn(role: "assistant", text: assistantText))
+        if chatHistory.count > 12 {
+            chatHistory.removeFirst(chatHistory.count - 12)
+        }
     }
 
     private func saveRecent(_ device: TVDevice) {

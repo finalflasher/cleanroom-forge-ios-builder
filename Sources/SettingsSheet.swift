@@ -199,7 +199,7 @@ struct SettingsSheet: View {
                     Text("Hands-Free Mode")
                         .font(.system(size: 14 * txtS, weight: .medium, design: .rounded))
                         .foregroundStyle(.white)
-                    Text("Auto-execute AI commands without confirmation")
+                    Text("Auto-runs safe/tweak commands (dangerous ones always ask)")
                         .font(.system(size: 11.5 * txtS, design: .rounded))
                         .foregroundStyle(.white.opacity(0.55))
                 }
@@ -266,7 +266,7 @@ struct SettingsSheet: View {
     private var offlineModelsCard: some View {
         glassSection(
             title: "OFFLINE MODELS · 8-STREAM HIGH-SPEED",
-            footer: "8-stream background downloads continue when minimized or locked, with live progress on Dynamic Island & Lock Screen."
+            footer: "On-device 3B–4B Metal GPU models. 8-stream downloads continue in background with Dynamic Island & Lock Screen Live Activity."
         ) {
             ForEach(Array(OfflineModelCatalog.all.enumerated()), id: \.element.id) { idx, spec in
                 if idx > 0 { glassDivider }
@@ -452,7 +452,7 @@ struct SettingsSheet: View {
                     .font(.system(size: 14 * txtS, weight: .medium, design: .rounded))
                     .foregroundStyle(.white)
                 Spacer()
-                Text("TVPilot 1.5.0 (9)")
+                Text("TVPilot 2.0.0 (10)")
                     .font(.system(size: 13 * txtS, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.6))
             }

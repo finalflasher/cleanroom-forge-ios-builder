@@ -12,8 +12,19 @@ struct ContentView: View {
     @State private var expandedEntries: Set<UUID> = []
     @FocusState private var inputFocused: Bool
 
+    private let starterPrompts: [(label: String, icon: String, prompt: String)] = [
+        ("What can you do?", "sparkles", "What deep tweaks and features can you do on my Android TV?"),
+        ("Check TV health", "cpu", "Check my TV RAM, free storage, and animation scale"),
+        ("Make TV faster", "hare", "Make my TV animations faster at 0.5x"),
+        ("List user apps", "square.grid.2x2", "List all user-installed apps on my TV")
+    ]
+
     private var isRawMode: Bool {
         inputText.trimmingCharacters(in: .whitespaces).hasPrefix("!")
+    }
+
+    private var showStarterChips: Bool {
+        !controller.isBusy && !controller.entries.contains(where: { $0.kind == .userAI || $0.kind == .userRaw })
     }
 
     private var uiS: CGFloat { CGFloat(controller.uiScale) }
@@ -21,7 +32,6 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            // Subtle Apple-native obsidian glass backdrop with gentle connected ambient depth
             LinearGradient(
                 colors: [
                     Color(red: 0.045, green: 0.048, blue: 0.06),
@@ -44,7 +54,10 @@ struct ContentView: View {
                         quickActionsStrip
                             .transition(.move(edge: .top).combined(with: .opacity))
                     }
-                    terminalFeed
+                    chatFeed
+                    if showStarterChips {
+                        starterSuggestionsStrip
+                    }
                     floatingGlassInputBar
                 case .remote:
                     RemoteDeckView(controller: controller)
@@ -180,12 +193,34 @@ struct ContentView: View {
         }
     }
 
-    private var terminalFeed: some View {
+    private var starterSuggestionsStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8 * uiS) {
+                ForEach(starterPrompts, id: \.label) { item in
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        Task { await controller.submit(input: item.prompt) }
+                    } label: {
+                        Label(item.label, systemImage: item.icon)
+                            .font(.system(size: 12 * txtS, weight: .medium, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.88))
+                            .padding(.horizontal, 12 * uiS)
+                            .padding(.vertical, 7 * uiS)
+                            .background(liquidGlassCapsule)
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+        }
+    }
+
+    private var chatFeed: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10 * uiS) {
+                LazyVStack(alignment: .leading, spacing: 11 * uiS) {
                     ForEach(controller.entries) { entry in
-                        glassCard(entry)
+                        chatRow(entry)
                             .id(entry.id)
                     }
                 }
@@ -204,23 +239,59 @@ struct ContentView: View {
     }
 
     @ViewBuilder
-    private func glassCard(_ entry: TerminalEntry) -> some View {
-        let isMono = (entry.kind == .output || entry.kind == .aiCommand || entry.kind == .userRaw || entry.kind == .handover)
-        let lines = entry.body.split(separator: "\n", omittingEmptySubsequences: false)
-        let isCollapsible = entry.kind == .output && !entry.isRunning && (lines.count > 7 || entry.body.count > 420)
-        let isExpanded = expandedEntries.contains(entry.id)
-        let displayedBody: String = {
-            if isCollapsible && !isExpanded {
-                return lines.prefix(5).joined(separator: "\n") + "\n…"
-            }
-            return entry.body
-        }()
+    private func chatRow(_ entry: TerminalEntry) -> some View {
+        if entry.kind == .userAI {
+            userBubble(entry)
+        } else {
+            assistantOrSystemCard(entry)
+        }
+    }
 
-        VStack(alignment: .leading, spacing: 6 * uiS) {
+    private func userBubble(_ entry: TerminalEntry) -> some View {
+        HStack {
+            Spacer(minLength: 48 * uiS)
+            VStack(alignment: .trailing, spacing: 4 * uiS) {
+                Text(entry.body)
+                    .font(.system(size: 14.5 * txtS, design: .rounded))
+                    .foregroundStyle(.white)
+                    .textSelection(.enabled)
+            }
+            .padding(.horizontal, 14 * uiS)
+            .padding(.vertical, 10 * uiS)
+            .background(
+                RoundedRectangle(cornerRadius: 18 * uiS, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18 * uiS, style: .continuous)
+                            .fill(Color.white.opacity(0.10))
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 18 * uiS, style: .continuous)
+                    .stroke(Color.white.opacity(0.22), lineWidth: 0.75)
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func assistantOrSystemCard(_ entry: TerminalEntry) -> some View {
+        let isMonoBody = (entry.kind == .handover)
+
+        VStack(alignment: .leading, spacing: 8 * uiS) {
             HStack(spacing: 8) {
+                if entry.kind == .assistant {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 11 * uiS, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.7))
+                } else if entry.kind == .userRaw {
+                    Image(systemName: "terminal")
+                        .font(.system(size: 11 * uiS, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.7))
+                }
+
                 Text(entry.title)
-                    .font(.system(size: 12 * txtS, weight: .semibold, design: entry.kind == .output ? .monospaced : .rounded))
-                    .foregroundStyle(entry.kind == .error ? Color.red.opacity(0.9) : .white.opacity(0.65))
+                    .font(.system(size: 12 * txtS, weight: .semibold, design: .rounded))
+                    .foregroundStyle(entry.kind == .error ? Color.red.opacity(0.92) : .white.opacity(0.72))
                     .lineLimit(1)
 
                 if let badge = entry.badge {
@@ -229,7 +300,7 @@ struct ContentView: View {
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
                         .background(Color.white.opacity(0.08))
-                        .foregroundStyle(.white.opacity(0.75))
+                        .foregroundStyle(.white.opacity(0.72))
                         .clipShape(Capsule())
                 }
 
@@ -249,48 +320,16 @@ struct ContentView: View {
                 }
             }
 
-            if !displayedBody.isEmpty {
-                Text(displayedBody)
-                    .font(.system(size: (isMono ? 12.5 : 14.5) * txtS, design: isMono ? .monospaced : .rounded))
-                    .foregroundStyle(entry.kind == .error ? Color.red.opacity(0.92) : .white.opacity(0.92))
+            if !entry.body.isEmpty {
+                Text(entry.body)
+                    .font(.system(size: (isMonoBody ? 12 : 14.5) * txtS, design: isMonoBody ? .monospaced : .rounded))
+                    .foregroundStyle(entry.kind == .error ? Color.red.opacity(0.92) : .white.opacity(0.94))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            if isCollapsible {
-                Button {
-                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                        if isExpanded {
-                            expandedEntries.remove(entry.id)
-                        } else {
-                            expandedEntries.insert(entry.id)
-                        }
-                    }
-                } label: {
-                    Text(isExpanded ? "Collapse" : "Show all \(lines.count) lines")
-                        .font(.system(size: 11 * txtS, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.75))
-                        .padding(.horizontal, 10 * uiS)
-                        .padding(.vertical, 4 * uiS)
-                        .background(Capsule().fill(Color.white.opacity(0.10)))
-                }
-                .padding(.top, 2)
-            }
-
-            if entry.pendingCommand != nil {
-                Button {
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    Task { await controller.approvePendingCommand(entryID: entry.id) }
-                } label: {
-                    Label("Run Command", systemImage: "play.fill")
-                        .font(.system(size: 12 * txtS, weight: .semibold, design: .rounded))
-                        .padding(.horizontal, 14 * uiS)
-                        .padding(.vertical, 7 * uiS)
-                        .background(Color.white)
-                        .foregroundStyle(.black)
-                        .clipShape(Capsule())
-                }
-                .padding(.top, 4)
+            if let cmd = entry.command, !cmd.isEmpty {
+                embeddedCommandBlock(entry: entry, command: cmd)
             }
 
             if entry.kind == .offlineSuggestion, let orig = entry.originalPrompt {
@@ -319,13 +358,13 @@ struct ContentView: View {
                             .clipShape(Capsule())
                     }
                 }
-                .padding(.top, 4)
+                .padding(.top, 2)
             }
         }
         .padding(14 * uiS)
         .background(
             RoundedRectangle(cornerRadius: 18 * uiS, style: .continuous)
-                .fill(entry.kind == .output ? AnyShapeStyle(Color.black.opacity(0.45)) : AnyShapeStyle(.ultraThinMaterial))
+                .fill(.ultraThinMaterial)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 18 * uiS, style: .continuous)
@@ -338,6 +377,133 @@ struct ContentView: View {
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ),
+                    lineWidth: 0.75
+                )
+        )
+    }
+
+    @ViewBuilder
+    private func embeddedCommandBlock(entry: TerminalEntry, command: String) -> some View {
+        let output = entry.commandOutput ?? ""
+        let lines = output.split(separator: "\n", omittingEmptySubsequences: false)
+        let isCollapsible = !entry.isRunningCommand && (lines.count > 6 || output.count > 380)
+        let isExpanded = expandedEntries.contains(entry.id)
+        let displayedOutput: String = {
+            if isCollapsible && !isExpanded {
+                return lines.prefix(5).joined(separator: "\n") + "\n…"
+            }
+            return output
+        }()
+
+        VStack(alignment: .leading, spacing: 8 * uiS) {
+            HStack(alignment: .top, spacing: 6) {
+                Text("$ \(command)")
+                    .font(.system(size: 12 * txtS, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                if entry.commandRisk == .dangerous {
+                    Text("Caution")
+                        .font(.system(size: 9.5 * txtS, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.orange.opacity(0.16)))
+                }
+            }
+
+            if entry.awaitingConfirmation {
+                HStack(spacing: 8 * uiS) {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        Task { await controller.approvePendingCommand(entryID: entry.id) }
+                    } label: {
+                        Label("Run on TV", systemImage: "play.fill")
+                            .font(.system(size: 12 * txtS, weight: .semibold, design: .rounded))
+                            .padding(.horizontal, 14 * uiS)
+                            .padding(.vertical, 7 * uiS)
+                            .background(Color.white)
+                            .foregroundStyle(.black)
+                            .clipShape(Capsule())
+                    }
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        controller.dismissPendingCommand(entryID: entry.id)
+                    } label: {
+                        Text("Dismiss")
+                            .font(.system(size: 12 * txtS, weight: .medium, design: .rounded))
+                            .padding(.horizontal, 13 * uiS)
+                            .padding(.vertical, 7 * uiS)
+                            .background(Color.white.opacity(0.10))
+                            .foregroundStyle(.white.opacity(0.8))
+                            .clipShape(Capsule())
+                    }
+                }
+            }
+
+            if entry.isRunningCommand {
+                HStack(spacing: 8) {
+                    ProgressView().scaleEffect(0.7).tint(.white)
+                    Text("Running on TV…")
+                        .font(.system(size: 11.5 * txtS, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.6))
+                }
+            }
+
+            if !displayedOutput.isEmpty {
+                Rectangle()
+                    .fill(Color.white.opacity(0.08))
+                    .frame(height: 0.6)
+
+                HStack(alignment: .top, spacing: 6) {
+                    Text(displayedOutput)
+                        .font(.system(size: 11.5 * txtS, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.82))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if !entry.isRunningCommand {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            UIPasteboard.general.string = output
+                        } label: {
+                            Image(systemName: "doc.on.doc")
+                                .font(.system(size: 10.5 * uiS))
+                                .foregroundStyle(.white.opacity(0.4))
+                        }
+                    }
+                }
+
+                if isCollapsible {
+                    Button {
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                            if isExpanded {
+                                expandedEntries.remove(entry.id)
+                            } else {
+                                expandedEntries.insert(entry.id)
+                            }
+                        }
+                    } label: {
+                        Text(isExpanded ? "Collapse" : "Show all \(lines.count) lines")
+                            .font(.system(size: 11 * txtS, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.75))
+                            .padding(.horizontal, 10 * uiS)
+                            .padding(.vertical, 4 * uiS)
+                            .background(Capsule().fill(Color.white.opacity(0.10)))
+                    }
+                }
+            }
+        }
+        .padding(11 * uiS)
+        .background(
+            RoundedRectangle(cornerRadius: 13 * uiS, style: .continuous)
+                .fill(Color.black.opacity(0.38))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 13 * uiS, style: .continuous)
+                .stroke(
+                    entry.commandRisk == .dangerous ? Color.orange.opacity(0.30) : Color.white.opacity(0.10),
                     lineWidth: 0.75
                 )
         )
@@ -422,9 +588,10 @@ struct ContentView: View {
     private var modeSubtitle: String {
         if isRawMode { return "Raw ADB Shell" }
         let modeName = controller.aiMode.displayLabel
-        let autoTag = controller.handsFreeMode ? "Hands-Free" : "Preview"
+        let autoTag = controller.handsFreeMode ? "Hands-Free" : "Confirm"
         if controller.aiMode == .offlineOnly {
-            return "\(modeName) · \(controller.downloader.activeOfflineModelID.isEmpty ? "Rule Engine" : controller.downloader.activeOfflineModelID) · \(autoTag)"
+            let localName = controller.downloader.activeOfflineModelID.isEmpty ? "No Local Model" : controller.downloader.activeOfflineModelID
+            return "\(modeName) · \(localName) · \(autoTag)"
         }
         return "\(modeName) · \(controller.availableModels.first ?? "Auto") · \(autoTag)"
     }

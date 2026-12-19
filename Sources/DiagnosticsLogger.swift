@@ -172,6 +172,13 @@ final class DiagnosticsLogger: @unchecked Sendable {
             if !bodyPreview.isEmpty {
                 out.append("  \(bodyPreview.replacingOccurrences(of: "\n", with: "\n  "))")
             }
+            if let cmd = e.command, !cmd.isEmpty {
+                out.append("  $ \(cmd) [risk=\(e.commandRisk.rawValue), confirm=\(e.awaitingConfirmation)]")
+            }
+            if let cmdOut = e.commandOutput, !cmdOut.isEmpty {
+                let outPreview = cmdOut.count > 1200 ? String(cmdOut.prefix(1200)) + "…(truncated)" : cmdOut
+                out.append("  > \(outPreview.replacingOccurrences(of: "\n", with: "\n  > "))")
+            }
         }
 
         out.append("=== End TVPilot Diagnostics Log ===")
