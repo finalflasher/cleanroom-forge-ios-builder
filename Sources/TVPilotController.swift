@@ -202,14 +202,73 @@ final class TVPilotController: ObservableObject {
     }
 
     func runOfflineAI(prompt: String) async {
+        isBusy = true
+        let ctx = "\(connectedDevice?.name ?? "Android TV") (\(connectedDevice?.androidVersion ?? "Android"))"
+
+        // Use real downloaded GGUF model via on-device Metal llama.cpp if available
+        if let spec = OfflineModelCatalog.all.first(where: { $0.id == downloader.activeOfflineModelID })
+            ?? OfflineModelCatalog.all.first(where: { downloader.downloadedIDs.contains($0.id) }) {
+            let modelURL = downloader.fileURL(for: spec)
+            if FileManager.default.fileExists(atPath: modelURL.path) {
+                let statusEntry = TerminalEntry(
+                    kind: .system,
+                    title: "Local Metal AI · \(spec.name)",
+                    body: "Preparing on-device GGUF model…",
+                    badge: "Metal GPU",
+                    isRunning: true
+                )
+                entries.append(statusEntry)
+                let statusID = statusEntry.id
+
+                do {
+                    let llmRes = try await LocalLLMEngine.shared.generateADBCommand(
+                        modelURL: modelURL,
+                        userPrompt: prompt,
+                        deviceContext: ctx,
+                        onStatus: { [weak self] msg in
+                            Task { @MainActor [weak self] in
+                                guard let self = self, let i = self.entries.firstIndex(where: { $0.id == statusID }) else { return }
+                                self.entries[i].body = msg
+                            }
+                        }
+                    )
+                    entries.removeAll { $0.id == statusID }
+                    let speedTag = String(format: "%@ · %.0f tok/s", spec.id, llmRes.tokensPerSecond)
+                    if handsFreeMode {
+                        entries.append(TerminalEntry(
+                            kind: .aiCommand,
+                            title: llmRes.summary,
+                            body: llmRes.command,
+                            badge: speedTag
+                        ))
+                        await runADBCommand(llmRes.command, userPrompt: prompt)
+                    } else {
+                        entries.append(TerminalEntry(
+                            kind: .aiCommand,
+                            title: llmRes.summary,
+                            body: llmRes.command,
+                            badge: speedTag,
+                            pendingCommand: llmRes.command,
+                            originalPrompt: prompt
+                        ))
+                        isBusy = false
+                    }
+                    return
+                } catch {
+                    entries.removeAll { $0.id == statusID }
+                    DiagnosticsLogger.shared.log("LLM", "Local GGUF fallback to Rule Engine: \(error.localizedDescription)")
+                }
+            }
+        }
+
+        // Instant Rule Engine fallback when no GGUF is downloaded or if local JSON parse failed
         let offline = GeminiAIService.offlineFallbackCommand(for: prompt)
-        let activeTag = downloader.activeOfflineModelID.isEmpty ? "Offline Engine" : downloader.activeOfflineModelID
         if handsFreeMode {
             entries.append(TerminalEntry(
                 kind: .aiCommand,
                 title: offline.summary,
                 body: offline.command,
-                badge: activeTag
+                badge: "Rule Engine"
             ))
             await runADBCommand(offline.command, userPrompt: prompt)
         } else {
@@ -217,10 +276,11 @@ final class TVPilotController: ObservableObject {
                 kind: .aiCommand,
                 title: offline.summary,
                 body: offline.command,
-                badge: activeTag,
+                badge: "Rule Engine",
                 pendingCommand: offline.command,
                 originalPrompt: prompt
             ))
+            isBusy = false
         }
     }
 
@@ -231,14 +291,32 @@ final class TVPilotController: ObservableObject {
         }
         isBusy = true
         let ctx = "\(connectedDevice?.name ?? "Android TV") (\(connectedDevice?.androidVersion ?? "Android"))"
+
+        let thinking = TerminalEntry(
+            kind: .system,
+            title: "Gemini AI",
+            body: "Connecting to best available model…",
+            badge: "Thinking",
+            isRunning: true
+        )
+        entries.append(thinking)
+        let thinkingID = thinking.id
+
         do {
             let aiRes = try await gemini.generateADBCommand(
                 prompt: prompt,
                 apiKey: geminiAPIKey,
                 deviceContext: ctx,
                 handshakeHistory: handshakeHistory,
-                models: availableModels
+                models: availableModels,
+                onStatus: { [weak self] msg in
+                    Task { @MainActor [weak self] in
+                        guard let self = self, let i = self.entries.firstIndex(where: { $0.id == thinkingID }) else { return }
+                        self.entries[i].body = msg
+                    }
+                }
             )
+            entries.removeAll { $0.id == thinkingID }
             if !aiRes.handoverLog.isEmpty {
                 entries.append(TerminalEntry(
                     kind: .handover,
@@ -267,10 +345,11 @@ final class TVPilotController: ObservableObject {
                 isBusy = false
             }
         } catch {
+            entries.removeAll { $0.id == thinkingID }
             if aiMode == .hybrid {
                 entries.append(TerminalEntry(
                     kind: .handover,
-                    title: "Online Unavailable · Switching to Offline",
+                    title: "Online Unavailable · Switching to Local AI",
                     body: error.localizedDescription,
                     badge: "Fallback"
                 ))
@@ -279,8 +358,8 @@ final class TVPilotController: ObservableObject {
                 entries.append(TerminalEntry(kind: .error, title: "Online AI Unavailable", body: error.localizedDescription))
                 entries.append(TerminalEntry(
                     kind: .offlineSuggestion,
-                    title: "Use Offline Mode?",
-                    body: "No online model responded. Switch to Offline AI to run locally without internet.",
+                    title: "Use Local Offline AI?",
+                    body: "No online model responded. Switch to Local AI to run directly on your iPhone.",
                     badge: "Offline",
                     originalPrompt: prompt
                 ))

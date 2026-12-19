@@ -452,7 +452,7 @@ struct SettingsSheet: View {
                     .font(.system(size: 14 * txtS, weight: .medium, design: .rounded))
                     .foregroundStyle(.white)
                 Spacer()
-                Text("TVPilot 1.3.2 (7)")
+                Text("TVPilot 1.4.0 (8)")
                     .font(.system(size: 13 * txtS, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.6))
             }

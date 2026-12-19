@@ -18,12 +18,30 @@ jobs:
       - name: Install xcodegen
         run: brew install xcodegen
 
+      - name: Fetch Official llama.cpp Metal XCFramework (b13415)
+        run: |
+          mkdir -p Frameworks
+          curl -sL "https://github.com/ggml-org/llama.cpp/releases/download/b13415/llama-b13415-xcframework.zip" -o /tmp/llama.zip
+          unzip -q /tmp/llama.zip -d /tmp/llama_extract
+          mv /tmp/llama_extract/build-apple/llama.xcframework Frameworks/llama.xcframework
+          ls -la Frameworks/llama.xcframework
+
       - name: Generate Xcode project
         run: xcodegen generate
 
       - name: Build unsigned ARM64 app
         run: |
-          xcodebuild             -project TVPilot.xcodeproj             -scheme TVPilot             -configuration Release             -sdk iphoneos             -arch arm64             CODE_SIGNING_ALLOWED=NO             CODE_SIGNING_REQUIRED=NO             CODE_SIGN_IDENTITY=""             BUILD_DIR="$PWD/build"             build
+          xcodebuild \
+            -project TVPilot.xcodeproj \
+            -scheme TVPilot \
+            -configuration Release \
+            -sdk iphoneos \
+            -arch arm64 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            BUILD_DIR="$PWD/build" \
+            build
 
       - name: Package TVPilot.ipa
         run: |
@@ -42,5 +60,7 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" TVPilot.ipa --clobber
           else
-            gh release create "$TAG" TVPilot.ipa               --title "TVPilot v${VERSION} (Build ${BUILD})"               --notes "Native SwiftUI iOS Wireless ADB & Gemini AI Auto-Push Android TV Controller (.ipa)."
+            gh release create "$TAG" TVPilot.ipa \
+              --title "TVPilot v${VERSION} (Build ${BUILD})" \
+              --notes "Native SwiftUI iOS Wireless ADB & On-Device Metal GGUF + Gemini AI Auto-Push Android TV Controller (.ipa)."
           fi

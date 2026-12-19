@@ -146,22 +146,7 @@ final class DiagnosticsLogger: @unchecked Sendable {
         if let tv = controller.connectedDevice {
             out.append("ConnectedTV: \(tv.name) @ \(tv.host):\(tv.port) | android=\(tv.androidVersion ?? "?")")
             // Live deep Android TV probe over ADB (fast, read-only)
-            let tvProbeCmd = """
-            echo "mfr=$(getprop ro.product.manufacturer)"
-            echo "brand=$(getprop ro.product.brand)"
-            echo "model=$(getprop ro.product.model)"
-            echo "device=$(getprop ro.product.device)"
-            echo "board=$(getprop ro.board.platform)"
-            echo "abi=$(getprop ro.product.cpu.abi)"
-            echo "android=$(getprop ro.build.version.release) sdk=$(getprop ro.build.version.sdk) sec=$(getprop ro.build.version.security_patch)"
-            echo "build=$(getprop ro.build.fingerprint)"
-            echo "display=$(wm size 2>/dev/null | tr '\\n' ' ') | $(wm density 2>/dev/null | tr '\\n' ' ')"
-            echo "anim=win:$(settings get global window_animation_scale 2>/dev/null) trans:$(settings get global transition_animation_scale 2>/dev/null) dur:$(settings get global animator_duration_scale 2>/dev/null)"
-            echo "mem=$(cat /proc/meminfo 2>/dev/null | head -n 3 | tr '\\n' ' ')"
-            echo "storage=$(df -h /data 2>/dev/null | tail -n 1)"
-            echo "uptime=$(uptime 2>/dev/null)"
-            echo "pkgs_user=$(pm list packages -3 2>/dev/null | wc -l) pkgs_sys=$(pm list packages -s 2>/dev/null | wc -l)"
-            """
+            let tvProbeCmd = "echo mfr=$(getprop ro.product.manufacturer) model=$(getprop ro.product.model) board=$(getprop ro.board.platform) abi=$(getprop ro.product.cpu.abi); echo android=$(getprop ro.build.version.release) sdk=$(getprop ro.build.version.sdk) patch=$(getprop ro.build.version.security_patch); wm size; wm density; head -n 3 /proc/meminfo; df -h /data | tail -n 1; uptime"
             if let probeOut = try? await controller.adb.executeShell(tvProbeCmd) {
                 let cleaned = probeOut.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !cleaned.isEmpty {
@@ -263,7 +248,8 @@ final class DiagnosticsLogger: @unchecked Sendable {
             let vals = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
             if vals?.isDirectory == true { continue }
             let size = vals?.fileSize ?? 0
-            let rel = fileURL.path.replacingOccurrences(of: dir.path + "/", with: "")
+            let base = dir.resolvingSymlinksInPath().path + "/"
+            let rel = fileURL.resolvingSymlinksInPath().path.replacingOccurrences(of: base, with: "")
             let mb = Double(size) / (1024 * 1024)
             lines.append(String(format: "%@ (%.2f MB / %d bytes)", rel, mb, size))
         }
