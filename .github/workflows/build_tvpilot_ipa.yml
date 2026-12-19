@@ -1,0 +1,46 @@
+name: Build TVPilot Unsigned IPA
+
+on:
+  push:
+    branches: [ tv-pilot-ios ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install xcodegen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build unsigned ARM64 app
+        run: |
+          xcodebuild             -project TVPilot.xcodeproj             -scheme TVPilot             -configuration Release             -sdk iphoneos             -arch arm64             CODE_SIGNING_ALLOWED=NO             CODE_SIGNING_REQUIRED=NO             CODE_SIGN_IDENTITY=""             BUILD_DIR="$PWD/build"             build
+
+      - name: Package TVPilot.ipa
+        run: |
+          mkdir -p Payload
+          cp -R build/Release-iphoneos/TVPilot.app Payload/
+          zip -qry TVPilot.ipa Payload
+          ls -lh TVPilot.ipa
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Info.plist)
+          BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" Info.plist)
+          TAG="tvpilot-v${VERSION}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" TVPilot.ipa --clobber
+          else
+            gh release create "$TAG" TVPilot.ipa               --title "TVPilot v${VERSION} (Build ${BUILD})"               --notes "Native SwiftUI iOS Wireless ADB & Gemini AI Auto-Push Android TV Controller (.ipa)."
+          fi
