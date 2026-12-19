@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "14.2.9",
+          "buildVersion": "68",
+          "date": "2026-12-19T06:05:01Z",
+          "localizedDescription": "Unlocked bundle adjustment focal convergence (0.75x\u20131.38x) so 4:3 UltraWide/Wide still photos hit their exact hardware focal length without clamping, and added valid-neighbor APAP propagation so blank ceilings and skies inherit smooth alignment from adjacent walls and horizons.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v14.2.9/SphereHDR.ipa",
+          "size": 4401578,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "14.2.8",
           "buildVersion": "67",
           "date": "2026-12-19T05:43:47Z",
@@ -554,6 +563,16 @@
     }
   ],
   "news": [
+    {
+      "title": "Orbis v14.2.9 \u2014 Unlocked True 4:3 Focal & Ceiling/Sky APAP Propagation",
+      "identifier": "orbis-v14-2-9",
+      "caption": "Unlocked true 4:3 photo focal convergence + smooth APAP propagation into blank ceilings and skies.",
+      "date": "2026-12-19T06:05:01Z",
+      "tintColor": "#545458",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v14.2.8 \u2014 12\u00b0 Gyro Guard & Instant Outlier Rotation Snap",
       "identifier": "orbis-v14-2-8",
