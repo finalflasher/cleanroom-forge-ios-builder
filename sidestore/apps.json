@@ -702,13 +702,22 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/fluxa-ios/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "tintColor": "#545458",
       "category": "photo-video",
-      "version": "1.6.0",
-      "versionDate": "2026-12-21T13:32:54Z",
-      "versionDescription": "v1.6.0 (Build 7): Fixed the 47% OOM Jetsam crash (~19MB/frame memory leak). Replaced lazy CIImage retention with two reusable ping-pong CVPixelBuffers, strict synchronous per-frame autoreleasepool draining, 512px Vision FaceProtect proxy, and CIContext.clearCaches() every 12 frames so RAM stays flat under ~600MB from 0% to 100%.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/fluxa-v1.6.0/Fluxa.ipa",
-      "size": 937405,
+      "version": "1.7.0",
+      "versionDate": "2026-12-21T15:11:49Z",
+      "versionDescription": "v1.7.0 (Build 8): Fixed milky white washout (fixed false HDR10 detection on 8-bit H.264 + eliminated double-HLG color transform with strict BT.709/sRGB propagation), removed Core ML double-downscale cap (up to 16 tiles + crisp UnsharpMask + lighter 16% FaceProtect), upgraded 60/120fps to a real GPU Metal Bidirectional Optical Flow compute shader, fixed Settings version display, and added full performance/quality/output-verification telemetry.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/fluxa-v1.7.0/Fluxa.ipa",
+      "size": 961177,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.7.0",
+          "buildVersion": "8",
+          "date": "2026-12-21T15:11:49Z",
+          "localizedDescription": "v1.7.0 (Build 8): Fixed milky white washout (fixed false HDR10 detection on 8-bit H.264 + eliminated double-HLG color transform with strict BT.709/sRGB propagation), removed Core ML double-downscale cap (up to 16 tiles + crisp UnsharpMask + lighter 16% FaceProtect), upgraded 60/120fps to a real GPU Metal Bidirectional Optical Flow compute shader, fixed Settings version display, and added full performance/quality/output-verification telemetry.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/fluxa-v1.7.0/Fluxa.ipa",
+          "size": 961177,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "1.6.0",
           "buildVersion": "7",
