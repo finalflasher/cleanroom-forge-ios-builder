@@ -391,6 +391,7 @@ final class FluxaController: ObservableObject {
             statusText: statusText,
             detailLabel: "Fluxa AI"
         )
-        Task { await act.end(.init(state: finalState, staleDate: nil), dismissalPolicy: .after(.now + 5)) }
+        let policy: ActivityUIDismissalPolicy = (statusText == "Cancelled" || statusText == "Failed") ? .immediate : .after(.now + 4)
+        Task { await act.end(.init(state: finalState, staleDate: nil), dismissalPolicy: policy) }
     }
 }

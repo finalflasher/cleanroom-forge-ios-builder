@@ -14,16 +14,7 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(
-                colors: [
-                    Color(red: 0.045, green: 0.048, blue: 0.062),
-                    Color(red: 0.065, green: 0.078, blue: 0.10),
-                    Color(red: 0.035, green: 0.038, blue: 0.05)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            .ignoresSafeArea()
+            AppleAmbientBackground()
 
             VStack(spacing: 0) {
                 topGlassBar
@@ -120,9 +111,9 @@ struct ContentView: View {
                     .background(liquidGlassCircle)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 8)
+        .padding(.horizontal, 20)
+        .padding(.top, 10)
+        .padding(.bottom, 10)
     }
 
     @ViewBuilder
@@ -173,7 +164,7 @@ struct ContentView: View {
 
     private var enhanceTabBody: some View {
         ScrollView {
-            VStack(spacing: 14 * uiS) {
+            VStack(spacing: 18 * uiS) {
                 // Video Picker / Preview Card
                 if controller.selectedVideoURL == nil {
                     emptyVideoPickerCard
@@ -201,8 +192,8 @@ struct ContentView: View {
                     .padding(.top, 4)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
         }
     }
 
@@ -378,9 +369,7 @@ struct ContentView: View {
                 }
             }
         }
-        .padding(14 * uiS)
-        .background(RoundedRectangle(cornerRadius: 18 * uiS, style: .continuous).fill(.ultraThinMaterial))
-        .overlay(RoundedRectangle(cornerRadius: 18 * uiS, style: .continuous).stroke(Color.white.opacity(0.16), lineWidth: 0.75))
+        .appleFrostedCard(cornerRadius: 22 * uiS, padding: 16 * uiS)
     }
 
     private var upscaleControlsCard: some View {
@@ -423,11 +412,11 @@ struct ContentView: View {
                 .tint(.white)
             }
 
+            AppleGlassDivider()
+
             preDownscaleRow
         }
-        .padding(14 * uiS)
-        .background(RoundedRectangle(cornerRadius: 18 * uiS, style: .continuous).fill(.ultraThinMaterial))
-        .overlay(RoundedRectangle(cornerRadius: 18 * uiS, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.75))
+        .appleFrostedCard(cornerRadius: 22 * uiS, padding: 16 * uiS)
     }
 
     private var preDownscaleRow: some View {
@@ -482,6 +471,8 @@ struct ContentView: View {
             .padding(4 * uiS)
             .background(Capsule().fill(Color.black.opacity(0.25)))
 
+            AppleGlassDivider()
+
             HStack(spacing: 8 * uiS) {
                 Text("Slow-Mo")
                     .font(.system(size: 13 * txtS, weight: .medium, design: .rounded))
@@ -500,6 +491,8 @@ struct ContentView: View {
                 }
             }
 
+            AppleGlassDivider()
+
             HStack {
                 Text("Flow Engine")
                     .font(.system(size: 13 * txtS, weight: .medium, design: .rounded))
@@ -516,9 +509,7 @@ struct ContentView: View {
                 .tint(.white)
             }
         }
-        .padding(14 * uiS)
-        .background(RoundedRectangle(cornerRadius: 18 * uiS, style: .continuous).fill(.ultraThinMaterial))
-        .overlay(RoundedRectangle(cornerRadius: 18 * uiS, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.75))
+        .appleFrostedCard(cornerRadius: 22 * uiS, padding: 16 * uiS)
     }
 
     private var qualityAndTrimCard: some View {
@@ -539,7 +530,9 @@ struct ContentView: View {
                         .foregroundStyle(.white.opacity(0.55))
                 }
             }
-            .tint(.white.opacity(0.85))
+            .tint(Color(red: 0.20, green: 0.78, blue: 0.35))
+
+            AppleGlassDivider()
 
             Toggle(isOn: $controller.settings.preserveHDR) {
                 VStack(alignment: .leading, spacing: 1) {
@@ -551,9 +544,11 @@ struct ContentView: View {
                         .foregroundStyle(.white.opacity(0.55))
                 }
             }
-            .tint(.white.opacity(0.85))
+            .tint(Color(red: 0.20, green: 0.78, blue: 0.35))
 
-            VStack(alignment: .leading, spacing: 4) {
+            AppleGlassDivider()
+
+            VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text("Denoise")
                         .font(.system(size: 12.5 * txtS, design: .rounded))
@@ -595,6 +590,8 @@ struct ContentView: View {
                 }
             }
 
+            AppleGlassDivider()
+
             HStack {
                 Text("Codec")
                     .font(.system(size: 13 * txtS, weight: .medium, design: .rounded))
@@ -613,9 +610,7 @@ struct ContentView: View {
                 }
             }
         }
-        .padding(14 * uiS)
-        .background(RoundedRectangle(cornerRadius: 18 * uiS, style: .continuous).fill(.ultraThinMaterial))
-        .overlay(RoundedRectangle(cornerRadius: 18 * uiS, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.75))
+        .appleFrostedCard(cornerRadius: 22 * uiS, padding: 16 * uiS)
     }
 
     // MARK: - Floating Tab Bar & Glass Helpers

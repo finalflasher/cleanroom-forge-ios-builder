@@ -28,7 +28,7 @@ struct ModelsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 14 * uiS) {
+            VStack(spacing: 18 * uiS) {
                 headerCard
                 builtInEnginesStrip
                 ForEach(displayedCategories) { category in
@@ -38,8 +38,8 @@ struct ModelsView: View {
                     }
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
         }
     }
 
@@ -62,9 +62,7 @@ struct ModelsView: View {
             }
             categoryFilterStrip
         }
-        .padding(14 * uiS)
-        .background(RoundedRectangle(cornerRadius: 20 * uiS, style: .continuous).fill(.ultraThinMaterial))
-        .overlay(RoundedRectangle(cornerRadius: 20 * uiS, style: .continuous).stroke(Color.white.opacity(0.16), lineWidth: 0.75))
+        .appleFrostedCard(cornerRadius: 22 * uiS, padding: 16 * uiS)
     }
 
     @ViewBuilder
@@ -146,9 +144,7 @@ struct ModelsView: View {
             }
             Spacer()
         }
-        .padding(12 * uiS)
-        .background(RoundedRectangle(cornerRadius: 16 * uiS, style: .continuous).fill(.ultraThinMaterial))
-        .overlay(RoundedRectangle(cornerRadius: 16 * uiS, style: .continuous).stroke(Color.white.opacity(0.13), lineWidth: 0.75))
+        .appleFrostedCard(cornerRadius: 18 * uiS, padding: 14 * uiS)
     }
 
     // MARK: - Grouped Quality-Sorted Section
@@ -212,12 +208,7 @@ struct ModelsView: View {
                     .foregroundStyle(.red.opacity(0.9))
             }
         }
-        .padding(14 * uiS)
-        .background(RoundedRectangle(cornerRadius: 18 * uiS, style: .continuous).fill(.ultraThinMaterial))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18 * uiS, style: .continuous)
-                .stroke(hasUpdate ? Color.orange.opacity(0.45) : (rankInCategory == 1 ? Color.white.opacity(0.26) : Color.white.opacity(0.13)), lineWidth: 0.75)
-        )
+        .appleFrostedCard(cornerRadius: 20 * uiS, padding: 16 * uiS, highlightBorder: hasUpdate ? .orange.opacity(0.6) : (rankInCategory == 1 ? Color.white.opacity(0.32) : nil))
     }
 
     @ViewBuilder

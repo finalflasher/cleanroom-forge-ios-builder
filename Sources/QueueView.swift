@@ -33,7 +33,7 @@ struct QueueView: View {
                     }
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 20)
             .padding(.vertical, 8)
         }
         .sheet(item: $compareJob) { job in

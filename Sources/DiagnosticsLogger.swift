@@ -25,6 +25,7 @@ struct RenderTelemetrySnapshot: Sendable {
     var startBatteryPct: Int = -1
     var endBatteryPct: Int = -1
     var peakFootprintMB: Double = 0
+    var lastPhase: String = "idle"
     var outcome: String = "In Progress"
 }
 
@@ -136,7 +137,7 @@ final class DiagnosticsLogger: @unchecked Sendable {
 
         if let rt = snapshotTelemetry() {
             out.append("--- Last Render Deep Telemetry ---")
-            out.append("Source: \(rt.sourceSummary) -> Output: \(rt.outputSummary) | Outcome: \(rt.outcome)")
+            out.append("Source: \(rt.sourceSummary) -> Output: \(rt.outputSummary) | Outcome: \(rt.outcome) | LastPhase: \(rt.lastPhase)")
             out.append(String(format: "Engine: %@ | PreDownscale=%.2fx | Tiles/frame=%d | Frames: %d in -> %d out | SceneCuts=%d",
                               rt.upscalerName, rt.preDownscaleFactor, rt.tilesPerFrame, rt.framesProcessed, rt.framesWritten, rt.sceneCutsSkipped))
             out.append(String(format: "Avg ms/frame: total=%.1fms (upscale=%.1fms, face=%.1fms, interp=%.1fms, encode=%.1fms) | AvgFPS=%.2f | Elapsed=%.1fs",

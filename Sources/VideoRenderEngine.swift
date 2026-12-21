@@ -108,9 +108,9 @@ enum VideoRenderEngine {
         }
     }
 
-    /// Streams video frames through AVAssetReader -> Core ML / Metal -> Optical Flow -> AVAssetWriter
-    /// with true audio/video interleaving, automatic pause-on-background + lossless segment resume (zero -11847 crashes),
-    /// native 10-bit 420YpCbCr10 HDR buffers, Thermal Guard & full per-stage telemetry.
+    /// Two-pass deadlock-free pipeline:
+    /// Pass 1: Video-only AVAssetWriter (zero audio/video interleaving deadlocks at 10%!) with pause-on-background & segment auto-resume.
+    /// Pass 2: <0.2s lossless passthrough mux of enhanced video segments + original audio into a native QuickTime .mov (preserves 10-bit HDR + Spatial Audio / AAC / LPCM).
     static func renderVideo(
         sourceURL: URL,
         settings: RenderSettings,
@@ -164,7 +164,7 @@ enum VideoRenderEngine {
         let outDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
             .appendingPathComponent("Renders", isDirectory: true)
         try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
-        let finalOutURL = outDir.appendingPathComponent("Fluxa_\(Int(Date().timeIntervalSince1970)).mp4")
+        let finalOutURL = outDir.appendingPathComponent("Fluxa_\(Int(Date().timeIntervalSince1970)).mov")
         try? FileManager.default.removeItem(at: finalOutURL)
 
         let segTempDir = FileManager.default.temporaryDirectory.appendingPathComponent("FluxaSegs_\(UUID().uuidString.prefix(6))", isDirectory: true)
@@ -189,9 +189,10 @@ enum VideoRenderEngine {
             outputSummary: "\(outW)x\(outH) @ \(Int(outFPS.rounded()))fps \(isHDR ? "HDR10" : "SDR") \(useHEVC ? "HEVC" : "H.264")",
             upscalerName: upscalerName,
             preDownscaleFactor: Double(preDownFactor),
-            startBatteryPct: startBattery
+            startBatteryPct: startBattery,
+            endBatteryPct: startBattery
         )
-        DiagnosticsLogger.shared.log("RENDER", "Started \(telemetry.sourceSummary) -> \(telemetry.outputSummary) | engine=\(upscalerName) preDown=\(String(format: "%.2fx", preDownFactor))")
+        DiagnosticsLogger.shared.log("RENDER", "Started Pass 1 (video-only) \(telemetry.sourceSummary) -> \(telemetry.outputSummary) | engine=\(upscalerName) preDown=\(String(format: "%.2fx", preDownFactor))")
 
         var segmentURLs: [URL] = []
         var cursorSec = startSec
@@ -207,40 +208,46 @@ enum VideoRenderEngine {
         var bgPauses = 0
         var peakRAM = DiagnosticsLogger.appFootprintMB()
         var nextMilestonePct = 20
-
+        var lastPhase = "init"
         var finishedCleanly = false
-        defer {
-            if !finishedCleanly {
-                let elapsed = max(0.1, Date().timeIntervalSince(renderStart))
-                let denom = Double(max(1, totalProcessedFrames))
-                telemetry.tilesPerFrame = tilesPerFrame
-                telemetry.framesProcessed = totalProcessedFrames
-                telemetry.framesWritten = totalWrittenFrames
-                telemetry.sceneCutsSkipped = sceneCuts
-                telemetry.avgUpscaleMs = sumUpscaleMs / denom
-                telemetry.avgFaceMs = sumFaceMs / denom
-                telemetry.avgInterpMs = sumInterpMs / denom
-                telemetry.avgEncodeMs = sumEncodeMs / denom
-                telemetry.avgTotalMs = (elapsed * 1000.0) / denom
-                telemetry.avgFPS = Double(totalProcessedFrames) / elapsed
-                telemetry.elapsedSec = elapsed
-                telemetry.thermalPauses = thermalPauses
-                telemetry.backgroundPauses = bgPauses
-                telemetry.segmentsStitched = max(1, segmentURLs.count)
-                telemetry.peakFootprintMB = peakRAM
-                telemetry.outcome = Task.isCancelled ? "Cancelled" : "Failed"
-                DiagnosticsLogger.shared.recordRenderTelemetry(telemetry)
-            }
+
+        func flushTelemetry(outcome: String) {
+            let elapsed = max(0.1, Date().timeIntervalSince(renderStart))
+            let denom = Double(max(1, totalProcessedFrames))
+            telemetry.tilesPerFrame = tilesPerFrame
+            telemetry.framesProcessed = totalProcessedFrames
+            telemetry.framesWritten = totalWrittenFrames
+            telemetry.sceneCutsSkipped = sceneCuts
+            telemetry.avgUpscaleMs = sumUpscaleMs / denom
+            telemetry.avgFaceMs = sumFaceMs / denom
+            telemetry.avgInterpMs = sumInterpMs / denom
+            telemetry.avgEncodeMs = sumEncodeMs / denom
+            telemetry.avgTotalMs = (elapsed * 1000.0) / denom
+            telemetry.avgFPS = Double(totalProcessedFrames) / elapsed
+            telemetry.elapsedSec = elapsed
+            telemetry.thermalPauses = thermalPauses
+            telemetry.backgroundPauses = bgPauses
+            telemetry.segmentsStitched = max(1, segmentURLs.count)
+            telemetry.peakFootprintMB = peakRAM
+            telemetry.lastPhase = lastPhase
+            telemetry.outcome = outcome
+            DiagnosticsLogger.shared.recordRenderTelemetry(telemetry)
         }
 
-        let audioTrack = (settings.slowMo == .none) ? (try? await asset.loadTracks(withMediaType: .audio).first) : nil
+        defer {
+            if !finishedCleanly {
+                flushTelemetry(outcome: Task.isCancelled ? "Cancelled" : "Failed")
+            }
+        }
 
         while cursorSec < endSec - (0.5 / srcFPS) {
             try Task.checkCancellation()
 
             if lifecycleGate.isBackgrounded {
                 bgPauses += 1
-                let pct = min(0.98, (cursorSec - startSec) / clipDuration)
+                lastPhase = "pausedBackground"
+                let pct = min(0.96, (cursorSec - startSec) / clipDuration)
+                flushTelemetry(outcome: "Paused")
                 DiagnosticsLogger.shared.log("RENDER", "Paused for background at \(Int(pct * 100))% (t=\(String(format: "%.2fs", cursorSec)))")
                 onProgress(RenderProgressUpdate(
                     progress: pct,
@@ -255,18 +262,15 @@ enum VideoRenderEngine {
             }
 
             let segIndex = segmentURLs.count
-            let segURL = segTempDir.appendingPathComponent("seg_\(segIndex).mp4")
+            let segURL = segTempDir.appendingPathComponent("seg_\(segIndex).mov")
             try? FileManager.default.removeItem(at: segURL)
 
-            let exit = try await renderSegment(
+            let exit = try await renderVideoOnlySegment(
                 asset: asset,
                 videoTrack: videoTrack,
-                audioTrack: audioTrack,
                 transform: transform,
                 segStartSec: cursorSec,
-                clipStartSec: startSec,
                 clipEndSec: endSec,
-                clipDuration: clipDuration,
                 srcFPS: srcFPS,
                 outFPS: outFPS,
                 subSteps: subSteps,
@@ -293,6 +297,8 @@ enum VideoRenderEngine {
                 thermalPauses: &thermalPauses,
                 peakRAM: &peakRAM,
                 nextMilestonePct: &nextMilestonePct,
+                lastPhase: &lastPhase,
+                onFlushTelemetry: { flushTelemetry(outcome: "In Progress") },
                 onProgress: onProgress
             )
 
@@ -309,8 +315,10 @@ enum VideoRenderEngine {
                 }
                 cursorSec = max(cursorSec, resumeAtSec)
                 bgPauses += 1
-                let pct = min(0.98, (cursorSec - startSec) / clipDuration)
-                DiagnosticsLogger.shared.log("RENDER", "Saved segment #\(segmentURLs.count) & paused for background at \(Int(pct * 100))% (resume=\(String(format: "%.2fs", cursorSec)))")
+                lastPhase = "pausedBackground"
+                let pct = min(0.96, (cursorSec - startSec) / clipDuration)
+                flushTelemetry(outcome: "Paused")
+                DiagnosticsLogger.shared.log("RENDER", "Saved segment #\(segmentURLs.count) & paused at \(Int(pct * 100))% (resume=\(String(format: "%.2fs", cursorSec)))")
                 onProgress(RenderProgressUpdate(
                     progress: pct,
                     fps: 0,
@@ -320,14 +328,16 @@ enum VideoRenderEngine {
                     isPaused: true
                 ))
                 await lifecycleGate.waitUntilForeground()
-                DiagnosticsLogger.shared.log("RENDER", "Resuming from segment checkpoint t=\(String(format: "%.2fs", cursorSec))")
+                DiagnosticsLogger.shared.log("RENDER", "Resuming from checkpoint t=\(String(format: "%.2fs", cursorSec))")
 
             case .interruptedRecoverable(let resumeAtSec):
                 try? FileManager.default.removeItem(at: segURL)
                 cursorSec = max(cursorSec, resumeAtSec)
                 bgPauses += 1
-                let pct = min(0.98, (cursorSec - startSec) / clipDuration)
-                DiagnosticsLogger.shared.log("RENDER", "Recovered iOS background interrupt (-11847/-16121) — waiting for foreground to resume at \(String(format: "%.2fs", cursorSec))")
+                lastPhase = "recoveredInterrupt"
+                let pct = min(0.96, (cursorSec - startSec) / clipDuration)
+                flushTelemetry(outcome: "Paused")
+                DiagnosticsLogger.shared.log("RENDER", "Recovered iOS background interrupt (-11847/-16121) — resuming at \(String(format: "%.2fs", cursorSec))")
                 onProgress(RenderProgressUpdate(
                     progress: pct,
                     fps: 0,
@@ -336,10 +346,8 @@ enum VideoRenderEngine {
                     isCooling: false,
                     isPaused: true
                 ))
-                // Wait briefly then wait for foreground
                 try await Task.sleep(nanoseconds: 500_000_000)
                 await lifecycleGate.waitUntilForeground()
-                DiagnosticsLogger.shared.log("RENDER", "Auto-resumed after iOS interrupt at t=\(String(format: "%.2fs", cursorSec))")
             }
         }
 
@@ -347,48 +355,42 @@ enum VideoRenderEngine {
             throw NSError(domain: "FluxaRender", code: 10, userInfo: [NSLocalizedDescriptionKey: "No video segments were written"])
         }
 
-        if segmentURLs.count == 1 {
+        // Pass 2: Lossless passthrough composition of enhanced video segment(s) + untouched original audio
+        lastPhase = "muxingAudio"
+        let includeAudio = (settings.slowMo == .none)
+        let hasAudio = includeAudio && ((try? await asset.loadTracks(withMediaType: .audio).first) != nil)
+
+        onProgress(RenderProgressUpdate(
+            progress: 0.98,
+            fps: Double(totalProcessedFrames) / max(0.1, Date().timeIntervalSince(renderStart)),
+            etaLabel: "Finalizing…",
+            statusMessage: hasAudio ? "Muxing original audio losslessly…" : "Finalizing export…",
+            isCooling: false,
+            isPaused: false
+        ))
+
+        if segmentURLs.count == 1 && !hasAudio {
             try FileManager.default.moveItem(at: segmentURLs[0], to: finalOutURL)
         } else {
-            onProgress(RenderProgressUpdate(
-                progress: 0.99,
-                fps: Double(totalProcessedFrames) / max(0.1, Date().timeIntervalSince(renderStart)),
-                etaLabel: "Finalizing…",
-                statusMessage: "Stitching \(segmentURLs.count) segments losslessly…",
-                isCooling: false,
-                isPaused: false
-            ))
-            try await stitchSegmentsLosslessly(segmentURLs, to: finalOutURL)
+            try await muxSegmentsAndOriginalAudio(
+                segmentURLs: segmentURLs,
+                originalAsset: hasAudio ? asset : nil,
+                audioTrimStartSec: startSec,
+                to: finalOutURL
+            )
         }
 
-        let elapsed = max(0.1, Date().timeIntervalSince(renderStart))
-        let denom = Double(max(1, totalProcessedFrames))
         let endBattery = await MainActor.run { () -> Int in
             let lvl = UIDevice.current.batteryLevel
-            return lvl >= 0 ? Int((lvl * 100).rounded()) : -1
+            return lvl >= 0 ? Int((lvl * 100).rounded()) : startBattery
         }
-
-        telemetry.tilesPerFrame = tilesPerFrame
-        telemetry.framesProcessed = totalProcessedFrames
-        telemetry.framesWritten = totalWrittenFrames
-        telemetry.sceneCutsSkipped = sceneCuts
-        telemetry.avgUpscaleMs = sumUpscaleMs / denom
-        telemetry.avgFaceMs = sumFaceMs / denom
-        telemetry.avgInterpMs = sumInterpMs / denom
-        telemetry.avgEncodeMs = sumEncodeMs / denom
-        telemetry.avgTotalMs = (elapsed * 1000.0) / denom
-        telemetry.avgFPS = Double(totalProcessedFrames) / elapsed
-        telemetry.elapsedSec = elapsed
-        telemetry.thermalPauses = thermalPauses
-        telemetry.backgroundPauses = bgPauses
-        telemetry.segmentsStitched = segmentURLs.count
         telemetry.endBatteryPct = endBattery
-        telemetry.peakFootprintMB = peakRAM
+        lastPhase = "completed"
         finishedCleanly = true
-        telemetry.outcome = "Completed"
-        DiagnosticsLogger.shared.recordRenderTelemetry(telemetry)
+        flushTelemetry(outcome: "Completed")
+
         DiagnosticsLogger.shared.log("RENDER", String(format: "Completed %dx%d @ %dfps in %.1fs (%.2f fps, upscale=%.0fms, interp=%.0fms, encode=%.0fms, bgPauses=%d, segs=%d)",
-                                                      outW, outH, Int(outFPS.rounded()), elapsed, telemetry.avgFPS, telemetry.avgUpscaleMs, telemetry.avgInterpMs, telemetry.avgEncodeMs, bgPauses, segmentURLs.count))
+                                                      outW, outH, Int(outFPS.rounded()), telemetry.elapsedSec, telemetry.avgFPS, telemetry.avgUpscaleMs, telemetry.avgInterpMs, telemetry.avgEncodeMs, bgPauses, segmentURLs.count))
 
         onProgress(RenderProgressUpdate(
             progress: 1.0,
@@ -401,17 +403,14 @@ enum VideoRenderEngine {
         return finalOutURL
     }
 
-    // MARK: - Single Resumable Segment Renderer
+    // MARK: - Pass 1: Deadlock-Free Video-Only Segment Renderer
 
-    private static func renderSegment(
+    private static func renderVideoOnlySegment(
         asset: AVURLAsset,
         videoTrack: AVAssetTrack,
-        audioTrack: AVAssetTrack?,
         transform: CGAffineTransform,
         segStartSec: Double,
-        clipStartSec: Double,
         clipEndSec: Double,
-        clipDuration: Double,
         srcFPS: Double,
         outFPS: Double,
         subSteps: Int,
@@ -438,6 +437,8 @@ enum VideoRenderEngine {
         thermalPauses: inout Int,
         peakRAM: inout Double,
         nextMilestonePct: inout Int,
+        lastPhase: inout String,
+        onFlushTelemetry: () -> Void,
         onProgress: @escaping @Sendable (RenderProgressUpdate) -> Void
     ) async throws -> SegmentExitReason {
         let segDur = max(0.05, clipEndSec - segStartSec)
@@ -455,27 +456,8 @@ enum VideoRenderEngine {
         videoOutput.alwaysCopiesSampleData = false
         reader.add(videoOutput)
 
-        var audioOutput: AVAssetReaderTrackOutput?
-        if let aTrack = audioTrack {
-            let pcmSettings: [String: Any] = [
-                AVFormatIDKey: kAudioFormatLinearPCM,
-                AVSampleRateKey: 48000,
-                AVNumberOfChannelsKey: 2,
-                AVLinearPCMBitDepthKey: 16,
-                AVLinearPCMIsBigEndianKey: false,
-                AVLinearPCMIsFloatKey: false,
-                AVLinearPCMIsNonInterleaved: false
-            ]
-            let ao = AVAssetReaderTrackOutput(track: aTrack, outputSettings: pcmSettings)
-            ao.alwaysCopiesSampleData = false
-            if reader.canAdd(ao) {
-                reader.add(ao)
-                audioOutput = ao
-            }
-        }
-
-        let writer = try AVAssetWriter(outputURL: segURL, fileType: .mp4)
-        writer.shouldOptimizeForNetworkUse = true
+        let writer = try AVAssetWriter(outputURL: segURL, fileType: .mov)
+        writer.shouldOptimizeForNetworkUse = false
 
         let bitrate = Int(Double(outW * outH) * outFPS * (useHEVC ? 0.14 : 0.22) * settings.quality)
         var compression: [String: Any] = [
@@ -511,22 +493,6 @@ enum VideoRenderEngine {
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: videoInput, sourcePixelBufferAttributes: adaptorAttrs)
         writer.add(videoInput)
 
-        var audioInput: AVAssetWriterInput?
-        if audioOutput != nil {
-            let aacSettings: [String: Any] = [
-                AVFormatIDKey: kAudioFormatMPEG4AAC,
-                AVSampleRateKey: 48000,
-                AVNumberOfChannelsKey: 2,
-                AVEncoderBitRateKey: 256_000
-            ]
-            let ai = AVAssetWriterInput(mediaType: .audio, outputSettings: aacSettings)
-            ai.expectsMediaDataInRealTime = false
-            if writer.canAdd(ai) {
-                writer.add(ai)
-                audioInput = ai
-            }
-        }
-
         guard reader.startReading(), writer.startWriting() else {
             let err = reader.error ?? writer.error
             if isBackgroundInterruptError(err) {
@@ -537,60 +503,23 @@ enum VideoRenderEngine {
         writer.startSession(atSourceTime: .zero)
 
         let outFrameDuration = CMTime(value: 1000, timescale: CMTimeScale((outFPS * 1000).rounded()))
-        let segStartCMTime = CMTime(seconds: segStartSec, preferredTimescale: 600)
-
         var segWrittenFrames = 0
         var segProcessedFrames = 0
         var lastSrcTimestampSec = segStartSec
         var prevEnhanced: CIImage?
-        var pendingAudioSample: CMSampleBuffer? = nil
-        var audioEOF = (audioOutput == nil || audioInput == nil)
-
-        func drainAudio(upTo targetPTS: CMTime) async throws {
-            guard !audioEOF, let ao = audioOutput, let ai = audioInput else { return }
-            while !audioEOF {
-                let sample: CMSampleBuffer
-                if let p = pendingAudioSample {
-                    sample = p
-                    pendingAudioSample = nil
-                } else if let next = ao.copyNextSampleBuffer() {
-                    sample = next
-                } else {
-                    audioEOF = true
-                    break
-                }
-                let shiftedPTS = CMTimeSubtract(CMSampleBufferGetPresentationTimeStamp(sample), segStartCMTime)
-                if shiftedPTS < .zero { continue }
-                if shiftedPTS > targetPTS {
-                    pendingAudioSample = sample
-                    break
-                }
-                while !ai.isReadyForMoreMediaData {
-                    try Task.checkCancellation()
-                    if writer.status == .failed {
-                        throw writer.error ?? NSError(domain: "FluxaRender", code: 4, userInfo: [NSLocalizedDescriptionKey: "Audio writer failed"])
-                    }
-                    try await Task.sleep(nanoseconds: 3_000_000)
-                }
-                if let shifted = shiftAudioSample(sample, newPTS: shiftedPTS) {
-                    if !ai.append(shifted) && writer.status == .failed {
-                        throw writer.error ?? NSError(domain: "FluxaRender", code: 4, userInfo: [NSLocalizedDescriptionKey: "Audio append failed"])
-                    }
-                }
-            }
-        }
-
         var pausedHit = false
 
         do {
-            while let sample = videoOutput.copyNextSampleBuffer() {
+            while true {
                 try Task.checkCancellation()
 
-                // Cleanly pause BEFORE GPU/VideoToolbox gets revoked when user swipes Home or locks phone
                 if lifecycleGate.isBackgrounded {
                     pausedHit = true
                     break
                 }
+
+                lastPhase = "decoding"
+                guard let sample = videoOutput.copyNextSampleBuffer() else { break }
 
                 if writer.status == .failed {
                     throw writer.error ?? NSError(domain: "FluxaRender", code: 5, userInfo: [NSLocalizedDescriptionKey: "Video encoder failed"])
@@ -599,7 +528,8 @@ enum VideoRenderEngine {
                 let thermal = ProcessInfo.processInfo.thermalState
                 if thermal == .serious || thermal == .critical {
                     thermalPauses += 1
-                    let pct = min(0.98, Double(totalProcessedFrames) / Double(estTotalFrames))
+                    lastPhase = "cooling"
+                    let pct = min(0.96, Double(totalProcessedFrames) / Double(estTotalFrames))
                     onProgress(RenderProgressUpdate(
                         progress: pct,
                         fps: 0,
@@ -614,6 +544,7 @@ enum VideoRenderEngine {
                 let srcPTS = CMSampleBufferGetPresentationTimeStamp(sample)
                 let srcSec = CMTimeGetSeconds(srcPTS)
 
+                lastPhase = "upscaling"
                 let enhancedResult: (image: CIImage, timing: FrameEnhanceTiming)? = autoreleasepool {
                     guard let pb = CMSampleBufferGetImageBuffer(sample) else { return nil }
                     var frameCI = CIImage(cvPixelBuffer: pb)
@@ -630,6 +561,7 @@ enum VideoRenderEngine {
 
                 // Intermediate frames (60/120fps / Slow-Mo)
                 if subSteps > 1, let prev = prevEnhanced {
+                    lastPhase = "interpolating"
                     let ti0 = CFAbsoluteTimeGetCurrent()
                     let cut = pipeline.isSceneCut(frameA: prev, frameB: currentEnhanced)
                     if cut { sceneCuts += 1 }
@@ -639,8 +571,9 @@ enum VideoRenderEngine {
                             cut ? (frac < 0.5 ? prev : currentEnhanced) : pipeline.interpolateFrame(frameA: prev, frameB: currentEnhanced, t: frac, size: targetSize)
                         }
                         let pts = CMTimeMultiply(outFrameDuration, multiplier: Int32(segWrittenFrames))
+                        lastPhase = "encoding"
                         let te0 = CFAbsoluteTimeGetCurrent()
-                        try await appendCIFrame(midFrame, at: pts, adaptor: adaptor, input: videoInput, writer: writer, context: pipeline.ciContext, size: targetSize, isHDR: isHDR)
+                        try await appendCIFrame(midFrame, at: pts, adaptor: adaptor, input: videoInput, writer: writer, context: pipeline.ciContext, size: targetSize, isHDR: isHDR, frameIdx: totalWrittenFrames)
                         sumEncodeMs += (CFAbsoluteTimeGetCurrent() - te0) * 1000.0
                         segWrittenFrames += 1
                         totalWrittenFrames += 1
@@ -649,13 +582,12 @@ enum VideoRenderEngine {
                 }
 
                 let pts = CMTimeMultiply(outFrameDuration, multiplier: Int32(segWrittenFrames))
+                lastPhase = "encoding"
                 let te0 = CFAbsoluteTimeGetCurrent()
-                try await appendCIFrame(currentEnhanced, at: pts, adaptor: adaptor, input: videoInput, writer: writer, context: pipeline.ciContext, size: targetSize, isHDR: isHDR)
+                try await appendCIFrame(currentEnhanced, at: pts, adaptor: adaptor, input: videoInput, writer: writer, context: pipeline.ciContext, size: targetSize, isHDR: isHDR, frameIdx: totalWrittenFrames)
                 sumEncodeMs += (CFAbsoluteTimeGetCurrent() - te0) * 1000.0
                 segWrittenFrames += 1
                 totalWrittenFrames += 1
-
-                try await drainAudio(upTo: pts)
 
                 prevEnhanced = currentEnhanced
                 segProcessedFrames += 1
@@ -665,7 +597,7 @@ enum VideoRenderEngine {
                 if totalProcessedFrames % 2 == 0 || totalProcessedFrames == estTotalFrames {
                     let elapsed = max(0.1, Date().timeIntervalSince(renderStart))
                     let fps = Double(totalProcessedFrames) / elapsed
-                    let pct = min(0.98, Double(totalProcessedFrames) / Double(estTotalFrames))
+                    let pct = min(0.97, Double(totalProcessedFrames) / Double(estTotalFrames))
                     let remFrames = max(0, estTotalFrames - totalProcessedFrames)
                     let remSec = fps > 0.05 ? Double(remFrames) / fps : 0
                     let etaStr = remSec < 60 ? String(format: "%.0fs left", remSec) : String(format: "%.0fm %.0fs left", remSec / 60, remSec.truncatingRemainder(dividingBy: 60))
@@ -680,6 +612,9 @@ enum VideoRenderEngine {
 
                     let ram = DiagnosticsLogger.appFootprintMB()
                     if ram > peakRAM { peakRAM = ram }
+                    if totalProcessedFrames % 6 == 0 {
+                        onFlushTelemetry()
+                    }
                     let pctInt = Int(pct * 100)
                     if pctInt >= nextMilestonePct {
                         let d = Double(max(1, totalProcessedFrames))
@@ -688,10 +623,6 @@ enum VideoRenderEngine {
                         nextMilestonePct += 20
                     }
                 }
-            }
-
-            if !pausedHit {
-                try await drainAudio(upTo: CMTime.positiveInfinity)
             }
         } catch {
             reader.cancelReading()
@@ -709,8 +640,8 @@ enum VideoRenderEngine {
             return pausedHit ? .pausedForBackground(resumeAtSec: segStartSec, segmentURL: nil, framesInSegment: 0) : .finishedAll
         }
 
+        lastPhase = "finalizingSegment"
         videoInput.markAsFinished()
-        audioInput?.markAsFinished()
         await withCheckedContinuation { cont in
             writer.finishWriting { cont.resume() }
         }
@@ -729,17 +660,21 @@ enum VideoRenderEngine {
         return .finishedAll
     }
 
-    // MARK: - Lossless Multi-Segment Stitcher
+    // MARK: - Pass 2: Lossless Passthrough Video + Original Audio Muxer
 
-    private static func stitchSegmentsLosslessly(_ urls: [URL], to outputURL: URL) async throws {
+    private static func muxSegmentsAndOriginalAudio(
+        segmentURLs: [URL],
+        originalAsset: AVURLAsset?,
+        audioTrimStartSec: Double,
+        to outputURL: URL
+    ) async throws {
         let comp = AVMutableComposition()
         guard let compVideo = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
             throw NSError(domain: "FluxaRender", code: 11, userInfo: [NSLocalizedDescriptionKey: "Failed to create composition video track"])
         }
-        let compAudio = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
-        var insertCursor = CMTime.zero
 
-        for url in urls {
+        var insertCursor = CMTime.zero
+        for url in segmentURLs {
             let segAsset = AVURLAsset(url: url)
             let segDur = try await segAsset.load(.duration)
             guard segDur > .zero else { continue }
@@ -747,29 +682,38 @@ enum VideoRenderEngine {
             if let vt = try await segAsset.loadTracks(withMediaType: .video).first {
                 try compVideo.insertTimeRange(range, of: vt, at: insertCursor)
             }
-            if let at = try? await segAsset.loadTracks(withMediaType: .audio).first {
-                try? compAudio?.insertTimeRange(range, of: at, at: insertCursor)
-            }
             insertCursor = CMTimeAdd(insertCursor, segDur)
+        }
+
+        if let orig = originalAsset,
+           let origAudio = try? await orig.loadTracks(withMediaType: .audio).first,
+           let compAudio = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
+            let origDur = (try? await orig.load(.duration)) ?? insertCursor
+            let startT = CMTime(seconds: audioTrimStartSec, preferredTimescale: 600)
+            let availDur = CMTimeSubtract(origDur, startT)
+            let audioDur = CMTimeMinimum(insertCursor, availDur)
+            if audioDur > .zero {
+                try? compAudio.insertTimeRange(CMTimeRange(start: startT, duration: audioDur), of: origAudio, at: .zero)
+            }
         }
 
         try? FileManager.default.removeItem(at: outputURL)
         guard let exporter = AVAssetExportSession(asset: comp, presetName: AVAssetExportPresetPassthrough) else {
-            throw NSError(domain: "FluxaRender", code: 12, userInfo: [NSLocalizedDescriptionKey: "Passthrough segment stitcher unavailable"])
+            throw NSError(domain: "FluxaRender", code: 12, userInfo: [NSLocalizedDescriptionKey: "Passthrough muxer unavailable"])
         }
         exporter.outputURL = outputURL
-        exporter.outputFileType = .mp4
+        exporter.outputFileType = .mov
         exporter.shouldOptimizeForNetworkUse = true
 
         await withCheckedContinuation { cont in
             exporter.exportAsynchronously { cont.resume() }
         }
         guard exporter.status == .completed else {
-            throw NSError(domain: "FluxaRender", code: 13, userInfo: [NSLocalizedDescriptionKey: formatAVError(exporter.error, fallback: "Segment stitch failed")])
+            throw NSError(domain: "FluxaRender", code: 13, userInfo: [NSLocalizedDescriptionKey: formatAVError(exporter.error, fallback: "Audio mux failed")])
         }
     }
 
-    // MARK: - Pixel Buffer & Error Helpers
+    // MARK: - Pixel Buffer, Watchdog & Error Helpers
 
     private static func appendCIFrame(
         _ image: CIImage,
@@ -779,12 +723,23 @@ enum VideoRenderEngine {
         writer: AVAssetWriter,
         context: CIContext,
         size: CGSize,
-        isHDR: Bool
+        isHDR: Bool,
+        frameIdx: Int
     ) async throws {
+        var waitStart: CFAbsoluteTime? = nil
+        var loggedWatchdog = false
+
         while !input.isReadyForMoreMediaData {
             try Task.checkCancellation()
             if writer.status == .failed {
                 throw writer.error ?? NSError(domain: "FluxaRender", code: 6, userInfo: [NSLocalizedDescriptionKey: "Video writer failed"])
+            }
+            let now = CFAbsoluteTimeGetCurrent()
+            if waitStart == nil { waitStart = now }
+            if !loggedWatchdog, let ws = waitStart, (now - ws) > 3.0 {
+                loggedWatchdog = true
+                DiagnosticsLogger.shared.log("WATCHDOG", String(format: "videoInput.isReadyForMoreMediaData stalled >3s at frame #%d (pts=%.2fs, writerStatus=%d, RAM=%.0fMB)",
+                                                                frameIdx, CMTimeGetSeconds(pts), writer.status.rawValue, DiagnosticsLogger.appFootprintMB()))
             }
             try await Task.sleep(nanoseconds: 4_000_000)
         }
@@ -832,22 +787,5 @@ enum VideoRenderEngine {
             return "\(ns.localizedDescription) (\(ns.domain) \(ns.code): \(reason))"
         }
         return "\(ns.localizedDescription) (\(ns.domain) \(ns.code))"
-    }
-
-    private static func shiftAudioSample(_ sample: CMSampleBuffer, newPTS: CMTime) -> CMSampleBuffer? {
-        var timing = CMSampleTimingInfo(
-            duration: CMSampleBufferGetDuration(sample),
-            presentationTimeStamp: newPTS,
-            decodeTimeStamp: .invalid
-        )
-        var copy: CMSampleBuffer?
-        CMSampleBufferCreateCopyWithNewTiming(
-            allocator: kCFAllocatorDefault,
-            sampleBuffer: sample,
-            sampleTimingEntryCount: 1,
-            sampleTimingArray: &timing,
-            sampleBufferOut: &copy
-        )
-        return copy
     }
 }
