@@ -186,7 +186,7 @@ struct LiveStudioView: View {
             }
             Text(engine.liveTranscript.isEmpty ? "Baat karo — punchline ya pause aate hi SFX bajega…" : engine.liveTranscript)
                 .font(.callout)
-                .foregroundStyle(engine.liveTranscript.isEmpty ? .secondary : .white)
+                .foregroundStyle(engine.liveTranscript.isEmpty ? Color.secondary : Color.white)
                 .lineLimit(3)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
