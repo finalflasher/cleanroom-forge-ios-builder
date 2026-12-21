@@ -702,13 +702,22 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/fluxa-ios/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "tintColor": "#545458",
       "category": "photo-video",
-      "version": "1.4.0",
-      "versionDate": "2026-12-21T13:08:10Z",
-      "versionDescription": "v1.4.0 (Build 5): Fixed the 10% render hang (two-pass video-only render + lossless passthrough audio mux eliminates AVAssetWriter dual-track deadlock), upgraded all panels to authentic Apple HIG Frosted Glass with ambient refraction & crisp hairline dividers, immediate Live Activity dismissal on cancel/fail, and added >3s Watchdog stall + lastPhase diagnostics telemetry.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/fluxa-v1.4.0/Fluxa.ipa",
-      "size": 937391,
+      "version": "1.5.0",
+      "versionDate": "2026-12-21T13:25:54Z",
+      "versionDescription": "v1.5.0 (Build 6): Fixed the instant 2% crash (Swift inout exclusivity conflict on frame #6 telemetry flush replaced with reference RenderStats), added persistent crash-breadcrumb logs across restarts, and auto-cleanup of stale Dynamic Island Live Activities on launch.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/fluxa-v1.5.0/Fluxa.ipa",
+      "size": 936019,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.5.0",
+          "buildVersion": "6",
+          "date": "2026-12-21T13:25:54Z",
+          "localizedDescription": "v1.5.0 (Build 6): Fixed the instant 2% crash (Swift inout exclusivity conflict on frame #6 telemetry flush replaced with reference RenderStats), added persistent crash-breadcrumb logs across restarts, and auto-cleanup of stale Dynamic Island Live Activities on launch.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/fluxa-v1.5.0/Fluxa.ipa",
+          "size": 936019,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "1.4.0",
           "buildVersion": "5",
