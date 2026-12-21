@@ -702,13 +702,22 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/fluxa-ios/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "tintColor": "#545458",
       "category": "photo-video",
-      "version": "1.0.0",
-      "versionDate": "2026-12-21T11:29:04Z",
-      "versionDescription": "On-Device Offline AI Video Upscaler & Frame Interpolator (Core ML Neural Engine + Metal + Apple Optical Flow + Vision Face Protection + HDR 10-bit + Split-Screen Compare + Liquid Glass Live Activities).",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/fluxa-v1.0.0/Fluxa.ipa",
-      "size": 858667,
+      "version": "1.1.0",
+      "versionDate": "2026-12-21T11:41:17Z",
+      "versionDescription": "Fixed 4K HDR 'Cannot Complete Action' crash at ~30% (live audio/video interleaving, PCM->AAC 256kbps stereo muxing for iPhone MOV/Spatial Audio, native 10-bit 420YpCbCr10 HDR buffers, per-frame autoreleasepool & screen auto-lock guard); Models tab now sorted strictly best-quality-first and grouped into clear categories (Best Overall, Reels & Rescue, Anime & Fast, 60/120fps) with #1 Top Pick badges and 1-line usage hints.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/fluxa-v1.1.0/Fluxa.ipa",
+      "size": 885787,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.1.0",
+          "buildVersion": "2",
+          "date": "2026-12-21T11:41:17Z",
+          "localizedDescription": "Fixed 4K HDR 'Cannot Complete Action' crash at ~30% (live audio/video interleaving, PCM->AAC 256kbps stereo muxing for iPhone MOV/Spatial Audio, native 10-bit 420YpCbCr10 HDR buffers, per-frame autoreleasepool & screen auto-lock guard); Models tab now sorted strictly best-quality-first and grouped into clear categories (Best Overall, Reels & Rescue, Anime & Fast, 60/120fps) with #1 Top Pick badges and 1-line usage hints.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/fluxa-v1.1.0/Fluxa.ipa",
+          "size": 885787,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "1.0.0",
           "buildVersion": "1",
