@@ -31,19 +31,16 @@ final class FluxaController: ObservableObject {
     @Published var isAnalyzing: Bool = false
     @Published var settings = RenderSettings()
 
-    // Before/After single-frame preview
     @Published var previewBefore: UIImage? = nil
     @Published var previewAfter: UIImage? = nil
     @Published var isGeneratingPreview: Bool = false
 
-    // Queue & live render
     @Published var jobs: [RenderJob] = []
     @Published var isRendering: Bool = false
     @Published var appUpdate: AppUpdateInfo? = nil
     @Published var isCopyingLogs: Bool = false
     @Published var toastMessage: String? = nil
 
-    // UI Scale & Text Size
     @Published var uiScale: Double {
         didSet { UserDefaults.standard.set(uiScale, forKey: "fluxa.uiScale") }
     }
@@ -52,6 +49,8 @@ final class FluxaController: ObservableObject {
     }
 
     let downloader = ModelDownloader.shared
+    private let lifecycleGate = RenderLifecycleGate()
+    private var bgTaskID: UIBackgroundTaskIdentifier = .invalid
     private var activeRenderTask: Task<Void, Never>? = nil
     private var renderActivity: Activity<FluxaActivityAttributes>? = nil
 
@@ -61,12 +60,56 @@ final class FluxaController: ObservableObject {
         let savedTxt = UserDefaults.standard.double(forKey: "fluxa.textScale")
         self.textScale = (savedTxt >= 0.80 && savedTxt <= 1.35) ? savedTxt : 1.0
 
-        // Auto-refresh offline Core ML models + check SideStore app updates on launch
+        setupLifecycleObservers()
+
         Task {
             async let modelCheck: Void = self.downloader.refreshCatalog()
             async let appCheck = ModelDiscoveryService.checkAppUpdate()
             _ = await modelCheck
             self.appUpdate = await appCheck
+        }
+    }
+
+    private func setupLifecycleObservers() {
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self = self else { return }
+                self.lifecycleGate.setBackgrounded(true)
+                if self.isRendering && self.bgTaskID == .invalid {
+                    self.bgTaskID = UIApplication.shared.beginBackgroundTask(withName: "FluxaSegmentFlush") { [weak self] in
+                        Task { @MainActor in
+                            self?.endBackgroundFlushTask()
+                        }
+                    }
+                    DiagnosticsLogger.shared.log("APP", "Entered background during render — flushing segment cleanly")
+                }
+            }
+        }
+
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self = self else { return }
+                self.endBackgroundFlushTask()
+                if self.lifecycleGate.isBackgrounded {
+                    DiagnosticsLogger.shared.log("APP", "Returned to foreground — resuming render if paused")
+                    self.lifecycleGate.setBackgrounded(false)
+                }
+            }
+        }
+    }
+
+    private func endBackgroundFlushTask() {
+        if bgTaskID != .invalid {
+            UIApplication.shared.endBackgroundTask(bgTaskID)
+            bgTaskID = .invalid
         }
     }
 
@@ -88,10 +131,10 @@ final class FluxaController: ObservableObject {
             let report = try await VideoAnalyzer.analyze(url: loaded.url, downloadedIDs: downloader.downloadedIDs)
             analysis = report
 
-            // Apply smart algorithm recommendations automatically
             var next = settings
             next.scale = report.recommendedScale
             next.upscalerModelID = "auto"
+            next.preDownscale = .auto
             next.targetFPS = report.recommendedTargetFPS
             next.interpEngineID = "auto"
             next.denoiseStrength = report.recommendedDenoise
@@ -110,14 +153,13 @@ final class FluxaController: ObservableObject {
     func resolvedUpscalerSpec() -> FluxaModelSpec? {
         let targetID: String
         if settings.upscalerModelID == "auto" {
-            targetID = analysis?.recommendedUpscalerID ?? "realesrgan-general-x4v3-fp16"
+            targetID = analysis?.recommendedUpscalerID ?? "realesrgan-x4-full"
         } else {
             targetID = settings.upscalerModelID
         }
         if targetID == "metalfx" { return nil }
         guard let spec = downloader.catalog.first(where: { $0.id == targetID }),
               downloader.downloadedIDs.contains(spec.id) else {
-            // Fall back to any downloaded upscaler if requested one isn't downloaded yet
             if settings.upscalerModelID == "auto",
                let anySpec = downloader.catalog.first(where: { $0.kind == .upscaler && downloader.downloadedIDs.contains($0.id) }) {
                 return anySpec
@@ -147,6 +189,7 @@ final class FluxaController: ObservableObject {
             url: url,
             atSeconds: sampleSec,
             settings: settings,
+            analysis: analysis,
             upscalerURL: upscalerURL
         ) {
             previewBefore = pair.before
@@ -168,11 +211,12 @@ final class FluxaController: ObservableObject {
 
     func cancelJob(_ jobID: UUID) {
         if let idx = jobs.firstIndex(where: { $0.id == jobID }) {
-            if jobs[idx].status == .rendering || jobs[idx].status == .cooling {
+            if jobs[idx].status == .rendering || jobs[idx].status == .cooling || jobs[idx].status == .paused {
                 activeRenderTask?.cancel()
                 activeRenderTask = nil
                 isRendering = false
                 UIApplication.shared.isIdleTimerDisabled = false
+                endBackgroundFlushTask()
                 endRenderLiveActivity(statusText: "Cancelled")
             }
             jobs[idx].status = .cancelled
@@ -232,9 +276,12 @@ final class FluxaController: ObservableObject {
         jobs[idx].status = .rendering
         jobs[idx].statusMessage = "Initializing Neural Engine…"
 
-        let upscalerURL = resolvedUpscalerSpec().map { downloader.compiledModelURL(for: $0) }
+        let upscalerSpec = resolvedUpscalerSpec()
+        let upscalerURL = upscalerSpec.map { downloader.compiledModelURL(for: $0) }
+        let upscalerName = upscalerSpec?.name ?? "Apple MetalFX + CAS"
         let rifeURL = resolvedRIFESpec().map { downloader.compiledModelURL(for: $0) }
         let currentAnalysis = analysis
+        let gate = lifecycleGate
         startRenderLiveActivity(job: job)
 
         activeRenderTask = Task { [weak self] in
@@ -245,7 +292,9 @@ final class FluxaController: ObservableObject {
                     settings: job.settings,
                     analysis: currentAnalysis,
                     upscalerURL: upscalerURL,
+                    upscalerName: upscalerName,
                     rifeURL: rifeURL,
+                    lifecycleGate: gate,
                     onProgress: { update in
                         Task { @MainActor [weak self] in
                             guard let self = self, let i = self.jobs.firstIndex(where: { $0.id == jobID }) else { return }
@@ -253,7 +302,12 @@ final class FluxaController: ObservableObject {
                             self.jobs[i].currentFPS = update.fps
                             self.jobs[i].etaLabel = update.etaLabel
                             self.jobs[i].statusMessage = update.statusMessage
-                            self.jobs[i].status = update.isCooling ? .cooling : .rendering
+                            if update.isPaused {
+                                self.jobs[i].status = .paused
+                                self.endBackgroundFlushTask()
+                            } else {
+                                self.jobs[i].status = update.isCooling ? .cooling : .rendering
+                            }
                             self.updateRenderLiveActivity(update: update)
                         }
                     }
@@ -266,6 +320,7 @@ final class FluxaController: ObservableObject {
                     }
                     self.isRendering = false
                     UIApplication.shared.isIdleTimerDisabled = false
+                    self.endBackgroundFlushTask()
                     self.endRenderLiveActivity(statusText: "Export Ready")
                     self.showToast("Video Enhanced! Tap Compare or Save.")
                     self.processNextJobIfIdle()
@@ -280,6 +335,7 @@ final class FluxaController: ObservableObject {
                     }
                     self.isRendering = false
                     UIApplication.shared.isIdleTimerDisabled = false
+                    self.endBackgroundFlushTask()
                     self.endRenderLiveActivity(statusText: "Failed")
                     DiagnosticsLogger.shared.log("RENDER", "Failed: \(error.localizedDescription)")
                     self.processNextJobIfIdle()
@@ -307,11 +363,19 @@ final class FluxaController: ObservableObject {
 
     private func updateRenderLiveActivity(update: RenderProgressUpdate) {
         guard let act = renderActivity else { return }
+        let statusStr: String
+        if update.isPaused {
+            statusStr = "Paused · Open Fluxa"
+        } else if update.isCooling {
+            statusStr = "Thermal Guard"
+        } else {
+            statusStr = "Rendering"
+        }
         let state = FluxaActivityAttributes.ContentState(
             progress: update.progress,
-            speedLabel: update.isCooling ? "Cooling" : String(format: "%.1f fps", update.fps),
+            speedLabel: update.isPaused ? "Paused" : (update.isCooling ? "Cooling" : String(format: "%.1f fps", update.fps)),
             etaLabel: update.etaLabel,
-            statusText: update.isCooling ? "Thermal Guard" : "Rendering",
+            statusText: statusStr,
             detailLabel: update.statusMessage
         )
         Task { await act.update(.init(state: state, staleDate: nil)) }

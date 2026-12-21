@@ -107,6 +107,23 @@ enum UpscaleScale: Int, CaseIterable, Identifiable, Codable {
     }
 }
 
+enum PreDownscaleMode: String, CaseIterable, Identifiable, Codable {
+    case auto = "Auto"
+    case off = "Off"
+    case twoThirds = "0.65x"
+    case half = "0.5x"
+
+    var id: String { rawValue }
+
+    var factor: CGFloat {
+        switch self {
+        case .auto, .off: return 1.0
+        case .twoThirds: return 0.65
+        case .half: return 0.50
+        }
+    }
+}
+
 enum TargetFPSChoice: Int, CaseIterable, Identifiable, Codable {
     case original = 0
     case fps60 = 60
@@ -152,14 +169,14 @@ struct FluxaModelSpec: Identifiable, Hashable, Codable {
     let subtitle: String
     let kind: FluxaModelKind
     let category: FluxaModelCategory
-    let qualityScore: Int          // 1..100 (highest quality first)
+    let qualityScore: Int
     let qualityTier: ModelQualityTier
     let bestForHint: String
     let repoID: String
-    let subpath: String            // e.g. "realesr_general_x4v3_256_fp16.mlmodelc" or "RIFE.mlpackage"
-    let bundleName: String         // local folder name
+    let subpath: String
+    let bundleName: String
     let isCompiledMLModelC: Bool
-    let scaleFactor: Int           // 2 or 4 for upscalers, 2 for interpolators
+    let scaleFactor: Int
     let sizeBytes: Int64
     let recommendedFor: [VideoContentProfile]
     var versionTag: String
@@ -302,15 +319,21 @@ struct VideoAnalysisReport: Equatable {
     let durationSec: Double
     let nominalFPS: Double
     let bitrateMbps: Double
+    let bpp: Double
+    let flatRatio: Double
+    let edgeStrength: Double
+    let effectiveSharpnessRatio: Double
+    let isFakeUpscaledBlur: Bool
     let isHDR10Bit: Bool
     let codecName: String
     let profile: VideoContentProfile
     let reason: String
-    let recommendedUpscalerID: String      // "metalfx" or a FluxaModelSpec.id
+    let recommendedUpscalerID: String
     let recommendedUpscalerName: String
-    let recommendedInterpMode: String      // "apple_optical_flow" or "rife-neural-coreml"
+    let recommendedInterpMode: String
     let recommendedDenoise: Double
     let recommendedScale: UpscaleScale
+    let recommendedPreDownscale: PreDownscaleMode
     let recommendedTargetFPS: TargetFPSChoice
 
     var resolutionLabel: String { "\(width)×\(height)" }
@@ -320,9 +343,10 @@ struct VideoAnalysisReport: Equatable {
 
 struct RenderSettings: Equatable, Codable {
     var scale: UpscaleScale = .x2
-    var upscalerModelID: String = "auto"   // "auto", "metalfx", or FluxaModelSpec.id
+    var upscalerModelID: String = "auto"
+    var preDownscale: PreDownscaleMode = .auto
     var targetFPS: TargetFPSChoice = .fps60
-    var interpEngineID: String = "auto"    // "auto", "off", "apple_optical_flow", or "rife-neural-coreml"
+    var interpEngineID: String = "auto"
     var slowMo: SlowMoChoice = .none
     var faceProtection: Bool = true
     var preserveHDR: Bool = true
@@ -331,12 +355,13 @@ struct RenderSettings: Equatable, Codable {
     var codec: ExportCodecChoice = .hevc10Bit
     var quality: Double = 0.88
     var trimStartSec: Double = 0
-    var trimEndSec: Double = 0             // 0 means full duration
+    var trimEndSec: Double = 0
 }
 
 enum RenderJobStatus: String, Codable {
     case queued = "Queued"
     case rendering = "Rendering"
+    case paused = "Paused"
     case cooling = "Cooling Down"
     case completed = "Completed"
     case failed = "Failed"

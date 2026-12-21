@@ -65,7 +65,7 @@ struct QueueView: View {
                     .background(Capsule().fill(statusColor(job.status).opacity(0.16)))
             }
 
-            if job.status == .rendering || job.status == .cooling {
+            if job.status == .rendering || job.status == .cooling || job.status == .paused {
                 ProgressView(value: job.progress)
                     .tint(job.status == .cooling ? .orange : .white)
                 HStack {
@@ -128,6 +128,7 @@ struct QueueView: View {
         switch st {
         case .completed: return .green
         case .cooling: return .orange
+        case .paused: return .yellow
         case .failed, .cancelled: return .red
         default: return .white
         }

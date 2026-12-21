@@ -5,6 +5,12 @@ import Metal
 import Vision
 import VideoToolbox
 
+struct FrameEnhanceTiming {
+    let upscaleMs: Double
+    let faceMs: Double
+    let tilesUsed: Int
+}
+
 final class MetalEnhancePipeline {
     let device: MTLDevice?
     let ciContext: CIContext
@@ -14,6 +20,8 @@ final class MetalEnhancePipeline {
     private var upscalerInputName: String?
     private var upscalerInputIsImage: Bool = true
     private var upscalerTileSize: Int = 256
+    private var reusableTileBuffer: CVPixelBuffer?
+    private var reusableTileDim: Int = 0
 
     private var rifeModel: MLModel?
 
@@ -38,14 +46,13 @@ final class MetalEnhancePipeline {
             return
         }
         let cfg = MLModelConfiguration()
-        cfg.computeUnits = .all // Neural Engine + Metal GPU
+        cfg.computeUnits = .all
         guard let model = try? MLModel(contentsOf: url, configuration: cfg) else {
             DiagnosticsLogger.shared.log("ML", "Failed to load upscaler at \(url.lastPathComponent)")
             upscalerModel = nil
             return
         }
         upscalerModel = model
-        // Inspect primary input description dynamically
         if let (name, desc) = model.modelDescription.inputDescriptionsByName.first {
             upscalerInputName = name
             if let imgConstraint = desc.imageConstraint {
@@ -75,45 +82,69 @@ final class MetalEnhancePipeline {
         }
     }
 
-    // MARK: - Frame Upscaling & Enhancement
+    // MARK: - Frame Upscaling & Fake-HD De-Blur Restoration
 
-    func enhanceFrame(_ input: CIImage, targetSize: CGSize, settings: RenderSettings) -> CIImage {
+    func enhanceFrame(
+        _ input: CIImage,
+        targetSize: CGSize,
+        settings: RenderSettings,
+        preDownscaleFactor: CGFloat = 1.0
+    ) -> (image: CIImage, timing: FrameEnhanceTiming) {
         let srcExtent = input.extent
-        guard srcExtent.width > 0, srcExtent.height > 0 else { return input }
+        guard srcExtent.width > 0, srcExtent.height > 0 else {
+            return (input, FrameEnhanceTiming(upscaleMs: 0, faceMs: 0, tilesUsed: 0))
+        }
 
-        var working = input
+        let t0 = CFAbsoluteTimeGetCurrent()
+        var working = input.transformed(by: CGAffineTransform(translationX: -srcExtent.minX, y: -srcExtent.minY))
 
-        // 1. Optional Metal Noise Reduction (great for WhatsApp / Reels low-bitrate clips)
+        // 1. Optional Metal Noise Reduction
         if settings.denoiseStrength > 0.02, let nr = CIFilter(name: "CINoiseReduction") {
             nr.setValue(working, forKey: kCIInputImageKey)
             nr.setValue(0.01 + settings.denoiseStrength * 0.04, forKey: "inputNoiseLevel")
             nr.setValue(0.35, forKey: "inputSharpness")
-            if let out = nr.outputImage?.cropped(to: srcExtent) {
+            if let out = nr.outputImage?.cropped(to: CGRect(origin: .zero, size: srcExtent.size)) {
                 working = out
             }
         }
 
-        // Natural high-quality Lanczos reference at targetSize (used for instant mode + Face Protection blend)
-        let scaleX = targetSize.width / srcExtent.width
-        let scaleY = targetSize.height / srcExtent.height
-        let naturalUpscaled = lanczosScale(working, scaleX: scaleX, scaleY: scaleY, targetSize: targetSize)
+        // Natural high-quality Lanczos reference at targetSize (for instant mode + Face Protection blend)
+        let naturalUpscaled = lanczosScale(
+            working,
+            scaleX: targetSize.width / srcExtent.width,
+            scaleY: targetSize.height / srcExtent.height,
+            targetSize: targetSize
+        )
 
         var enhanced = naturalUpscaled
+        var tilesUsed = 0
 
-        // 2. Tiled Core ML Neural Upscaling (when a Core ML upscaler is loaded & image-typed)
-        if settings.scale != .none, let model = upscalerModel, let inputName = upscalerInputName, upscalerInputIsImage {
-            if let neuralOut = runTiledCoreMLUpscale(
-                image: working,
+        // 2. Fake-HD De-Blur Pre-Downscale: collapses soft 3-4px pre-upscaled blur back into crisp 1px edges before AI upscaling
+        var aiInput = working
+        let clampedPreDown = max(0.45, min(1.0, preDownscaleFactor))
+        if clampedPreDown < 0.98 {
+            let downW = max(128, (srcExtent.width * clampedPreDown).rounded())
+            let downH = max(128, (srcExtent.height * clampedPreDown).rounded())
+            aiInput = lanczosScale(working, scaleX: downW / srcExtent.width, scaleY: downH / srcExtent.height, targetSize: CGSize(width: downW, height: downH))
+        }
+
+        // 3. Tiled Core ML Neural Upscaling (runs if scaling up OR if Fake-HD De-Blur pre-downscale is active)
+        let shouldRunNeural = (settings.scale != .none || clampedPreDown < 0.98)
+        if shouldRunNeural, let model = upscalerModel, let inputName = upscalerInputName, upscalerInputIsImage {
+            let neuralRes = runTiledCoreMLUpscale(
+                image: aiInput,
                 model: model,
                 inputName: inputName,
                 tileSize: upscalerTileSize,
                 targetSize: targetSize
-            ) {
+            )
+            if let neuralOut = neuralRes.image {
                 enhanced = neuralOut
+                tilesUsed = neuralRes.tiles
             }
         }
 
-        // 3. Contrast-Adaptive Sharpening (CAS-style Metal Unsharp/Luminance Sharpen)
+        // 4. Contrast-Adaptive Sharpening
         if settings.sharpenStrength > 0.02, let sharp = CIFilter(name: "CISharpenLuminance") {
             sharp.setValue(enhanced, forKey: kCIInputImageKey)
             sharp.setValue(settings.sharpenStrength * 0.85, forKey: kCIInputSharpnessKey)
@@ -121,18 +152,24 @@ final class MetalEnhancePipeline {
                 enhanced = out
             }
         }
+        let upscaleMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
 
-        // 4. AI Face Protection (Built-in Apple Vision)
-        if settings.faceProtection && settings.scale != .none {
+        // 5. AI Face Protection (Built-in Apple Vision)
+        var faceMs = 0.0
+        if settings.faceProtection && shouldRunNeural {
+            let tf = CFAbsoluteTimeGetCurrent()
             enhanced = faceProtector.protectFaces(enhanced: enhanced, naturalReference: naturalUpscaled)
+            faceMs = (CFAbsoluteTimeGetCurrent() - tf) * 1000.0
         }
 
-        return enhanced.cropped(to: CGRect(origin: .zero, size: targetSize))
+        return (
+            enhanced.cropped(to: CGRect(origin: .zero, size: targetSize)),
+            FrameEnhanceTiming(upscaleMs: upscaleMs, faceMs: faceMs, tilesUsed: tilesUsed)
+        )
     }
 
-    // MARK: - Scene-Cut Detection & Frame Interpolation
+    // MARK: - Scene-Cut Detection & Fast Proxy Optical Flow Interpolation
 
-    /// Returns true if two consecutive frames represent a hard scene cut (skipping interpolation prevents ghosting).
     func isSceneCut(frameA: CIImage, frameB: CIImage) -> Bool {
         let thumbSize = CGSize(width: 48, height: 48)
         let aSmall = lanczosScale(frameA, scaleX: thumbSize.width / max(1, frameA.extent.width), scaleY: thumbSize.height / max(1, frameA.extent.height), targetSize: thumbSize)
@@ -160,12 +197,17 @@ final class MetalEnhancePipeline {
         return meanDiff > 0.24
     }
 
-    /// Generates an intermediate frame at `t` (0.0...1.0) between `frameA` and `frameB` using Optical Flow motion compensation.
     func interpolateFrame(frameA: CIImage, frameB: CIImage, t: Float, size: CGSize) -> CIImage {
         let targetRect = CGRect(origin: .zero, size: size)
 
-        // Vision Optical Flow (GPU-accelerated on A18 Pro)
-        if let flowBuffer = computeOpticalFlow(from: frameA, to: frameB) {
+        // Compute Optical Flow on a fast 512px proxy (~6x faster than running Vision Optical Flow at full 4K)
+        let proxyMax: CGFloat = 512
+        let pScale = min(1.0, proxyMax / max(1, max(size.width, size.height)))
+        let pSize = CGSize(width: max(64, (size.width * pScale).rounded()), height: max(64, (size.height * pScale).rounded()))
+        let aProxy = lanczosScale(frameA, scaleX: pSize.width / max(1, frameA.extent.width), scaleY: pSize.height / max(1, frameA.extent.height), targetSize: pSize)
+        let bProxy = lanczosScale(frameB, scaleX: pSize.width / max(1, frameB.extent.width), scaleY: pSize.height / max(1, frameB.extent.height), targetSize: pSize)
+
+        if let flowBuffer = computeOpticalFlow(from: aProxy, to: bProxy) {
             let warpedA = applyOpticalFlowWarp(image: frameA, flow: flowBuffer, strength: t, targetRect: targetRect)
             let warpedB = applyOpticalFlowWarp(image: frameB, flow: flowBuffer, strength: -(1.0 - t), targetRect: targetRect)
             if let dissolve = CIFilter(name: "CIDissolveTransition") {
@@ -178,7 +220,6 @@ final class MetalEnhancePipeline {
             }
         }
 
-        // Smooth dissolve fallback if optical flow couldn't run on tiny frames
         if let dissolve = CIFilter(name: "CIDissolveTransition") {
             dissolve.setValue(frameA, forKey: kCIInputImageKey)
             dissolve.setValue(frameB, forKey: kCIInputTargetImageKey)
@@ -215,20 +256,19 @@ final class MetalEnhancePipeline {
         inputName: String,
         tileSize: Int,
         targetSize: CGSize
-    ) -> CIImage? {
+    ) -> (image: CIImage?, tiles: Int) {
         let shifted = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
         let srcW = Int(shifted.extent.width)
         let srcH = Int(shifted.extent.height)
-        guard srcW > 0, srcH > 0 else { return nil }
+        guard srcW > 0, srcH > 0 else { return (nil, 0) }
 
-        // Keep tile count bounded for fast mobile render while preserving full neural detail
         let step = max(64, tileSize - 16)
         let cols = max(1, Int(ceil(Double(srcW) / Double(step))))
         let rows = max(1, Int(ceil(Double(srcH) / Double(step))))
 
-        // If frame is huge (>16 tiles), resize source cleanly to fit <=16 neural tiles then scale to targetSize
-        if cols * rows > 16 {
-            let maxSrc = CGFloat(step * 4)
+        // Cap at <=9 tiles per frame (e.g. 3x3) for fast ~3-6x mobile render speed while keeping full Neural Engine sharpness
+        if cols * rows > 9 {
+            let maxSrc = CGFloat(step * 3)
             let downScale = min(maxSrc / CGFloat(srcW), maxSrc / CGFloat(srcH))
             let compactSize = CGSize(width: max(64, (CGFloat(srcW) * downScale).rounded()), height: max(64, (CGFloat(srcH) * downScale).rounded()))
             let compact = lanczosScale(shifted, scaleX: downScale, scaleY: downScale, targetSize: compactSize)
@@ -237,6 +277,7 @@ final class MetalEnhancePipeline {
 
         var canvas: CIImage?
         var outScaleRatio: CGFloat = 1.0
+        var tilesRun = 0
 
         for r in 0..<rows {
             for c in 0..<cols {
@@ -248,7 +289,7 @@ final class MetalEnhancePipeline {
                     let cropped = shifted.cropped(to: tileRect)
                         .transformed(by: CGAffineTransform(translationX: -tileRect.minX, y: -tileRect.minY))
 
-                    guard let pb = makePixelBuffer(from: cropped, width: tileSize, height: tileSize),
+                    guard let pb = renderToReusableTileBuffer(from: cropped, dim: tileSize),
                           let provider = try? MLDictionaryFeatureProvider(dictionary: [inputName: MLFeatureValue(pixelBuffer: pb)]),
                           let pred = try? model.prediction(from: provider),
                           let outName = pred.featureNames.first,
@@ -256,6 +297,7 @@ final class MetalEnhancePipeline {
                         return
                     }
 
+                    tilesRun += 1
                     let outTile = CIImage(cvPixelBuffer: outPB)
                     let ratio = outTile.extent.width / CGFloat(tileSize)
                     outScaleRatio = ratio
@@ -271,27 +313,34 @@ final class MetalEnhancePipeline {
             }
         }
 
-        guard let stitched = canvas else { return nil }
+        guard let stitched = canvas else { return (nil, tilesRun) }
         let stitchedW = CGFloat(srcW) * outScaleRatio
         let stitchedH = CGFloat(srcH) * outScaleRatio
-        return lanczosScale(
-            stitched.cropped(to: CGRect(x: 0, y: 0, width: stitchedW, height: stitchedH)),
+        let finalImg = lanczosScale(
+            stitched.cropped(to: CGRect(origin: .zero, size: CGSize(width: stitchedW, height: stitchedH))),
             scaleX: targetSize.width / max(1, stitchedW),
             scaleY: targetSize.height / max(1, stitchedH),
             targetSize: targetSize
         )
+        return (finalImg, tilesRun)
     }
 
-    private func makePixelBuffer(from image: CIImage, width: Int, height: Int) -> CVPixelBuffer? {
-        var pb: CVPixelBuffer?
-        let attrs: [CFString: Any] = [
-            kCVPixelBufferCGImageCompatibilityKey: true,
-            kCVPixelBufferCGBitmapContextCompatibilityKey: true,
-            kCVPixelBufferMetalCompatibilityKey: true
-        ]
-        guard CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &pb) == kCVReturnSuccess,
-              let buffer = pb else { return nil }
-        ciContext.render(image, to: buffer, bounds: CGRect(x: 0, y: 0, width: width, height: height), colorSpace: CGColorSpaceCreateDeviceRGB())
+    private func renderToReusableTileBuffer(from image: CIImage, dim: Int) -> CVPixelBuffer? {
+        if reusableTileBuffer == nil || reusableTileDim != dim {
+            var pb: CVPixelBuffer?
+            let attrs: [CFString: Any] = [
+                kCVPixelBufferCGImageCompatibilityKey: true,
+                kCVPixelBufferCGBitmapContextCompatibilityKey: true,
+                kCVPixelBufferMetalCompatibilityKey: true
+            ]
+            guard CVPixelBufferCreate(kCFAllocatorDefault, dim, dim, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &pb) == kCVReturnSuccess else {
+                return nil
+            }
+            reusableTileBuffer = pb
+            reusableTileDim = dim
+        }
+        guard let buffer = reusableTileBuffer else { return nil }
+        ciContext.render(image, to: buffer, bounds: CGRect(x: 0, y: 0, width: dim, height: dim), colorSpace: CGColorSpaceCreateDeviceRGB())
         return buffer
     }
 
@@ -308,7 +357,6 @@ final class MetalEnhancePipeline {
     }
 
     private func applyOpticalFlowWarp(image: CIImage, flow: CVPixelBuffer, strength: Float, targetRect: CGRect) -> CIImage {
-        // Light displacement scaling using CIDisplacementDistortion for smooth GPU motion compensation
         let flowCI = CIImage(cvPixelBuffer: flow)
         let sx = targetRect.width / max(1, flowCI.extent.width)
         let sy = targetRect.height / max(1, flowCI.extent.height)

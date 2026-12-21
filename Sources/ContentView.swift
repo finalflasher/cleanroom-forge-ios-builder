@@ -334,6 +334,14 @@ struct ContentView: View {
                     .font(.system(size: 13.5 * txtS, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white)
                 Spacer()
+                if report.isFakeUpscaledBlur {
+                    Text("Soft / Fake-HD")
+                        .font(.system(size: 9.5 * txtS, weight: .bold, design: .rounded))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(Capsule().fill(Color.orange))
+                }
                 if report.isHDR10Bit {
                     Text("HDR 10-bit")
                         .font(.system(size: 9.5 * txtS, weight: .bold, design: .monospaced))
@@ -414,10 +422,39 @@ struct ContentView: View {
                 }
                 .tint(.white)
             }
+
+            preDownscaleRow
         }
         .padding(14 * uiS)
         .background(RoundedRectangle(cornerRadius: 18 * uiS, style: .continuous).fill(.ultraThinMaterial))
         .overlay(RoundedRectangle(cornerRadius: 18 * uiS, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 0.75))
+    }
+
+    private var preDownscaleRow: some View {
+        VStack(alignment: .leading, spacing: 6 * uiS) {
+            HStack {
+                Text("Fake-HD De-Blur")
+                    .font(.system(size: 12.5 * txtS, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.85))
+                Spacer()
+                Text("Downscale → AI Upscale")
+                    .font(.system(size: 10.5 * txtS, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.48))
+            }
+            HStack(spacing: 5 * uiS) {
+                ForEach(PreDownscaleMode.allCases) { mode in
+                    let active = controller.settings.preDownscale == mode
+                    Button(mode.rawValue) {
+                        controller.settings.preDownscale = mode
+                    }
+                    .font(.system(size: 11.5 * txtS, weight: active ? .semibold : .medium, design: .rounded))
+                    .foregroundStyle(active ? .black : .white.opacity(0.8))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6 * uiS)
+                    .background(Capsule().fill(active ? Color.white : Color.white.opacity(0.08)))
+                }
+            }
+        }
     }
 
     private var interpolationControlsCard: some View {
