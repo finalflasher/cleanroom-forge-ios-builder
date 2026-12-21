@@ -52,6 +52,22 @@ final class RenderLifecycleGate: @unchecked Sendable {
 }
 
 enum VideoRenderEngine {
+    private final class RenderStats {
+        var totalProcessedFrames = 0
+        var totalWrittenFrames = 0
+        var sumUpscaleMs = 0.0
+        var sumFaceMs = 0.0
+        var sumInterpMs = 0.0
+        var sumEncodeMs = 0.0
+        var tilesPerFrame = 0
+        var sceneCuts = 0
+        var thermalPauses = 0
+        var bgPauses = 0
+        var peakRAM: Double = DiagnosticsLogger.appFootprintMB()
+        var nextMilestonePct = 20
+        var lastPhase = "init"
+    }
+
     private enum SegmentExitReason {
         case finishedAll
         case pausedForBackground(resumeAtSec: Double, segmentURL: URL?, framesInSegment: Int)
@@ -196,40 +212,28 @@ enum VideoRenderEngine {
 
         var segmentURLs: [URL] = []
         var cursorSec = startSec
-        var totalProcessedFrames = 0
-        var totalWrittenFrames = 0
-        var sumUpscaleMs = 0.0
-        var sumFaceMs = 0.0
-        var sumInterpMs = 0.0
-        var sumEncodeMs = 0.0
-        var tilesPerFrame = 0
-        var sceneCuts = 0
-        var thermalPauses = 0
-        var bgPauses = 0
-        var peakRAM = DiagnosticsLogger.appFootprintMB()
-        var nextMilestonePct = 20
-        var lastPhase = "init"
+        let stats = RenderStats()
         var finishedCleanly = false
 
         func flushTelemetry(outcome: String) {
             let elapsed = max(0.1, Date().timeIntervalSince(renderStart))
-            let denom = Double(max(1, totalProcessedFrames))
-            telemetry.tilesPerFrame = tilesPerFrame
-            telemetry.framesProcessed = totalProcessedFrames
-            telemetry.framesWritten = totalWrittenFrames
-            telemetry.sceneCutsSkipped = sceneCuts
-            telemetry.avgUpscaleMs = sumUpscaleMs / denom
-            telemetry.avgFaceMs = sumFaceMs / denom
-            telemetry.avgInterpMs = sumInterpMs / denom
-            telemetry.avgEncodeMs = sumEncodeMs / denom
+            let denom = Double(max(1, stats.totalProcessedFrames))
+            telemetry.tilesPerFrame = stats.tilesPerFrame
+            telemetry.framesProcessed = stats.totalProcessedFrames
+            telemetry.framesWritten = stats.totalWrittenFrames
+            telemetry.sceneCutsSkipped = stats.sceneCuts
+            telemetry.avgUpscaleMs = stats.sumUpscaleMs / denom
+            telemetry.avgFaceMs = stats.sumFaceMs / denom
+            telemetry.avgInterpMs = stats.sumInterpMs / denom
+            telemetry.avgEncodeMs = stats.sumEncodeMs / denom
             telemetry.avgTotalMs = (elapsed * 1000.0) / denom
-            telemetry.avgFPS = Double(totalProcessedFrames) / elapsed
+            telemetry.avgFPS = Double(stats.totalProcessedFrames) / elapsed
             telemetry.elapsedSec = elapsed
-            telemetry.thermalPauses = thermalPauses
-            telemetry.backgroundPauses = bgPauses
+            telemetry.thermalPauses = stats.thermalPauses
+            telemetry.backgroundPauses = stats.bgPauses
             telemetry.segmentsStitched = max(1, segmentURLs.count)
-            telemetry.peakFootprintMB = peakRAM
-            telemetry.lastPhase = lastPhase
+            telemetry.peakFootprintMB = stats.peakRAM
+            telemetry.lastPhase = stats.lastPhase
             telemetry.outcome = outcome
             DiagnosticsLogger.shared.recordRenderTelemetry(telemetry)
         }
@@ -244,8 +248,8 @@ enum VideoRenderEngine {
             try Task.checkCancellation()
 
             if lifecycleGate.isBackgrounded {
-                bgPauses += 1
-                lastPhase = "pausedBackground"
+                stats.bgPauses += 1
+                stats.lastPhase = "pausedBackground"
                 let pct = min(0.96, (cursorSec - startSec) / clipDuration)
                 flushTelemetry(outcome: "Paused")
                 DiagnosticsLogger.shared.log("RENDER", "Paused for background at \(Int(pct * 100))% (t=\(String(format: "%.2fs", cursorSec)))")
@@ -286,18 +290,7 @@ enum VideoRenderEngine {
                 lifecycleGate: lifecycleGate,
                 estTotalFrames: estTotalFrames,
                 renderStart: renderStart,
-                totalProcessedFrames: &totalProcessedFrames,
-                totalWrittenFrames: &totalWrittenFrames,
-                sumUpscaleMs: &sumUpscaleMs,
-                sumFaceMs: &sumFaceMs,
-                sumInterpMs: &sumInterpMs,
-                sumEncodeMs: &sumEncodeMs,
-                tilesPerFrame: &tilesPerFrame,
-                sceneCuts: &sceneCuts,
-                thermalPauses: &thermalPauses,
-                peakRAM: &peakRAM,
-                nextMilestonePct: &nextMilestonePct,
-                lastPhase: &lastPhase,
+                stats: stats,
                 onFlushTelemetry: { flushTelemetry(outcome: "In Progress") },
                 onProgress: onProgress
             )
@@ -314,8 +307,8 @@ enum VideoRenderEngine {
                     segmentURLs.append(s)
                 }
                 cursorSec = max(cursorSec, resumeAtSec)
-                bgPauses += 1
-                lastPhase = "pausedBackground"
+                stats.bgPauses += 1
+                stats.lastPhase = "pausedBackground"
                 let pct = min(0.96, (cursorSec - startSec) / clipDuration)
                 flushTelemetry(outcome: "Paused")
                 DiagnosticsLogger.shared.log("RENDER", "Saved segment #\(segmentURLs.count) & paused at \(Int(pct * 100))% (resume=\(String(format: "%.2fs", cursorSec)))")
@@ -333,8 +326,8 @@ enum VideoRenderEngine {
             case .interruptedRecoverable(let resumeAtSec):
                 try? FileManager.default.removeItem(at: segURL)
                 cursorSec = max(cursorSec, resumeAtSec)
-                bgPauses += 1
-                lastPhase = "recoveredInterrupt"
+                stats.bgPauses += 1
+                stats.lastPhase = "recoveredInterrupt"
                 let pct = min(0.96, (cursorSec - startSec) / clipDuration)
                 flushTelemetry(outcome: "Paused")
                 DiagnosticsLogger.shared.log("RENDER", "Recovered iOS background interrupt (-11847/-16121) — resuming at \(String(format: "%.2fs", cursorSec))")
@@ -356,14 +349,14 @@ enum VideoRenderEngine {
         }
 
         // Pass 2: Lossless passthrough composition of enhanced video segment(s) + untouched original audio
-        lastPhase = "muxingAudio"
+        stats.lastPhase = "muxingAudio"
         let includeAudio = (settings.slowMo == .none)
         let audioTrack: AVAssetTrack? = includeAudio ? (try? await asset.loadTracks(withMediaType: .audio).first) : nil
         let hasAudio = (audioTrack != nil)
 
         onProgress(RenderProgressUpdate(
             progress: 0.98,
-            fps: Double(totalProcessedFrames) / max(0.1, Date().timeIntervalSince(renderStart)),
+            fps: Double(stats.totalProcessedFrames) / max(0.1, Date().timeIntervalSince(renderStart)),
             etaLabel: "Finalizing…",
             statusMessage: hasAudio ? "Muxing original audio losslessly…" : "Finalizing export…",
             isCooling: false,
@@ -386,12 +379,12 @@ enum VideoRenderEngine {
             return lvl >= 0 ? Int((lvl * 100).rounded()) : startBattery
         }
         telemetry.endBatteryPct = endBattery
-        lastPhase = "completed"
+        stats.lastPhase = "completed"
         finishedCleanly = true
         flushTelemetry(outcome: "Completed")
 
         DiagnosticsLogger.shared.log("RENDER", String(format: "Completed %dx%d @ %dfps in %.1fs (%.2f fps, upscale=%.0fms, interp=%.0fms, encode=%.0fms, bgPauses=%d, segs=%d)",
-                                                      outW, outH, Int(outFPS.rounded()), telemetry.elapsedSec, telemetry.avgFPS, telemetry.avgUpscaleMs, telemetry.avgInterpMs, telemetry.avgEncodeMs, bgPauses, segmentURLs.count))
+                                                      outW, outH, Int(outFPS.rounded()), telemetry.elapsedSec, telemetry.avgFPS, telemetry.avgUpscaleMs, telemetry.avgInterpMs, telemetry.avgEncodeMs, stats.bgPauses, segmentURLs.count))
 
         onProgress(RenderProgressUpdate(
             progress: 1.0,
@@ -427,18 +420,7 @@ enum VideoRenderEngine {
         lifecycleGate: RenderLifecycleGate,
         estTotalFrames: Int,
         renderStart: Date,
-        totalProcessedFrames: inout Int,
-        totalWrittenFrames: inout Int,
-        sumUpscaleMs: inout Double,
-        sumFaceMs: inout Double,
-        sumInterpMs: inout Double,
-        sumEncodeMs: inout Double,
-        tilesPerFrame: inout Int,
-        sceneCuts: inout Int,
-        thermalPauses: inout Int,
-        peakRAM: inout Double,
-        nextMilestonePct: inout Int,
-        lastPhase: inout String,
+        stats: RenderStats,
         onFlushTelemetry: () -> Void,
         onProgress: @escaping @Sendable (RenderProgressUpdate) -> Void
     ) async throws -> SegmentExitReason {
@@ -519,7 +501,7 @@ enum VideoRenderEngine {
                     break
                 }
 
-                lastPhase = "decoding"
+                stats.lastPhase = "decoding"
                 guard let sample = videoOutput.copyNextSampleBuffer() else { break }
 
                 if writer.status == .failed {
@@ -528,9 +510,9 @@ enum VideoRenderEngine {
 
                 let thermal = ProcessInfo.processInfo.thermalState
                 if thermal == .serious || thermal == .critical {
-                    thermalPauses += 1
-                    lastPhase = "cooling"
-                    let pct = min(0.96, Double(totalProcessedFrames) / Double(estTotalFrames))
+                    stats.thermalPauses += 1
+                    stats.lastPhase = "cooling"
+                    let pct = min(0.96, Double(stats.totalProcessedFrames) / Double(estTotalFrames))
                     onProgress(RenderProgressUpdate(
                         progress: pct,
                         fps: 0,
@@ -545,7 +527,7 @@ enum VideoRenderEngine {
                 let srcPTS = CMSampleBufferGetPresentationTimeStamp(sample)
                 let srcSec = CMTimeGetSeconds(srcPTS)
 
-                lastPhase = "upscaling"
+                stats.lastPhase = "upscaling"
                 let enhancedResult: (image: CIImage, timing: FrameEnhanceTiming)? = autoreleasepool {
                     guard let pb = CMSampleBufferGetImageBuffer(sample) else { return nil }
                     var frameCI = CIImage(cvPixelBuffer: pb)
@@ -556,50 +538,50 @@ enum VideoRenderEngine {
                 }
                 guard let enhancedResult else { continue }
                 let currentEnhanced = enhancedResult.image
-                sumUpscaleMs += enhancedResult.timing.upscaleMs
-                sumFaceMs += enhancedResult.timing.faceMs
-                if enhancedResult.timing.tilesUsed > 0 { tilesPerFrame = enhancedResult.timing.tilesUsed }
+                stats.sumUpscaleMs += enhancedResult.timing.upscaleMs
+                stats.sumFaceMs += enhancedResult.timing.faceMs
+                if enhancedResult.timing.tilesUsed > 0 { stats.tilesPerFrame = enhancedResult.timing.tilesUsed }
 
                 // Intermediate frames (60/120fps / Slow-Mo)
                 if subSteps > 1, let prev = prevEnhanced {
-                    lastPhase = "interpolating"
+                    stats.lastPhase = "interpolating"
                     let ti0 = CFAbsoluteTimeGetCurrent()
                     let cut = pipeline.isSceneCut(frameA: prev, frameB: currentEnhanced)
-                    if cut { sceneCuts += 1 }
+                    if cut { stats.sceneCuts += 1 }
                     for step in 1..<subSteps {
                         let frac = Float(step) / Float(subSteps)
                         let midFrame: CIImage = autoreleasepool {
                             cut ? (frac < 0.5 ? prev : currentEnhanced) : pipeline.interpolateFrame(frameA: prev, frameB: currentEnhanced, t: frac, size: targetSize)
                         }
                         let pts = CMTimeMultiply(outFrameDuration, multiplier: Int32(segWrittenFrames))
-                        lastPhase = "encoding"
+                        stats.lastPhase = "encoding"
                         let te0 = CFAbsoluteTimeGetCurrent()
-                        try await appendCIFrame(midFrame, at: pts, adaptor: adaptor, input: videoInput, writer: writer, context: pipeline.ciContext, size: targetSize, isHDR: isHDR, frameIdx: totalWrittenFrames)
-                        sumEncodeMs += (CFAbsoluteTimeGetCurrent() - te0) * 1000.0
+                        try await appendCIFrame(midFrame, at: pts, adaptor: adaptor, input: videoInput, writer: writer, context: pipeline.ciContext, size: targetSize, isHDR: isHDR, frameIdx: stats.totalWrittenFrames)
+                        stats.sumEncodeMs += (CFAbsoluteTimeGetCurrent() - te0) * 1000.0
                         segWrittenFrames += 1
-                        totalWrittenFrames += 1
+                        stats.totalWrittenFrames += 1
                     }
-                    sumInterpMs += (CFAbsoluteTimeGetCurrent() - ti0) * 1000.0
+                    stats.sumInterpMs += (CFAbsoluteTimeGetCurrent() - ti0) * 1000.0
                 }
 
                 let pts = CMTimeMultiply(outFrameDuration, multiplier: Int32(segWrittenFrames))
-                lastPhase = "encoding"
+                stats.lastPhase = "encoding"
                 let te0 = CFAbsoluteTimeGetCurrent()
-                try await appendCIFrame(currentEnhanced, at: pts, adaptor: adaptor, input: videoInput, writer: writer, context: pipeline.ciContext, size: targetSize, isHDR: isHDR, frameIdx: totalWrittenFrames)
-                sumEncodeMs += (CFAbsoluteTimeGetCurrent() - te0) * 1000.0
+                try await appendCIFrame(currentEnhanced, at: pts, adaptor: adaptor, input: videoInput, writer: writer, context: pipeline.ciContext, size: targetSize, isHDR: isHDR, frameIdx: stats.totalWrittenFrames)
+                stats.sumEncodeMs += (CFAbsoluteTimeGetCurrent() - te0) * 1000.0
                 segWrittenFrames += 1
-                totalWrittenFrames += 1
+                stats.totalWrittenFrames += 1
 
                 prevEnhanced = currentEnhanced
                 segProcessedFrames += 1
-                totalProcessedFrames += 1
+                stats.totalProcessedFrames += 1
                 lastSrcTimestampSec = max(lastSrcTimestampSec, srcSec + (1.0 / srcFPS))
 
-                if totalProcessedFrames % 2 == 0 || totalProcessedFrames == estTotalFrames {
+                if stats.totalProcessedFrames % 2 == 0 || stats.totalProcessedFrames == estTotalFrames {
                     let elapsed = max(0.1, Date().timeIntervalSince(renderStart))
-                    let fps = Double(totalProcessedFrames) / elapsed
-                    let pct = min(0.97, Double(totalProcessedFrames) / Double(estTotalFrames))
-                    let remFrames = max(0, estTotalFrames - totalProcessedFrames)
+                    let fps = Double(stats.totalProcessedFrames) / elapsed
+                    let pct = min(0.97, Double(stats.totalProcessedFrames) / Double(estTotalFrames))
+                    let remFrames = max(0, estTotalFrames - stats.totalProcessedFrames)
                     let remSec = fps > 0.05 ? Double(remFrames) / fps : 0
                     let etaStr = remSec < 60 ? String(format: "%.0fs left", remSec) : String(format: "%.0fm %.0fs left", remSec / 60, remSec.truncatingRemainder(dividingBy: 60))
                     onProgress(RenderProgressUpdate(
@@ -612,16 +594,16 @@ enum VideoRenderEngine {
                     ))
 
                     let ram = DiagnosticsLogger.appFootprintMB()
-                    if ram > peakRAM { peakRAM = ram }
-                    if totalProcessedFrames % 6 == 0 {
+                    if ram > stats.peakRAM { stats.peakRAM = ram }
+                    if stats.totalProcessedFrames % 6 == 0 {
                         onFlushTelemetry()
                     }
                     let pctInt = Int(pct * 100)
-                    if pctInt >= nextMilestonePct {
-                        let d = Double(max(1, totalProcessedFrames))
+                    if pctInt >= stats.nextMilestonePct {
+                        let d = Double(max(1, stats.totalProcessedFrames))
                         DiagnosticsLogger.shared.log("RENDER", String(format: "Milestone %d%% | %.2f fps | upscale=%.0fms interp=%.0fms encode=%.0fms | RAM=%.0fMB",
-                                                                      pctInt, fps, sumUpscaleMs / d, sumInterpMs / d, sumEncodeMs / d, ram))
-                        nextMilestonePct += 20
+                                                                      pctInt, fps, stats.sumUpscaleMs / d, stats.sumInterpMs / d, stats.sumEncodeMs / d, ram))
+                        stats.nextMilestonePct += 20
                     }
                 }
             }
@@ -641,7 +623,7 @@ enum VideoRenderEngine {
             return pausedHit ? .pausedForBackground(resumeAtSec: segStartSec, segmentURL: nil, framesInSegment: 0) : .finishedAll
         }
 
-        lastPhase = "finalizingSegment"
+        stats.lastPhase = "finalizingSegment"
         videoInput.markAsFinished()
         await withCheckedContinuation { cont in
             writer.finishWriting { cont.resume() }

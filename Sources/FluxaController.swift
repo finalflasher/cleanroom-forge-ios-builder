@@ -61,6 +61,7 @@ final class FluxaController: ObservableObject {
         self.textScale = (savedTxt >= 0.80 && savedTxt <= 1.35) ? savedTxt : 1.0
 
         setupLifecycleObservers()
+        cleanupStaleLiveActivities()
 
         Task {
             async let modelCheck: Void = self.downloader.refreshCatalog()
@@ -341,6 +342,14 @@ final class FluxaController: ObservableObject {
                     self.processNextJobIfIdle()
                 }
             }
+        }
+    }
+
+    private func cleanupStaleLiveActivities() {
+        let stale = Activity<FluxaActivityAttributes>.activities
+        guard !stale.isEmpty else { return }
+        for act in stale {
+            Task { await act.end(nil, dismissalPolicy: .immediate) }
         }
     }
 

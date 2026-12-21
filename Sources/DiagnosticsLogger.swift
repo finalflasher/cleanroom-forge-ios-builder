@@ -37,8 +37,19 @@ final class DiagnosticsLogger: @unchecked Sendable {
     private var events: [String] = []
     private let maxEvents = 600
     private var lastRenderTelemetry: RenderTelemetrySnapshot? = nil
+    private let breadcrumbURL: URL
+    private let previousSessionBreadcrumb: String?
 
     private init() {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let url = caches.appendingPathComponent("fluxa_prev_session.txt")
+        self.breadcrumbURL = url
+        if let prev = try? String(contentsOf: url, encoding: .utf8), !prev.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            self.previousSessionBreadcrumb = prev
+        } else {
+            self.previousSessionBreadcrumb = nil
+        }
         UIDevice.current.isBatteryMonitoringEnabled = true
         log("APP", "Fluxa session started (thermal=\(Self.thermalName(ProcessInfo.processInfo.thermalState)), availRAM=\(Int(Self.availableMemoryMB()))MB)")
         NotificationCenter.default.addObserver(
@@ -65,7 +76,21 @@ final class DiagnosticsLogger: @unchecked Sendable {
     func recordRenderTelemetry(_ snapshot: RenderTelemetrySnapshot) {
         lock.lock()
         lastRenderTelemetry = snapshot
+        let tail = events.suffix(12).joined(separator: "\n")
         lock.unlock()
+        persistBreadcrumb(snapshot: snapshot, recentEvents: tail)
+    }
+
+    private func persistBreadcrumb(snapshot: RenderTelemetrySnapshot, recentEvents: String) {
+        var lines: [String] = []
+        lines.append("Source: \(snapshot.sourceSummary) -> Output: \(snapshot.outputSummary) | Outcome: \(snapshot.outcome) | LastPhase: \(snapshot.lastPhase)")
+        lines.append(String(format: "Engine: %@ | PreDown=%.2fx | Frames: %d in -> %d out | AvgFPS=%.2f | Elapsed=%.1fs | PeakRAM=%.1fMB",
+                            snapshot.upscalerName, snapshot.preDownscaleFactor, snapshot.framesProcessed, snapshot.framesWritten, snapshot.avgFPS, snapshot.elapsedSec, snapshot.peakFootprintMB))
+        if !recentEvents.isEmpty {
+            lines.append(recentEvents)
+        }
+        let text = lines.joined(separator: "\n")
+        try? text.write(to: breadcrumbURL, atomically: true, encoding: .utf8)
     }
 
     func snapshotEvents() -> [String] {
@@ -154,6 +179,10 @@ final class DiagnosticsLogger: @unchecked Sendable {
         let ev = snapshotEvents()
         out.append("--- Internal Event Telemetry (\(ev.count)) ---")
         out.append(ev.joined(separator: "\n"))
+        if let prev = previousSessionBreadcrumb, lastRenderTelemetry == nil {
+            out.append("--- Previous Session Crash/Exit Breadcrumb ---")
+            out.append(prev)
+        }
         out.append("=== End Fluxa Diagnostics ===")
         return out.joined(separator: "\n")
     }
