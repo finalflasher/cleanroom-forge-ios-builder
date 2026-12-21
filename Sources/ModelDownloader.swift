@@ -24,7 +24,7 @@ final class ModelDownloader: ObservableObject {
     @Published var lastRefreshStatus: String = "Checking latest Core ML models…"
     @Published var newModelsAvailableCount: Int = 0
 
-    private let catalogKey = "fluxa.savedCatalogV1"
+    private let catalogKey = "fluxa.savedCatalogV2"
     private let installedSHAKey = "fluxa.installedRepoSHAsV1"
     private var installedSHAs: [String: String] = [:]
     private var latestSHAs: [String: String] = [:]
@@ -57,6 +57,18 @@ final class ModelDownloader: ObservableObject {
             .appendingPathComponent("compiled.mlmodelc", isDirectory: true)
     }
 
+    private func sortByQuality(_ items: [FluxaModelSpec]) -> [FluxaModelSpec] {
+        items.sorted { lhs, rhs in
+            if lhs.qualityScore != rhs.qualityScore {
+                return lhs.qualityScore > rhs.qualityScore
+            }
+            if lhs.isBuiltIn != rhs.isBuiltIn {
+                return lhs.isBuiltIn && !rhs.isBuiltIn
+            }
+            return lhs.downloads > rhs.downloads
+        }
+    }
+
     func refreshCatalog() async {
         guard !isRefreshing else { return }
         isRefreshing = true
@@ -72,11 +84,10 @@ final class ModelDownloader: ObservableObject {
         for item in result.models where seen.insert(item.id).inserted {
             merged.append(item)
         }
-        catalog = merged
+        catalog = sortByQuality(merged)
         saveCatalog()
         refreshDownloadedSet()
 
-        // Detect newly discovered models + updates to already-downloaded models
         let newlyFound = merged.filter { !previousIDs.contains($0.id) }.count
         newModelsAvailableCount = newlyFound
 
@@ -96,7 +107,7 @@ final class ModelDownloader: ObservableObject {
         } else if newlyFound > 0 {
             lastRefreshStatus = "\(newlyFound) new Core ML model(s) found · Synced \(timeStr)"
         } else {
-            lastRefreshStatus = "\(catalog.count) Core ML models up to date · \(timeStr)"
+            lastRefreshStatus = "\(catalog.count) models sorted by quality · \(timeStr)"
         }
     }
 
@@ -254,7 +265,6 @@ final class ModelDownloader: ObservableObject {
             }
         }
 
-        // Compile .mlpackage -> compiled.mlmodelc (or move pre-compiled .mlmodelc directly)
         await MainActor.run {
             self.states[spec.id]?.isCompiling = true
             self.states[spec.id]?.progress = 0.95
@@ -277,7 +287,6 @@ final class ModelDownloader: ObservableObject {
         if spec.isCompiledMLModelC {
             try FileManager.default.moveItem(at: stagingRoot, to: finalCompiledURL)
         } else {
-            // Rename staging to <bundleName>.mlpackage so MLModel.compileModel recognizes the extension
             let pkgURL = Self.modelsDirectory
                 .appendingPathComponent(spec.id, isDirectory: true)
                 .appendingPathComponent(spec.bundleName, isDirectory: true)
@@ -348,7 +357,7 @@ final class ModelDownloader: ObservableObject {
                 merged.append(item)
             }
         }
-        catalog = merged
+        catalog = sortByQuality(merged)
     }
 
     private func saveCatalog() {

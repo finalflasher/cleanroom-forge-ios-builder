@@ -23,6 +23,58 @@ enum FluxaModelKind: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum ModelQualityTier: String, Codable, CaseIterable {
+    case ultra = "Ultra Quality"
+    case high = "High Quality"
+    case balanced = "Balanced"
+    case fast = "Fast & Light"
+}
+
+enum FluxaModelCategory: String, Codable, CaseIterable, Identifiable {
+    case bestOverall = "Best Overall"
+    case restoration = "Reels & Rescue"
+    case animeAndFast = "Anime & Fast"
+    case interpolation = "60/120fps Motion"
+
+    var id: String { rawValue }
+
+    var sectionTitle: String {
+        switch self {
+        case .bestOverall: return "Best Overall · Live-Action & 4K"
+        case .restoration: return "WhatsApp, Reels & Blurry Rescue"
+        case .animeAndFast: return "Anime / 2D & Fast Everyday"
+        case .interpolation: return "60 / 120fps & Slow-Mo AI"
+        }
+    }
+
+    var guideSubtitle: String {
+        switch self {
+        case .bestOverall: return "Use for iPhone camera clips, vlogs & maximum sharpness"
+        case .restoration: return "Use for compressed, grainy, or downloaded social videos"
+        case .animeAndFast: return "Use for cartoons, anime, or quick battery-friendly upscaling"
+        case .interpolation: return "Use to turn 24/30fps into smooth 60/120fps or 2x–4x Slow-Mo"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .bestOverall: return "crown.fill"
+        case .restoration: return "sparkles"
+        case .animeAndFast: return "bolt.fill"
+        case .interpolation: return "waveform.path.ecg"
+        }
+    }
+
+    var sortOrder: Int {
+        switch self {
+        case .bestOverall: return 0
+        case .restoration: return 1
+        case .animeAndFast: return 2
+        case .interpolation: return 3
+        }
+    }
+}
+
 enum VideoContentProfile: String, Codable, CaseIterable {
     case liveAction = "Live-Action"
     case anime2D = "Anime / 2D"
@@ -99,6 +151,10 @@ struct FluxaModelSpec: Identifiable, Hashable, Codable {
     let name: String
     let subtitle: String
     let kind: FluxaModelKind
+    let category: FluxaModelCategory
+    let qualityScore: Int          // 1..100 (highest quality first)
+    let qualityTier: ModelQualityTier
+    let bestForHint: String
     let repoID: String
     let subpath: String            // e.g. "realesr_general_x4v3_256_fp16.mlmodelc" or "RIFE.mlpackage"
     let bundleName: String         // local folder name
@@ -118,42 +174,54 @@ struct FluxaModelSpec: Identifiable, Hashable, Codable {
 enum FluxaModelCatalog {
     static let builtIn: [FluxaModelSpec] = [
         FluxaModelSpec(
-            id: "realesrgan-general-x4v3-fp16",
-            name: "Real-ESRGAN General x4v3",
-            subtitle: "Pre-compiled FP16 · Ultra-Fast ANE · General & Anime",
+            id: "realesrgan-x4-full",
+            name: "Real-ESRGAN x4 Full",
+            subtitle: "Maximum 4x Neural Detail · Deep RRDB Architecture",
             kind: .upscaler,
-            repoID: "BitesBytesLab/RealESRGAN-General-x4v3-CoreML",
-            subpath: "realesr_general_x4v3_256_fp16.mlmodelc",
-            bundleName: "realesr_general_x4v3_256_fp16.mlmodelc",
-            isCompiledMLModelC: true,
+            category: .bestOverall,
+            qualityScore: 97,
+            qualityTier: .ultra,
+            bestForHint: "Highest detail recovery for camera videos, movies & 4K upscaling",
+            repoID: "mlboydaisuke/Real-ESRGAN-x4-CoreML",
+            subpath: "RealESRGAN_x4.mlpackage",
+            bundleName: "RealESRGAN_x4.mlpackage",
+            isCompiledMLModelC: false,
             scaleFactor: 4,
-            sizeBytes: 2_501_906,
+            sizeBytes: 66_857_606,
             recommendedFor: [.liveAction, .anime2D],
-            versionTag: "v4.3-fp16",
-            downloads: 450,
+            versionTag: "v4-full",
+            downloads: 380,
             isBuiltIn: true
         ),
         FluxaModelSpec(
-            id: "realesrgan-wdn-x4v3-fp16",
-            name: "Real-ESRGAN WDN Denoise x4v3",
-            subtitle: "Pre-compiled FP16 · WhatsApp / Reels Artifact Rescue",
-            kind: .upscaler,
-            repoID: "BitesBytesLab/RealESRGAN-General-x4v3-CoreML",
-            subpath: "realesr_general_wdn_x4v3_256_fp16.mlmodelc",
-            bundleName: "realesr_general_wdn_x4v3_256_fp16.mlmodelc",
-            isCompiledMLModelC: true,
-            scaleFactor: 4,
-            sizeBytes: 2_501_906,
-            recommendedFor: [.compressed],
-            versionTag: "v4.3-wdn",
-            downloads: 320,
+            id: "rife-neural-coreml",
+            name: "RIFE Neural Optical Flow",
+            subtitle: "Core ML AI Frame Interpolation · 60/120fps & Slow-Mo",
+            kind: .interpolator,
+            category: .interpolation,
+            qualityScore: 95,
+            qualityTier: .ultra,
+            bestForHint: "Best AI motion smoothing for 60/120fps & 2x–4x silky slow-motion",
+            repoID: "singletonstudio/RIFE-CoreML",
+            subpath: "RIFE.mlpackage",
+            bundleName: "RIFE.mlpackage",
+            isCompiledMLModelC: false,
+            scaleFactor: 2,
+            sizeBytes: 4_797_697,
+            recommendedFor: [.liveAction, .anime2D, .compressed, .alreadySharp],
+            versionTag: "v4-rife",
+            downloads: 310,
             isBuiltIn: true
         ),
         FluxaModelSpec(
             id: "realesrgan-x2plus-opt",
             name: "Real-ESRGAN x2plus Optimized",
-            subtitle: "High-Detail 2x Neural Engine · Crisp Live-Action",
+            subtitle: "High-Detail 2x Neural Engine · Natural Texture",
             kind: .upscaler,
+            category: .bestOverall,
+            qualityScore: 93,
+            qualityTier: .ultra,
+            bestForHint: "Best natural 1080p → 4K upscaler without plastic over-sharpening",
             repoID: "alastorid/RealESRGAN-x2plus-Optimized-CoreML",
             subpath: "RealESRGANValidated.mlpackage",
             bundleName: "RealESRGANValidated.mlpackage",
@@ -170,6 +238,10 @@ enum FluxaModelCatalog {
             name: "4x Nomos WebPhoto ESRGAN",
             subtitle: "Heavy Compression & Social Video Restoration",
             kind: .upscaler,
+            category: .restoration,
+            qualityScore: 91,
+            qualityTier: .high,
+            bestForHint: "Best for heavily compressed Instagram Reels, YouTube & old phone clips",
             repoID: "local-vision-models/4xnomoswebphoto-esrgan-coreml",
             subpath: "upscale.mlpackage",
             bundleName: "upscale.mlpackage",
@@ -182,35 +254,43 @@ enum FluxaModelCatalog {
             isBuiltIn: true
         ),
         FluxaModelSpec(
-            id: "realesrgan-x4-full",
-            name: "Real-ESRGAN x4 Full",
-            subtitle: "Maximum 4x Detail Recovery · Live-Action & 2D",
+            id: "realesrgan-general-x4v3-fp16",
+            name: "Real-ESRGAN General x4v3",
+            subtitle: "Pre-compiled FP16 · Ultra-Fast ANE · Anime & General",
             kind: .upscaler,
-            repoID: "mlboydaisuke/Real-ESRGAN-x4-CoreML",
-            subpath: "RealESRGAN_x4.mlpackage",
-            bundleName: "RealESRGAN_x4.mlpackage",
-            isCompiledMLModelC: false,
+            category: .animeAndFast,
+            qualityScore: 84,
+            qualityTier: .fast,
+            bestForHint: "Super fast 2.4 MB all-rounder — great for Anime/2D & quick renders",
+            repoID: "BitesBytesLab/RealESRGAN-General-x4v3-CoreML",
+            subpath: "realesr_general_x4v3_256_fp16.mlmodelc",
+            bundleName: "realesr_general_x4v3_256_fp16.mlmodelc",
+            isCompiledMLModelC: true,
             scaleFactor: 4,
-            sizeBytes: 66_857_606,
-            recommendedFor: [.liveAction, .anime2D],
-            versionTag: "v4-full",
-            downloads: 380,
+            sizeBytes: 2_501_906,
+            recommendedFor: [.anime2D, .liveAction],
+            versionTag: "v4.3-fp16",
+            downloads: 450,
             isBuiltIn: true
         ),
         FluxaModelSpec(
-            id: "rife-neural-coreml",
-            name: "RIFE Neural Optical Flow",
-            subtitle: "Core ML Frame Interpolation · 60/120fps & Slow-Mo",
-            kind: .interpolator,
-            repoID: "singletonstudio/RIFE-CoreML",
-            subpath: "RIFE.mlpackage",
-            bundleName: "RIFE.mlpackage",
-            isCompiledMLModelC: false,
-            scaleFactor: 2,
-            sizeBytes: 4_797_697,
-            recommendedFor: [.liveAction, .anime2D, .compressed, .alreadySharp],
-            versionTag: "v4-rife",
-            downloads: 310,
+            id: "realesrgan-wdn-x4v3-fp16",
+            name: "Real-ESRGAN WDN Denoise x4v3",
+            subtitle: "Pre-compiled FP16 · Fast WhatsApp / Low-Light Cleanup",
+            kind: .upscaler,
+            category: .restoration,
+            qualityScore: 82,
+            qualityTier: .fast,
+            bestForHint: "Fast lightweight denoiser for grainy WhatsApp & dark indoor videos",
+            repoID: "BitesBytesLab/RealESRGAN-General-x4v3-CoreML",
+            subpath: "realesr_general_wdn_x4v3_256_fp16.mlmodelc",
+            bundleName: "realesr_general_wdn_x4v3_256_fp16.mlmodelc",
+            isCompiledMLModelC: true,
+            scaleFactor: 4,
+            sizeBytes: 2_501_906,
+            recommendedFor: [.compressed],
+            versionTag: "v4.3-wdn",
+            downloads: 320,
             isBuiltIn: true
         )
     ]

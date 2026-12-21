@@ -54,7 +54,6 @@ enum ModelDiscoveryService {
         var seen = Set<String>()
         var repoSHAs: [String: String] = [:]
 
-        // Always inspect built-in repos for latest commit SHAs
         for b in FluxaModelCatalog.builtIn {
             if seen.insert(b.repoID).inserted {
                 candidateRepos.append((b.repoID, b.kind, b.downloads, ""))
@@ -80,7 +79,6 @@ enum ModelDiscoveryService {
             }
         }
 
-        // Fetch missing SHAs for built-in repos + discover .mlpackage / .mlmodelc bundles in parallel
         let topCandidates = candidateRepos.prefix(14)
         var discovered: [FluxaModelSpec] = []
 
@@ -98,11 +96,15 @@ enum ModelDiscoveryService {
             }
         }
 
-        DiagnosticsLogger.shared.log("MODELS", "Live HF refresh discovered \(discovered.count) Core ML models across \(repoSHAs.count) repos")
-        return ModelDiscoveryResult(
-            models: discovered.sorted { $0.downloads > $1.downloads },
-            repoSHAs: repoSHAs
-        )
+        let sorted = discovered.sorted { lhs, rhs in
+            if lhs.qualityScore != rhs.qualityScore {
+                return lhs.qualityScore > rhs.qualityScore
+            }
+            return lhs.downloads > rhs.downloads
+        }
+
+        DiagnosticsLogger.shared.log("MODELS", "Live HF refresh discovered \(sorted.count) Core ML models across \(repoSHAs.count) repos")
+        return ModelDiscoveryResult(models: sorted, repoSHAs: repoSHAs)
     }
 
     /// Checks SideStore AltSource manifest for any newer Fluxa app build.
@@ -132,6 +134,74 @@ enum ModelDiscoveryService {
             )
         }
         return nil
+    }
+
+    // MARK: - Quality Scoring & Categorization
+
+    private static func scoreAndCategorize(
+        repoID: String,
+        bundlePath: String,
+        kind: FluxaModelKind,
+        sizeBytes: Int64
+    ) -> (score: Int, tier: ModelQualityTier, category: FluxaModelCategory, profiles: [VideoContentProfile], hint: String) {
+        let lower = (repoID + " " + bundlePath).lowercased()
+        let sizeMB = Double(sizeBytes) / (1024.0 * 1024.0)
+
+        if kind == .interpolator || lower.contains("rife") || lower.contains("ifrnet") {
+            let score = lower.contains("4.2") || lower.contains("v4") ? 94 : (sizeMB > 10 ? 90 : 86)
+            return (
+                score,
+                score >= 90 ? .ultra : .high,
+                .interpolation,
+                [.liveAction, .anime2D, .compressed, .alreadySharp],
+                "AI frame interpolation for smooth 60/120fps & slow-motion"
+            )
+        }
+
+        // Category detection
+        let category: FluxaModelCategory
+        let profiles: [VideoContentProfile]
+        let hint: String
+
+        if lower.contains("nomos") || lower.contains("wdn") || lower.contains("denoise") || lower.contains("webphoto") || lower.contains("restore") || lower.contains("ultrasharp") {
+            category = .restoration
+            profiles = [.compressed]
+            hint = "Restores compressed, grainy social media & downloaded videos"
+        } else if lower.contains("anime") || lower.contains("2d") || lower.contains("toon") || lower.contains("general") || lower.contains("lite") || lower.contains("tiny") || lower.contains("fast") || sizeMB < 8.0 {
+            category = .animeAndFast
+            profiles = lower.contains("anime") ? [.anime2D] : [.anime2D, .liveAction]
+            hint = lower.contains("anime")
+                ? "Crisp lines & clean shading for Anime, cartoons & 2D art"
+                : "Fast, lightweight upscaler for quick everyday renders"
+        } else {
+            category = .bestOverall
+            profiles = [.liveAction]
+            hint = "High-detail neural upscaling for camera clips & live-action"
+        }
+
+        // Quality score based on architecture + weight capacity
+        var score = 76
+        if lower.contains("swinir") || lower.contains("hat") || lower.contains("dat") { score += 16 }
+        else if lower.contains("nomos") || lower.contains("ultrasharp") || lower.contains("realesrgan") || lower.contains("esrgan") { score += 11 }
+        else if lower.contains("span") || lower.contains("srgan") { score += 8 }
+
+        if sizeMB >= 50 { score += 7 }
+        else if sizeMB >= 25 { score += 5 }
+        else if sizeMB >= 10 { score += 3 }
+        else if sizeMB < 4 { score -= 3 }
+
+        if lower.contains("x4") || lower.contains("4x") { score += 2 }
+        if lower.contains("fp32") { score += 1 }
+        if lower.contains("tiny") || lower.contains("lite") { score -= 4 }
+
+        score = max(65, min(95, score))
+        let tier: ModelQualityTier
+        if score >= 91 { tier = .ultra }
+        else if score >= 85 { tier = .high }
+        else if score >= 79 { tier = .balanced }
+        else { tier = .fast }
+
+        return (score, tier, category, profiles, hint)
     }
 
     // MARK: - Internal Helpers
@@ -169,7 +239,6 @@ enum ModelDiscoveryService {
         downloads: Int,
         sha: String
     ) async -> FluxaModelSpec? {
-        // Skip built-in repos so we don't duplicate curated entries
         if FluxaModelCatalog.builtIn.contains(where: { $0.repoID.caseInsensitiveCompare(repoID) == .orderedSame }) {
             return nil
         }
@@ -182,23 +251,17 @@ enum ModelDiscoveryService {
             return nil
         }
 
-        // Prefer .mlmodelc, then .mlpackage
         let candidate = entries.first(where: { $0.path.hasSuffix(".mlmodelc") })
             ?? entries.first(where: { $0.path.hasSuffix(".mlpackage") })
         guard let bundle = candidate else { return nil }
 
-        // Probe recursive total size
         let totalSize = await computeBundleSize(repoID: repoID, subpath: bundle.path)
         guard totalSize > 500_000, totalSize < 350_000_000 else { return nil }
 
         let lower = repoID.lowercased()
         let isCompiled = bundle.path.hasSuffix(".mlmodelc")
         let scale = lower.contains("x2") || lower.contains("2x") ? 2 : 4
-        var profiles: [VideoContentProfile] = [.liveAction]
-        if lower.contains("anime") { profiles = [.anime2D] }
-        else if lower.contains("nomos") || lower.contains("wdn") || lower.contains("denoise") || lower.contains("webphoto") {
-            profiles = [.compressed]
-        }
+        let meta = scoreAndCategorize(repoID: repoID, bundlePath: bundle.path, kind: kind, sizeBytes: totalSize)
 
         let cleanID = repoID.lowercased().replacingOccurrences(of: "/", with: "-")
         let shortName = (repoID.split(separator: "/").last.map(String.init) ?? repoID)
@@ -211,13 +274,17 @@ enum ModelDiscoveryService {
             name: shortName,
             subtitle: "Live HF · \(isCompiled ? "Pre-compiled ANE" : "Core ML Package")",
             kind: kind,
+            category: meta.category,
+            qualityScore: meta.score,
+            qualityTier: meta.tier,
+            bestForHint: meta.hint,
             repoID: repoID,
             subpath: bundle.path,
             bundleName: (bundle.path as NSString).lastPathComponent,
             isCompiledMLModelC: isCompiled,
             scaleFactor: kind == .interpolator ? 2 : scale,
             sizeBytes: totalSize,
-            recommendedFor: profiles,
+            recommendedFor: meta.profiles,
             versionTag: String(sha.prefix(7)).isEmpty ? "live" : String(sha.prefix(7)),
             downloads: downloads,
             isBuiltIn: false

@@ -172,6 +172,7 @@ final class FluxaController: ObservableObject {
                 activeRenderTask?.cancel()
                 activeRenderTask = nil
                 isRendering = false
+                UIApplication.shared.isIdleTimerDisabled = false
                 endRenderLiveActivity(statusText: "Cancelled")
             }
             jobs[idx].status = .cancelled
@@ -227,6 +228,7 @@ final class FluxaController: ObservableObject {
         let jobID = jobs[idx].id
         let job = jobs[idx]
         isRendering = true
+        UIApplication.shared.isIdleTimerDisabled = true
         jobs[idx].status = .rendering
         jobs[idx].statusMessage = "Initializing Neural Engine…"
 
@@ -263,6 +265,7 @@ final class FluxaController: ObservableObject {
                         self.jobs[i].status = .completed
                     }
                     self.isRendering = false
+                    UIApplication.shared.isIdleTimerDisabled = false
                     self.endRenderLiveActivity(statusText: "Export Ready")
                     self.showToast("Video Enhanced! Tap Compare or Save.")
                     self.processNextJobIfIdle()
@@ -276,6 +279,7 @@ final class FluxaController: ObservableObject {
                         self.jobs[i].statusMessage = error.localizedDescription
                     }
                     self.isRendering = false
+                    UIApplication.shared.isIdleTimerDisabled = false
                     self.endRenderLiveActivity(statusText: "Failed")
                     DiagnosticsLogger.shared.log("RENDER", "Failed: \(error.localizedDescription)")
                     self.processNextJobIfIdle()
