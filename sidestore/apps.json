@@ -702,13 +702,22 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/fluxa-ios/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "tintColor": "#545458",
       "category": "photo-video",
-      "version": "1.5.0",
-      "versionDate": "2026-12-21T13:25:54Z",
-      "versionDescription": "v1.5.0 (Build 6): Fixed the instant 2% crash (Swift inout exclusivity conflict on frame #6 telemetry flush replaced with reference RenderStats), added persistent crash-breadcrumb logs across restarts, and auto-cleanup of stale Dynamic Island Live Activities on launch.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/fluxa-v1.5.0/Fluxa.ipa",
-      "size": 936019,
+      "version": "1.6.0",
+      "versionDate": "2026-12-21T13:32:54Z",
+      "versionDescription": "v1.6.0 (Build 7): Fixed the 47% OOM Jetsam crash (~19MB/frame memory leak). Replaced lazy CIImage retention with two reusable ping-pong CVPixelBuffers, strict synchronous per-frame autoreleasepool draining, 512px Vision FaceProtect proxy, and CIContext.clearCaches() every 12 frames so RAM stays flat under ~600MB from 0% to 100%.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/fluxa-v1.6.0/Fluxa.ipa",
+      "size": 937405,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.6.0",
+          "buildVersion": "7",
+          "date": "2026-12-21T13:32:54Z",
+          "localizedDescription": "v1.6.0 (Build 7): Fixed the 47% OOM Jetsam crash (~19MB/frame memory leak). Replaced lazy CIImage retention with two reusable ping-pong CVPixelBuffers, strict synchronous per-frame autoreleasepool draining, 512px Vision FaceProtect proxy, and CIContext.clearCaches() every 12 frames so RAM stays flat under ~600MB from 0% to 100%.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/fluxa-v1.6.0/Fluxa.ipa",
+          "size": 937405,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "1.5.0",
           "buildVersion": "6",
