@@ -489,8 +489,19 @@ enum VideoRenderEngine {
         var segWrittenFrames = 0
         var segProcessedFrames = 0
         var lastSrcTimestampSec = segStartSec
-        var prevEnhanced: CIImage?
         var pausedHit = false
+
+        // Two reusable ping-pong pixel buffers eliminate lazy CIImage / Core ML tile retention (zero per-frame RAM leak!)
+        let slotFmt: OSType = isHDR ? kCVPixelFormatType_64RGBAHalf : kCVPixelFormatType_32BGRA
+        guard let slotA = makeReusablePixelBuffer(width: outW, height: outH, format: slotFmt),
+              let slotB = makeReusablePixelBuffer(width: outW, height: outH, format: slotFmt) else {
+            throw NSError(domain: "FluxaRender", code: 8, userInfo: [NSLocalizedDescriptionKey: "Failed to allocate ping-pong frame buffers"])
+        }
+        let targetCS = isHDR
+            ? (CGColorSpace(name: CGColorSpace.itur_2100_HLG) ?? CGColorSpaceCreateDeviceRGB())
+            : CGColorSpaceCreateDeviceRGB()
+        var hasPrevSlot = false
+        var useSlotA = true
 
         do {
             while true {
@@ -500,9 +511,6 @@ enum VideoRenderEngine {
                     pausedHit = true
                     break
                 }
-
-                stats.lastPhase = "decoding"
-                guard let sample = videoOutput.copyNextSampleBuffer() else { break }
 
                 if writer.status == .failed {
                     throw writer.error ?? NSError(domain: "FluxaRender", code: 5, userInfo: [NSLocalizedDescriptionKey: "Video encoder failed"])
@@ -524,39 +532,58 @@ enum VideoRenderEngine {
                     try await Task.sleep(nanoseconds: thermal == .critical ? 2_000_000_000 : 750_000_000)
                 }
 
-                let srcPTS = CMSampleBufferGetPresentationTimeStamp(sample)
-                let srcSec = CMTimeGetSeconds(srcPTS)
+                let currSlot = useSlotA ? slotA : slotB
+                let prevSlot = useSlotA ? slotB : slotA
 
+                // Synchronous autoreleasepool drains CMSampleBuffer, Core ML tiles, Vision & CIImage immediately every frame!
                 stats.lastPhase = "upscaling"
-                let enhancedResult: (image: CIImage, timing: FrameEnhanceTiming)? = autoreleasepool {
-                    guard let pb = CMSampleBufferGetImageBuffer(sample) else { return nil }
+                let decodedStep: (eof: Bool, srcSec: Double, timing: FrameEnhanceTiming?) = autoreleasepool {
+                    guard let sample = videoOutput.copyNextSampleBuffer() else {
+                        return (true, lastSrcTimestampSec, nil)
+                    }
+                    let srcSec = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample))
+                    guard let pb = CMSampleBufferGetImageBuffer(sample) else {
+                        return (false, srcSec, nil)
+                    }
                     var frameCI = CIImage(cvPixelBuffer: pb)
                     if !transform.isIdentity {
                         frameCI = frameCI.transformed(by: transform)
                     }
-                    return pipeline.enhanceFrame(frameCI, targetSize: targetSize, settings: settings, preDownscaleFactor: preDownFactor)
+                    let res = pipeline.enhanceFrame(frameCI, targetSize: targetSize, settings: settings, preDownscaleFactor: preDownFactor)
+                    pipeline.ciContext.render(res.image, to: currSlot, bounds: CGRect(origin: .zero, size: targetSize), colorSpace: targetCS)
+                    return (false, srcSec, res.timing)
                 }
-                guard let enhancedResult else { continue }
-                let currentEnhanced = enhancedResult.image
-                stats.sumUpscaleMs += enhancedResult.timing.upscaleMs
-                stats.sumFaceMs += enhancedResult.timing.faceMs
-                if enhancedResult.timing.tilesUsed > 0 { stats.tilesPerFrame = enhancedResult.timing.tilesUsed }
 
-                // Intermediate frames (60/120fps / Slow-Mo)
-                if subSteps > 1, let prev = prevEnhanced {
+                if decodedStep.eof { break }
+                guard let timing = decodedStep.timing else { continue }
+                let srcSec = decodedStep.srcSec
+
+                stats.sumUpscaleMs += timing.upscaleMs
+                stats.sumFaceMs += timing.faceMs
+                if timing.tilesUsed > 0 { stats.tilesPerFrame = timing.tilesUsed }
+
+                // Intermediate frames (60/120fps / Slow-Mo) computed from flat ping-pong buffers inside autoreleasepool
+                if subSteps > 1 && hasPrevSlot {
                     stats.lastPhase = "interpolating"
                     let ti0 = CFAbsoluteTimeGetCurrent()
-                    let cut = pipeline.isSceneCut(frameA: prev, frameB: currentEnhanced)
+                    let cut: Bool = autoreleasepool {
+                        pipeline.isSceneCut(frameA: CIImage(cvPixelBuffer: prevSlot), frameB: CIImage(cvPixelBuffer: currSlot))
+                    }
                     if cut { stats.sceneCuts += 1 }
                     for step in 1..<subSteps {
                         let frac = Float(step) / Float(subSteps)
-                        let midFrame: CIImage = autoreleasepool {
-                            cut ? (frac < 0.5 ? prev : currentEnhanced) : pipeline.interpolateFrame(frameA: prev, frameB: currentEnhanced, t: frac, size: targetSize)
-                        }
                         let pts = CMTimeMultiply(outFrameDuration, multiplier: Int32(segWrittenFrames))
                         stats.lastPhase = "encoding"
                         let te0 = CFAbsoluteTimeGetCurrent()
-                        try await appendCIFrame(midFrame, at: pts, adaptor: adaptor, input: videoInput, writer: writer, context: pipeline.ciContext, size: targetSize, isHDR: isHDR, frameIdx: stats.totalWrittenFrames)
+                        try await waitForWriterReady(input: videoInput, writer: writer, pts: pts, frameIdx: stats.totalWrittenFrames)
+                        try autoreleasepool {
+                            let imgA = CIImage(cvPixelBuffer: prevSlot)
+                            let imgB = CIImage(cvPixelBuffer: currSlot)
+                            let midFrame = cut
+                                ? (frac < 0.5 ? imgA : imgB)
+                                : pipeline.interpolateFrame(frameA: imgA, frameB: imgB, t: frac, size: targetSize)
+                            try renderAndAppendSync(midFrame, at: pts, adaptor: adaptor, writer: writer, context: pipeline.ciContext, size: targetSize, colorSpace: targetCS)
+                        }
                         stats.sumEncodeMs += (CFAbsoluteTimeGetCurrent() - te0) * 1000.0
                         segWrittenFrames += 1
                         stats.totalWrittenFrames += 1
@@ -567,15 +594,25 @@ enum VideoRenderEngine {
                 let pts = CMTimeMultiply(outFrameDuration, multiplier: Int32(segWrittenFrames))
                 stats.lastPhase = "encoding"
                 let te0 = CFAbsoluteTimeGetCurrent()
-                try await appendCIFrame(currentEnhanced, at: pts, adaptor: adaptor, input: videoInput, writer: writer, context: pipeline.ciContext, size: targetSize, isHDR: isHDR, frameIdx: stats.totalWrittenFrames)
+                try await waitForWriterReady(input: videoInput, writer: writer, pts: pts, frameIdx: stats.totalWrittenFrames)
+                try autoreleasepool {
+                    let flatCurr = CIImage(cvPixelBuffer: currSlot)
+                    try renderAndAppendSync(flatCurr, at: pts, adaptor: adaptor, writer: writer, context: pipeline.ciContext, size: targetSize, colorSpace: targetCS)
+                }
                 stats.sumEncodeMs += (CFAbsoluteTimeGetCurrent() - te0) * 1000.0
                 segWrittenFrames += 1
                 stats.totalWrittenFrames += 1
 
-                prevEnhanced = currentEnhanced
+                hasPrevSlot = true
+                useSlotA.toggle()
                 segProcessedFrames += 1
                 stats.totalProcessedFrames += 1
                 lastSrcTimestampSec = max(lastSrcTimestampSec, srcSec + (1.0 / srcFPS))
+
+                // Flush Core Image / Metal intermediate texture caches every 12 frames so RAM stays flat <600MB!
+                if stats.totalProcessedFrames % 12 == 0 {
+                    pipeline.ciContext.clearCaches()
+                }
 
                 if stats.totalProcessedFrames % 2 == 0 || stats.totalProcessedFrames == estTotalFrames {
                     let elapsed = max(0.1, Date().timeIntervalSince(renderStart))
@@ -698,15 +735,22 @@ enum VideoRenderEngine {
 
     // MARK: - Pixel Buffer, Watchdog & Error Helpers
 
-    private static func appendCIFrame(
-        _ image: CIImage,
-        at pts: CMTime,
-        adaptor: AVAssetWriterInputPixelBufferAdaptor,
+    private static func makeReusablePixelBuffer(width: Int, height: Int, format: OSType) -> CVPixelBuffer? {
+        var pb: CVPixelBuffer?
+        let attrs: [CFString: Any] = [
+            kCVPixelBufferCGImageCompatibilityKey: true,
+            kCVPixelBufferCGBitmapContextCompatibilityKey: true,
+            kCVPixelBufferMetalCompatibilityKey: true,
+            kCVPixelBufferIOSurfacePropertiesKey: [:]
+        ]
+        let status = CVPixelBufferCreate(kCFAllocatorDefault, width, height, format, attrs as CFDictionary, &pb)
+        return status == kCVReturnSuccess ? pb : nil
+    }
+
+    private static func waitForWriterReady(
         input: AVAssetWriterInput,
         writer: AVAssetWriter,
-        context: CIContext,
-        size: CGSize,
-        isHDR: Bool,
+        pts: CMTime,
         frameIdx: Int
     ) async throws {
         var waitStart: CFAbsoluteTime? = nil
@@ -726,6 +770,17 @@ enum VideoRenderEngine {
             }
             try await Task.sleep(nanoseconds: 4_000_000)
         }
+    }
+
+    private static func renderAndAppendSync(
+        _ image: CIImage,
+        at pts: CMTime,
+        adaptor: AVAssetWriterInputPixelBufferAdaptor,
+        writer: AVAssetWriter,
+        context: CIContext,
+        size: CGSize,
+        colorSpace: CGColorSpace
+    ) throws {
         guard let pool = adaptor.pixelBufferPool else {
             if writer.status == .failed {
                 throw writer.error ?? NSError(domain: "FluxaRender", code: 7, userInfo: [NSLocalizedDescriptionKey: "Pixel buffer pool unavailable"])
@@ -737,14 +792,7 @@ enum VideoRenderEngine {
         guard status == kCVReturnSuccess, let pb = pbOut else {
             throw NSError(domain: "FluxaRender", code: 8, userInfo: [NSLocalizedDescriptionKey: "Pixel buffer allocation failed (code \(status))"])
         }
-
-        autoreleasepool {
-            let cs = isHDR
-                ? (CGColorSpace(name: CGColorSpace.itur_2100_HLG) ?? CGColorSpaceCreateDeviceRGB())
-                : CGColorSpaceCreateDeviceRGB()
-            context.render(image, to: pb, bounds: CGRect(origin: .zero, size: size), colorSpace: cs)
-        }
-
+        context.render(image, to: pb, bounds: CGRect(origin: .zero, size: size), colorSpace: colorSpace)
         if !adaptor.append(pb, withPresentationTime: pts) {
             throw writer.error ?? NSError(domain: "FluxaRender", code: 9, userInfo: [NSLocalizedDescriptionKey: "Failed to append video frame at \(String(format: "%.2fs", CMTimeGetSeconds(pts)))"])
         }

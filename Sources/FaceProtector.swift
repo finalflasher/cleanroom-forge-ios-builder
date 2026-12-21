@@ -14,11 +14,20 @@ final class FaceProtector {
         let extent = enhanced.extent
         guard extent.width > 0, extent.height > 0 else { return enhanced }
 
-        let request = VNDetectFaceRectanglesRequest()
-        let handler = VNImageRequestHandler(ciImage: naturalReference, options: [:])
-        try? handler.perform([request])
+        let maxDim = max(extent.width, extent.height)
+        let proxyScale = min(1.0, 512.0 / max(1.0, maxDim))
+        let detectImg: CIImage = proxyScale < 0.98
+            ? naturalReference.transformed(by: CGAffineTransform(scaleX: proxyScale, y: proxyScale))
+            : naturalReference
 
-        guard let faces = request.results, !faces.isEmpty else {
+        let faces: [VNFaceObservation] = autoreleasepool {
+            let request = VNDetectFaceRectanglesRequest()
+            let handler = VNImageRequestHandler(ciImage: detectImg, options: [:])
+            try? handler.perform([request])
+            return request.results ?? []
+        }
+
+        guard !faces.isEmpty else {
             return enhanced
         }
 
