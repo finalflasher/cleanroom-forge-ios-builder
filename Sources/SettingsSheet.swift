@@ -84,7 +84,7 @@ struct SettingsSheet: View {
                                 .font(.system(size: 14 * txtS, weight: .medium, design: .rounded))
                                 .foregroundStyle(.white)
                             Spacer()
-                            Text("Fluxa 1.0.0 (1)")
+                            Text("Fluxa \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"))")
                                 .font(.system(size: 13 * txtS, design: .monospaced))
                                 .foregroundStyle(.white.opacity(0.6))
                         }

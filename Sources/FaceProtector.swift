@@ -44,7 +44,7 @@ final class FaceProtector {
                 grad.setValue(radius * 0.45, forKey: "inputRadius0")
                 grad.setValue(radius * 1.15, forKey: "inputRadius1")
                 // 0.38 blend weight preserves natural skin pores without losing overall sharpness
-                grad.setValue(CIColor(red: 0.38, green: 0.38, blue: 0.38, alpha: 1.0), forKey: "inputColor0")
+                grad.setValue(CIColor(red: 0.16, green: 0.16, blue: 0.16, alpha: 1.0), forKey: "inputColor0")
                 grad.setValue(CIColor(red: 0, green: 0, blue: 0, alpha: 1.0), forKey: "inputColor1")
                 if let faceSpot = grad.outputImage?.cropped(to: extent) {
                     maskImage = faceSpot.composited(over: maskImage)

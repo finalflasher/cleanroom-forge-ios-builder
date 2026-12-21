@@ -36,8 +36,8 @@ enum VideoAnalyzer {
 
             if let ext = CMFormatDescriptionGetExtensions(desc) as? [String: Any] {
                 let transfer = ext[kCMFormatDescriptionExtension_TransferFunction as String] as? String ?? ""
-                let depth = ext[kCMFormatDescriptionExtension_Depth as String] as? Int ?? 8
-                if depth >= 10 || transfer.contains("HLG") || transfer.contains("PQ") || transfer.contains("2020") {
+                // Only true 10-bit HDR transfer functions (HLG / PQ ST.2084) on non-H.264 8-bit codecs
+                if codecName != "H.264" && (transfer.contains("HLG") || transfer.contains("2084") || transfer.contains("PQ")) {
                     isHDR10Bit = true
                 }
             }

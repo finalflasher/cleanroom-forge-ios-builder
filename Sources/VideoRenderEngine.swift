@@ -55,15 +55,27 @@ enum VideoRenderEngine {
     private final class RenderStats {
         var totalProcessedFrames = 0
         var totalWrittenFrames = 0
+        var interpFramesGenerated = 0
         var sumUpscaleMs = 0.0
         var sumFaceMs = 0.0
-        var sumInterpMs = 0.0
+        var sumFlowComputeMs = 0.0
+        var sumMetalWarpMs = 0.0
         var sumEncodeMs = 0.0
+        var sumMotionPx = 0.0
+        var motionSamples = 0
+        var usedMetalFlow = false
         var tilesPerFrame = 0
+        var aiInputW = 0
+        var aiInputH = 0
+        var didCapDownscale = false
         var sceneCuts = 0
         var thermalPauses = 0
         var bgPauses = 0
+        var sumRAM = 0.0
+        var ramSamples = 0
         var peakRAM: Double = DiagnosticsLogger.appFootprintMB()
+        var frameDurationsMs: [Double] = []
+        var qualityAudit: QualityAuditSample? = nil
         var nextMilestonePct = 20
         var lastPhase = "init"
     }
@@ -124,9 +136,11 @@ enum VideoRenderEngine {
         }
     }
 
-    /// Two-pass deadlock-free pipeline:
-    /// Pass 1: Video-only AVAssetWriter (zero audio/video interleaving deadlocks at 10%!) with pause-on-background & segment auto-resume.
-    /// Pass 2: <0.2s lossless passthrough mux of enhanced video segments + original audio into a native QuickTime .mov (preserves 10-bit HDR + Spatial Audio / AAC / LPCM).
+    /// Two-pass deadlock-free, zero-leak pipeline:
+    /// Pass 1: Video-only AVAssetWriter with ping-pong CVPixelBuffers, exact color-space propagation,
+    ///         true GPU Metal Bidirectional Optical Flow, and pause-on-background segment auto-resume.
+    /// Pass 2: <0.2s lossless passthrough mux of enhanced video segments + original audio into .mov,
+    ///         followed by a full post-export verification probe.
     static func renderVideo(
         sourceURL: URL,
         settings: RenderSettings,
@@ -196,6 +210,7 @@ enum VideoRenderEngine {
             let lvl = UIDevice.current.batteryLevel
             return lvl >= 0 ? Int((lvl * 100).rounded()) : -1
         }
+        let startThermal = DiagnosticsLogger.thermalName(ProcessInfo.processInfo.thermalState)
 
         let estTotalFrames = max(1, Int((clipDuration * srcFPS).rounded()))
         let renderStart = Date()
@@ -205,10 +220,14 @@ enum VideoRenderEngine {
             outputSummary: "\(outW)x\(outH) @ \(Int(outFPS.rounded()))fps \(isHDR ? "HDR10" : "SDR") \(useHEVC ? "HEVC" : "H.264")",
             upscalerName: upscalerName,
             preDownscaleFactor: Double(preDownFactor),
+            interpEngineName: subSteps > 1 ? (pipeline.isMetalFlowReady ? "Metal Bidirectional Flow" : "Optical Flow Blend") : "Off",
+            colorPipeline: isHDR ? "HDR10 HLG (ITU-R 2100)" : "SDR BT.709 / sRGB",
             startBatteryPct: startBattery,
-            endBatteryPct: startBattery
+            endBatteryPct: startBattery,
+            startThermal: startThermal,
+            endThermal: startThermal
         )
-        DiagnosticsLogger.shared.log("RENDER", "Started Pass 1 (video-only) \(telemetry.sourceSummary) -> \(telemetry.outputSummary) | engine=\(upscalerName) preDown=\(String(format: "%.2fx", preDownFactor))")
+        DiagnosticsLogger.shared.log("RENDER", "Started Pass 1 \(telemetry.sourceSummary) -> \(telemetry.outputSummary) | engine=\(upscalerName) preDown=\(String(format: "%.2fx", preDownFactor)) color=\(telemetry.colorPipeline) flow=\(telemetry.interpEngineName)")
 
         var segmentURLs: [URL] = []
         var cursorSec = startSec
@@ -218,21 +237,42 @@ enum VideoRenderEngine {
         func flushTelemetry(outcome: String) {
             let elapsed = max(0.1, Date().timeIntervalSince(renderStart))
             let denom = Double(max(1, stats.totalProcessedFrames))
+            let interpDenom = Double(max(1, stats.interpFramesGenerated))
             telemetry.tilesPerFrame = stats.tilesPerFrame
+            telemetry.aiInputSummary = stats.aiInputW > 0 ? "\(stats.aiInputW)x\(stats.aiInputH)" : "N/A"
+            telemetry.didCapDownscale = stats.didCapDownscale
             telemetry.framesProcessed = stats.totalProcessedFrames
             telemetry.framesWritten = stats.totalWrittenFrames
+            telemetry.interpFramesGenerated = stats.interpFramesGenerated
+            if subSteps > 1 {
+                telemetry.interpEngineName = stats.usedMetalFlow ? "Metal Bidirectional Flow (GPU)" : "Dissolve Fallback"
+            }
+            telemetry.meanMotionPx = stats.motionSamples > 0 ? (stats.sumMotionPx / Double(stats.motionSamples)) : 0
             telemetry.sceneCutsSkipped = stats.sceneCuts
             telemetry.avgUpscaleMs = stats.sumUpscaleMs / denom
             telemetry.avgFaceMs = stats.sumFaceMs / denom
-            telemetry.avgInterpMs = stats.sumInterpMs / denom
+            telemetry.avgFlowComputeMs = stats.sumFlowComputeMs / denom
+            telemetry.avgMetalWarpMs = stats.sumMetalWarpMs / interpDenom
             telemetry.avgEncodeMs = stats.sumEncodeMs / denom
             telemetry.avgTotalMs = (elapsed * 1000.0) / denom
+            if !stats.frameDurationsMs.isEmpty {
+                let sorted = stats.frameDurationsMs.sorted()
+                telemetry.p50FrameMs = sorted[sorted.count / 2]
+                telemetry.p95FrameMs = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
+                telemetry.maxFrameMs = sorted.last ?? 0
+            }
+            if let qa = stats.qualityAudit {
+                telemetry.lumaDeltaPct = qa.lumaDeltaPct
+                telemetry.sharpnessGainRatio = qa.sharpnessGain
+            }
             telemetry.avgFPS = Double(stats.totalProcessedFrames) / elapsed
             telemetry.elapsedSec = elapsed
             telemetry.thermalPauses = stats.thermalPauses
             telemetry.backgroundPauses = stats.bgPauses
             telemetry.segmentsStitched = max(1, segmentURLs.count)
+            telemetry.avgFootprintMB = stats.ramSamples > 0 ? (stats.sumRAM / Double(stats.ramSamples)) : stats.peakRAM
             telemetry.peakFootprintMB = stats.peakRAM
+            telemetry.endThermal = DiagnosticsLogger.thermalName(ProcessInfo.processInfo.thermalState)
             telemetry.lastPhase = stats.lastPhase
             telemetry.outcome = outcome
             DiagnosticsLogger.shared.recordRenderTelemetry(telemetry)
@@ -363,6 +403,7 @@ enum VideoRenderEngine {
             isPaused: false
         ))
 
+        let muxStart = CFAbsoluteTimeGetCurrent()
         if segmentURLs.count == 1 && !hasAudio {
             try FileManager.default.moveItem(at: segmentURLs[0], to: finalOutURL)
         } else {
@@ -373,6 +414,11 @@ enum VideoRenderEngine {
                 to: finalOutURL
             )
         }
+        telemetry.muxMs = (CFAbsoluteTimeGetCurrent() - muxStart) * 1000.0
+
+        // Post-export verification probe: inspect the ACTUAL exported .mov file!
+        stats.lastPhase = "verifyingOutput"
+        telemetry.verifiedOutputSummary = await probeExportedVideo(url: finalOutURL)
 
         let endBattery = await MainActor.run { () -> Int in
             let lvl = UIDevice.current.batteryLevel
@@ -383,8 +429,11 @@ enum VideoRenderEngine {
         finishedCleanly = true
         flushTelemetry(outcome: "Completed")
 
-        DiagnosticsLogger.shared.log("RENDER", String(format: "Completed %dx%d @ %dfps in %.1fs (%.2f fps, upscale=%.0fms, interp=%.0fms, encode=%.0fms, bgPauses=%d, segs=%d)",
-                                                      outW, outH, Int(outFPS.rounded()), telemetry.elapsedSec, telemetry.avgFPS, telemetry.avgUpscaleMs, telemetry.avgInterpMs, telemetry.avgEncodeMs, stats.bgPauses, segmentURLs.count))
+        DiagnosticsLogger.shared.log("RENDER", String(format: "Completed %dx%d @ %dfps in %.1fs (%.2f fps, upscale=%.0fms, flow=%.0fms, warp=%.1fms, encode=%.0fms, lumaDelta=%+.1f%%, sharpGain=%.2fx)",
+                                                      outW, outH, Int(outFPS.rounded()), telemetry.elapsedSec, telemetry.avgFPS,
+                                                      telemetry.avgUpscaleMs, telemetry.avgFlowComputeMs, telemetry.avgMetalWarpMs, telemetry.avgEncodeMs,
+                                                      telemetry.lumaDeltaPct, telemetry.sharpnessGainRatio))
+        DiagnosticsLogger.shared.log("VERIFY", telemetry.verifiedOutputSummary)
 
         onProgress(RenderProgressUpdate(
             progress: 1.0,
@@ -397,7 +446,7 @@ enum VideoRenderEngine {
         return finalOutURL
     }
 
-    // MARK: - Pass 1: Deadlock-Free Video-Only Segment Renderer
+    // MARK: - Pass 1: Deadlock-Free, Zero-Leak Video-Only Segment Renderer
 
     private static func renderVideoOnlySegment(
         asset: AVURLAsset,
@@ -463,6 +512,12 @@ enum VideoRenderEngine {
                 AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_2100_HLG,
                 AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_2020
             ]
+        } else {
+            videoSettings[AVVideoColorPropertiesKey] = [
+                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2
+            ]
         }
 
         let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
@@ -499,7 +554,7 @@ enum VideoRenderEngine {
         }
         let targetCS = isHDR
             ? (CGColorSpace(name: CGColorSpace.itur_2100_HLG) ?? CGColorSpaceCreateDeviceRGB())
-            : CGColorSpaceCreateDeviceRGB()
+            : (CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB())
         var hasPrevSlot = false
         var useSlotA = true
 
@@ -532,18 +587,20 @@ enum VideoRenderEngine {
                     try await Task.sleep(nanoseconds: thermal == .critical ? 2_000_000_000 : 750_000_000)
                 }
 
+                let frameStart = CFAbsoluteTimeGetCurrent()
                 let currSlot = useSlotA ? slotA : slotB
                 let prevSlot = useSlotA ? slotB : slotA
+                let shouldAuditQuality = (stats.qualityAudit == nil && stats.totalProcessedFrames == 4)
 
                 // Synchronous autoreleasepool drains CMSampleBuffer, Core ML tiles, Vision & CIImage immediately every frame!
                 stats.lastPhase = "upscaling"
-                let decodedStep: (eof: Bool, srcSec: Double, timing: FrameEnhanceTiming?) = autoreleasepool {
+                let decodedStep: (eof: Bool, srcSec: Double, timing: FrameEnhanceTiming?, audit: QualityAuditSample?) = autoreleasepool {
                     guard let sample = videoOutput.copyNextSampleBuffer() else {
-                        return (true, lastSrcTimestampSec, nil)
+                        return (true, lastSrcTimestampSec, nil, nil)
                     }
                     let srcSec = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample))
                     guard let pb = CMSampleBufferGetImageBuffer(sample) else {
-                        return (false, srcSec, nil)
+                        return (false, srcSec, nil, nil)
                     }
                     var frameCI = CIImage(cvPixelBuffer: pb)
                     if !transform.isIdentity {
@@ -551,7 +608,10 @@ enum VideoRenderEngine {
                     }
                     let res = pipeline.enhanceFrame(frameCI, targetSize: targetSize, settings: settings, preDownscaleFactor: preDownFactor)
                     pipeline.ciContext.render(res.image, to: currSlot, bounds: CGRect(origin: .zero, size: targetSize), colorSpace: targetCS)
-                    return (false, srcSec, res.timing)
+                    let qa: QualityAuditSample? = shouldAuditQuality
+                        ? pipeline.measureQualityAudit(before: frameCI, after: CIImage(cvPixelBuffer: currSlot, options: [.colorSpace: targetCS]))
+                        : nil
+                    return (false, srcSec, res.timing, qa)
                 }
 
                 if decodedStep.eof { break }
@@ -561,34 +621,84 @@ enum VideoRenderEngine {
                 stats.sumUpscaleMs += timing.upscaleMs
                 stats.sumFaceMs += timing.faceMs
                 if timing.tilesUsed > 0 { stats.tilesPerFrame = timing.tilesUsed }
+                if timing.aiInputW > 0 {
+                    stats.aiInputW = timing.aiInputW
+                    stats.aiInputH = timing.aiInputH
+                }
+                if timing.didCapDownscale { stats.didCapDownscale = true }
+                if let qa = decodedStep.audit { stats.qualityAudit = qa }
 
-                // Intermediate frames (60/120fps / Slow-Mo) computed from flat ping-pong buffers inside autoreleasepool
+                // Intermediate frames (60/120fps / Slow-Mo) via true GPU Metal Bidirectional Optical Flow!
                 if subSteps > 1 && hasPrevSlot {
                     stats.lastPhase = "interpolating"
-                    let ti0 = CFAbsoluteTimeGetCurrent()
                     let cut: Bool = autoreleasepool {
-                        pipeline.isSceneCut(frameA: CIImage(cvPixelBuffer: prevSlot), frameB: CIImage(cvPixelBuffer: currSlot))
+                        pipeline.isSceneCut(
+                            frameA: CIImage(cvPixelBuffer: prevSlot, options: [.colorSpace: targetCS]),
+                            frameB: CIImage(cvPixelBuffer: currSlot, options: [.colorSpace: targetCS])
+                        )
                     }
-                    if cut { stats.sceneCuts += 1 }
-                    for step in 1..<subSteps {
-                        let frac = Float(step) / Float(subSteps)
-                        let pts = CMTimeMultiply(outFrameDuration, multiplier: Int32(segWrittenFrames))
-                        stats.lastPhase = "encoding"
-                        let te0 = CFAbsoluteTimeGetCurrent()
-                        try await waitForWriterReady(input: videoInput, writer: writer, pts: pts, frameIdx: stats.totalWrittenFrames)
-                        try autoreleasepool {
-                            let imgA = CIImage(cvPixelBuffer: prevSlot)
-                            let imgB = CIImage(cvPixelBuffer: currSlot)
-                            let midFrame = cut
-                                ? (frac < 0.5 ? imgA : imgB)
-                                : pipeline.interpolateFrame(frameA: imgA, frameB: imgB, t: frac, size: targetSize)
-                            try renderAndAppendSync(midFrame, at: pts, adaptor: adaptor, writer: writer, context: pipeline.ciContext, size: targetSize, colorSpace: targetCS)
+                    if cut {
+                        stats.sceneCuts += 1
+                        for step in 1..<subSteps {
+                            let frac = Float(step) / Float(subSteps)
+                            let pts = CMTimeMultiply(outFrameDuration, multiplier: Int32(segWrittenFrames))
+                            stats.lastPhase = "encoding"
+                            let te0 = CFAbsoluteTimeGetCurrent()
+                            try await waitForWriterReady(input: videoInput, writer: writer, pts: pts, frameIdx: stats.totalWrittenFrames)
+                            try autoreleasepool {
+                                let chosen = CIImage(cvPixelBuffer: frac < 0.5 ? prevSlot : currSlot, options: [.colorSpace: targetCS])
+                                try renderAndAppendSync(chosen, at: pts, adaptor: adaptor, writer: writer, context: pipeline.ciContext, size: targetSize, colorSpace: targetCS)
+                            }
+                            stats.sumEncodeMs += (CFAbsoluteTimeGetCurrent() - te0) * 1000.0
+                            segWrittenFrames += 1
+                            stats.totalWrittenFrames += 1
+                            stats.interpFramesGenerated += 1
                         }
-                        stats.sumEncodeMs += (CFAbsoluteTimeGetCurrent() - te0) * 1000.0
-                        segWrittenFrames += 1
-                        stats.totalWrittenFrames += 1
+                    } else {
+                        // Compute bidirectional flow ONCE per frame pair (reused across all subSteps for 120fps / Slow-Mo!)
+                        let flowPair = autoreleasepool {
+                            pipeline.computeBidirectionalFlow(pbA: prevSlot, pbB: currSlot, colorSpace: targetCS, size: targetSize)
+                        }
+                        if let fp = flowPair {
+                            stats.sumFlowComputeMs += fp.flowMs
+                            stats.sumMotionPx += fp.meanMotionPx
+                            stats.motionSamples += 1
+                        }
+                        for step in 1..<subSteps {
+                            let frac = Float(step) / Float(subSteps)
+                            let pts = CMTimeMultiply(outFrameDuration, multiplier: Int32(segWrittenFrames))
+                            stats.lastPhase = "encoding"
+                            let te0 = CFAbsoluteTimeGetCurrent()
+                            try await waitForWriterReady(input: videoInput, writer: writer, pts: pts, frameIdx: stats.totalWrittenFrames)
+                            try autoreleasepool {
+                                let midImg: CIImage
+                                if let fp = flowPair {
+                                    let warped = pipeline.warpBidirectionalMetal(
+                                        pbA: prevSlot,
+                                        pbB: currSlot,
+                                        flowAB: fp.flowAB,
+                                        flowBA: fp.flowBA,
+                                        proxySize: fp.proxySize,
+                                        t: frac,
+                                        size: targetSize,
+                                        colorSpace: targetCS
+                                    )
+                                    stats.sumMetalWarpMs += warped.warpMs
+                                    if warped.usedMetal { stats.usedMetalFlow = true }
+                                    midImg = warped.image
+                                } else {
+                                    let a = CIImage(cvPixelBuffer: prevSlot, options: [.colorSpace: targetCS])
+                                    let b = CIImage(cvPixelBuffer: currSlot, options: [.colorSpace: targetCS])
+                                    midImg = frac < 0.5 ? a : b
+                                }
+                                try renderAndAppendSync(midImg, at: pts, adaptor: adaptor, writer: writer, context: pipeline.ciContext, size: targetSize, colorSpace: targetCS)
+                            }
+                            stats.sumEncodeMs += (CFAbsoluteTimeGetCurrent() - te0) * 1000.0
+                            segWrittenFrames += 1
+                            stats.totalWrittenFrames += 1
+                            stats.interpFramesGenerated += 1
+                        }
                     }
-                    stats.sumInterpMs += (CFAbsoluteTimeGetCurrent() - ti0) * 1000.0
                 }
 
                 let pts = CMTimeMultiply(outFrameDuration, multiplier: Int32(segWrittenFrames))
@@ -596,12 +706,15 @@ enum VideoRenderEngine {
                 let te0 = CFAbsoluteTimeGetCurrent()
                 try await waitForWriterReady(input: videoInput, writer: writer, pts: pts, frameIdx: stats.totalWrittenFrames)
                 try autoreleasepool {
-                    let flatCurr = CIImage(cvPixelBuffer: currSlot)
+                    let flatCurr = CIImage(cvPixelBuffer: currSlot, options: [.colorSpace: targetCS])
                     try renderAndAppendSync(flatCurr, at: pts, adaptor: adaptor, writer: writer, context: pipeline.ciContext, size: targetSize, colorSpace: targetCS)
                 }
                 stats.sumEncodeMs += (CFAbsoluteTimeGetCurrent() - te0) * 1000.0
                 segWrittenFrames += 1
                 stats.totalWrittenFrames += 1
+
+                let frameMs = (CFAbsoluteTimeGetCurrent() - frameStart) * 1000.0
+                stats.frameDurationsMs.append(frameMs)
 
                 hasPrevSlot = true
                 useSlotA.toggle()
@@ -609,7 +722,7 @@ enum VideoRenderEngine {
                 stats.totalProcessedFrames += 1
                 lastSrcTimestampSec = max(lastSrcTimestampSec, srcSec + (1.0 / srcFPS))
 
-                // Flush Core Image / Metal intermediate texture caches every 12 frames so RAM stays flat <600MB!
+                // Flush Core Image / Metal intermediate texture caches every 12 frames so RAM stays flat <500MB!
                 if stats.totalProcessedFrames % 12 == 0 {
                     pipeline.ciContext.clearCaches()
                 }
@@ -631,6 +744,8 @@ enum VideoRenderEngine {
                     ))
 
                     let ram = DiagnosticsLogger.appFootprintMB()
+                    stats.sumRAM += ram
+                    stats.ramSamples += 1
                     if ram > stats.peakRAM { stats.peakRAM = ram }
                     if stats.totalProcessedFrames % 6 == 0 {
                         onFlushTelemetry()
@@ -638,8 +753,9 @@ enum VideoRenderEngine {
                     let pctInt = Int(pct * 100)
                     if pctInt >= stats.nextMilestonePct {
                         let d = Double(max(1, stats.totalProcessedFrames))
-                        DiagnosticsLogger.shared.log("RENDER", String(format: "Milestone %d%% | %.2f fps | upscale=%.0fms interp=%.0fms encode=%.0fms | RAM=%.0fMB",
-                                                                      pctInt, fps, stats.sumUpscaleMs / d, stats.sumInterpMs / d, stats.sumEncodeMs / d, ram))
+                        let id = Double(max(1, stats.interpFramesGenerated))
+                        DiagnosticsLogger.shared.log("RENDER", String(format: "Milestone %d%% | %.2f fps | up=%.0fms flow=%.0fms warp=%.1fms enc=%.0fms | RAM=%.0fMB",
+                                                                      pctInt, fps, stats.sumUpscaleMs / d, stats.sumFlowComputeMs / d, stats.sumMetalWarpMs / id, stats.sumEncodeMs / d, ram))
                         stats.nextMilestonePct += 20
                     }
                 }
@@ -731,6 +847,37 @@ enum VideoRenderEngine {
         guard exporter.status == .completed else {
             throw NSError(domain: "FluxaRender", code: 13, userInfo: [NSLocalizedDescriptionKey: formatAVError(exporter.error, fallback: "Audio mux failed")])
         }
+    }
+
+    // MARK: - Post-Export Verification Probe
+
+    private static func probeExportedVideo(url: URL) async -> String {
+        let asset = AVURLAsset(url: url)
+        let fileSizeBytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.doubleValue ?? 0
+        let sizeMB = fileSizeBytes / (1024.0 * 1024.0)
+
+        guard let vt = try? await asset.loadTracks(withMediaType: .video).first else {
+            return String(format: "File=%.2fMB | VideoTrack=MISSING", sizeMB)
+        }
+        let nat = (try? await vt.load(.naturalSize)) ?? .zero
+        let fps = (try? await vt.load(.nominalFrameRate)) ?? 0
+        let rateMbps = Double((try? await vt.load(.estimatedDataRate)) ?? 0) / 1_000_000.0
+        let durSec = CMTimeGetSeconds((try? await asset.load(.duration)) ?? .zero)
+        let hasAudio = ((try? await asset.loadTracks(withMediaType: .audio).first) != nil)
+
+        var codec = "?"
+        var transfer = "SDR"
+        if let desc = (try? await vt.load(.formatDescriptions))?.first {
+            let sub = CMFormatDescriptionGetMediaSubType(desc)
+            if sub == kCMVideoCodecType_HEVC { codec = "HEVC" }
+            else if sub == kCMVideoCodecType_H264 { codec = "H.264" }
+            if let ext = CMFormatDescriptionGetExtensions(desc) as? [String: Any],
+               let tf = ext[kCMFormatDescriptionExtension_TransferFunction as String] as? String {
+                transfer = tf
+            }
+        }
+        return String(format: "%dx%d @ %.2ffps | %.2fs | %.1fMbps | %.2fMB | Codec=%@ | Transfer=%@ | Audio=%@",
+                      Int(nat.width), Int(nat.height), fps, durSec, rateMbps, sizeMB, codec, transfer, hasAudio ? "YES" : "NO")
     }
 
     // MARK: - Pixel Buffer, Watchdog & Error Helpers

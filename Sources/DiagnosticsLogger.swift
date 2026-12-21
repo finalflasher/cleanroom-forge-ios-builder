@@ -8,23 +8,48 @@ struct RenderTelemetrySnapshot: Sendable {
     var outputSummary: String = ""
     var upscalerName: String = ""
     var preDownscaleFactor: Double = 1.0
+    var aiInputSummary: String = ""
+    var didCapDownscale: Bool = false
     var tilesPerFrame: Int = 0
     var framesProcessed: Int = 0
     var framesWritten: Int = 0
+    var interpFramesGenerated: Int = 0
+    var interpEngineName: String = "Off"
+    var meanMotionPx: Double = 0
     var sceneCutsSkipped: Int = 0
+
+    // Per-stage performance breakdown
     var avgUpscaleMs: Double = 0
     var avgFaceMs: Double = 0
-    var avgInterpMs: Double = 0
+    var avgFlowComputeMs: Double = 0
+    var avgMetalWarpMs: Double = 0
     var avgEncodeMs: Double = 0
+    var muxMs: Double = 0
     var avgTotalMs: Double = 0
+    var p50FrameMs: Double = 0
+    var p95FrameMs: Double = 0
+    var maxFrameMs: Double = 0
     var avgFPS: Double = 0
     var elapsedSec: Double = 0
+
+    // Color & Quality audit
+    var colorPipeline: String = "SDR BT.709 / sRGB"
+    var lumaDeltaPct: Double = 0
+    var sharpnessGainRatio: Double = 1.0
+
+    // Verified post-export output probe
+    var verifiedOutputSummary: String = "Pending"
+
+    // Resilience & system resources
     var thermalPauses: Int = 0
     var backgroundPauses: Int = 0
     var segmentsStitched: Int = 1
     var startBatteryPct: Int = -1
     var endBatteryPct: Int = -1
+    var avgFootprintMB: Double = 0
     var peakFootprintMB: Double = 0
+    var startThermal: String = "nominal"
+    var endThermal: String = "nominal"
     var lastPhase: String = "idle"
     var outcome: String = "In Progress"
 }
@@ -84,8 +109,10 @@ final class DiagnosticsLogger: @unchecked Sendable {
     private func persistBreadcrumb(snapshot: RenderTelemetrySnapshot, recentEvents: String) {
         var lines: [String] = []
         lines.append("Source: \(snapshot.sourceSummary) -> Output: \(snapshot.outputSummary) | Outcome: \(snapshot.outcome) | LastPhase: \(snapshot.lastPhase)")
-        lines.append(String(format: "Engine: %@ | PreDown=%.2fx | Frames: %d in -> %d out | AvgFPS=%.2f | Elapsed=%.1fs | PeakRAM=%.1fMB",
-                            snapshot.upscalerName, snapshot.preDownscaleFactor, snapshot.framesProcessed, snapshot.framesWritten, snapshot.avgFPS, snapshot.elapsedSec, snapshot.peakFootprintMB))
+        lines.append(String(format: "Engine: %@ | AIIn=%@ (cap=%@) | Frames: %d in -> %d out (%d interp) | AvgFPS=%.2f | Elapsed=%.1fs | PeakRAM=%.1fMB",
+                            snapshot.upscalerName, snapshot.aiInputSummary, snapshot.didCapDownscale ? "YES" : "NO",
+                            snapshot.framesProcessed, snapshot.framesWritten, snapshot.interpFramesGenerated,
+                            snapshot.avgFPS, snapshot.elapsedSec, snapshot.peakFootprintMB))
         if !recentEvents.isEmpty {
             lines.append(recentEvents)
         }
@@ -163,12 +190,19 @@ final class DiagnosticsLogger: @unchecked Sendable {
         if let rt = snapshotTelemetry() {
             out.append("--- Last Render Deep Telemetry ---")
             out.append("Source: \(rt.sourceSummary) -> Output: \(rt.outputSummary) | Outcome: \(rt.outcome) | LastPhase: \(rt.lastPhase)")
-            out.append(String(format: "Engine: %@ | PreDownscale=%.2fx | Tiles/frame=%d | Frames: %d in -> %d out | SceneCuts=%d",
-                              rt.upscalerName, rt.preDownscaleFactor, rt.tilesPerFrame, rt.framesProcessed, rt.framesWritten, rt.sceneCutsSkipped))
-            out.append(String(format: "Avg ms/frame: total=%.1fms (upscale=%.1fms, face=%.1fms, interp=%.1fms, encode=%.1fms) | AvgFPS=%.2f | Elapsed=%.1fs",
-                              rt.avgTotalMs, rt.avgUpscaleMs, rt.avgFaceMs, rt.avgInterpMs, rt.avgEncodeMs, rt.avgFPS, rt.elapsedSec))
-            out.append(String(format: "Resilience: bgPauses=%d | thermalPauses=%d | segmentsStitched=%d | PeakRAM=%.1f MB | Battery=%d%%->%d%%",
-                              rt.backgroundPauses, rt.thermalPauses, rt.segmentsStitched, rt.peakFootprintMB, rt.startBatteryPct, rt.endBatteryPct))
+            out.append(String(format: "Upscaler: %@ | PreDown=%.2fx | AIInput=%@ (capDownscale=%@) | Tiles/frame=%d",
+                              rt.upscalerName, rt.preDownscaleFactor, rt.aiInputSummary, rt.didCapDownscale ? "YES" : "NO", rt.tilesPerFrame))
+            out.append(String(format: "Interpolation: %@ | Frames: %d in -> %d out (%d interp, %d cuts) | MeanMotion=%.2fpx",
+                              rt.interpEngineName, rt.framesProcessed, rt.framesWritten, rt.interpFramesGenerated, rt.sceneCutsSkipped, rt.meanMotionPx))
+            out.append(String(format: "Color & Quality: %@ | LumaDelta=%+.1f%% | SharpnessGain=%.2fx",
+                              rt.colorPipeline, rt.lumaDeltaPct, rt.sharpnessGainRatio))
+            out.append(String(format: "Stage Timing (avg ms/in-frame): total=%.1fms (upscale=%.1fms, face=%.1fms, flow=%.1fms, warp=%.1fms, encode=%.1fms) | Mux=%.0fms",
+                              rt.avgTotalMs, rt.avgUpscaleMs, rt.avgFaceMs, rt.avgFlowComputeMs, rt.avgMetalWarpMs, rt.avgEncodeMs, rt.muxMs))
+            out.append(String(format: "Frame Latency Percentiles: p50=%.1fms | p95=%.1fms | max=%.1fms | AvgFPS=%.2f | Elapsed=%.1fs",
+                              rt.p50FrameMs, rt.p95FrameMs, rt.maxFrameMs, rt.avgFPS, rt.elapsedSec))
+            out.append("Verified Output File: \(rt.verifiedOutputSummary)")
+            out.append(String(format: "Resources & Resilience: AvgRAM=%.1f MB | PeakRAM=%.1f MB | Thermal=%@->%@ | Battery=%d%%->%d%% | bgPauses=%d | thermalPauses=%d | segs=%d",
+                              rt.avgFootprintMB, rt.peakFootprintMB, rt.startThermal, rt.endThermal, rt.startBatteryPct, rt.endBatteryPct, rt.backgroundPauses, rt.thermalPauses, rt.segmentsStitched))
         }
 
         out.append("--- Render Queue (\(controller.jobs.count)) ---")
