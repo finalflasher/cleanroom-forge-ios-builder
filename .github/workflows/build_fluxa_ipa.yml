@@ -15,11 +15,6 @@ jobs:
       - name: Checkout fluxa-ios
         uses: actions/checkout@v4
 
-      - name: Select Xcode 16
-        run: |
-          sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer || sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
-          xcodebuild -version
-
       - name: Install XcodeGen
         run: brew install xcodegen
 
@@ -28,21 +23,21 @@ jobs:
 
       - name: Build Unsigned ARM64 Release
         run: |
-          xcodebuild -project Fluxa.xcodeproj \
+          xcodebuild \
+            -project Fluxa.xcodeproj \
             -scheme Fluxa \
             -configuration Release \
             -sdk iphoneos \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath build \
+            -arch arm64 \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            ENABLE_BITCODE=NO \
+            BUILD_DIR="$PWD/build" \
             build
 
       - name: Package Unsigned Fluxa.ipa
         run: |
-          APP_PATH="build/Build/Products/Release-iphoneos/Fluxa.app"
+          APP_PATH="build/Release-iphoneos/Fluxa.app"
           test -d "$APP_PATH"
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
@@ -56,8 +51,10 @@ jobs:
           VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Info.plist)
           BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" Info.plist)
           TAG="fluxa-v${VER}"
-          gh release delete "$TAG" --yes 2>/dev/null || true
-          git push --delete origin "$TAG" 2>/dev/null || true
-          gh release create "$TAG" Fluxa.ipa \
-            --title "Fluxa v${VER} (Build ${BUILD})" \
-            --notes "Fluxa v${VER} (Build ${BUILD}) — On-Device Offline AI Video Upscaler & Frame Interpolator for iPhone (Core ML Neural Engine + Metal + Apple Optical Flow + Liquid Glass Live Activities)."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" Fluxa.ipa --clobber
+          else
+            gh release create "$TAG" Fluxa.ipa \
+              --title "Fluxa v${VER} (Build ${BUILD})" \
+              --notes "Fluxa v${VER} (Build ${BUILD}) — On-Device Offline AI Video Upscaler & Frame Interpolator for iPhone (Core ML Neural Engine + Metal + Apple Optical Flow + Vision Face Protection + HDR 10-bit + Split-Screen Compare + Liquid Glass Live Activities)."
+          fi
