@@ -358,7 +358,8 @@ enum VideoRenderEngine {
         // Pass 2: Lossless passthrough composition of enhanced video segment(s) + untouched original audio
         lastPhase = "muxingAudio"
         let includeAudio = (settings.slowMo == .none)
-        let hasAudio = includeAudio && ((try? await asset.loadTracks(withMediaType: .audio).first) != nil)
+        let audioTrack: AVAssetTrack? = includeAudio ? (try? await asset.loadTracks(withMediaType: .audio).first) : nil
+        let hasAudio = (audioTrack != nil)
 
         onProgress(RenderProgressUpdate(
             progress: 0.98,
