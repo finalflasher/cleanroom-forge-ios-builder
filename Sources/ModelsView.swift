@@ -204,7 +204,7 @@ struct ModelsView: View {
         spec: FluxaModelSpec,
         isDownloaded: Bool,
         hasUpdate: Bool,
-        dlState: ModelDownloadState?
+        dlState: ModelDownloadProgress?
     ) -> some View {
         if let st = dlState, st.isDownloading {
             Button("Cancel") {
