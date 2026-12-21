@@ -11,6 +11,10 @@ final class SitcomSoundEngine: ObservableObject {
     private var activePlayers: [AVAudioPlayer] = []
     private let fm = FileManager.default
 
+    var customClipCount: Int {
+        clips.filter { $0.isCustom && $0.isEnabled }.count
+    }
+
     private var customDir: URL {
         let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let dir = docs.appendingPathComponent("CustomSFX", isDirectory: true)
@@ -37,15 +41,22 @@ final class SitcomSoundEngine: ObservableObject {
     init() {
         loadManifestOrDefaults()
         prepareBuiltInWavFiles()
+        _ = rescanCustomFolder()
     }
 
-    func clips(for mood: ComedyMood) -> [SFXClip] {
-        clips.filter { $0.mood == mood }
+    func clips(for mood: ComedyMood, realOnly: Bool = false) -> [SFXClip] {
+        clips.filter { $0.mood == mood && (!realOnly || $0.isCustom) }
     }
 
     func toggleClip(_ clip: SFXClip) {
         guard let idx = clips.firstIndex(where: { $0.id == clip.id }) else { return }
         clips[idx].isEnabled.toggle()
+        saveManifest()
+    }
+
+    func moveClip(_ clip: SFXClip, to mood: ComedyMood) {
+        guard let idx = clips.firstIndex(where: { $0.id == clip.id }) else { return }
+        clips[idx].mood = mood
         saveManifest()
     }
 
@@ -58,12 +69,43 @@ final class SitcomSoundEngine: ObservableObject {
         saveManifest()
     }
 
-    func importCustomAudio(from sourceURL: URL, mood: ComedyMood) throws -> SFXClip {
+    /// Auto-detects the best comedy mood from a real TMKOC / meme filename.
+    func inferMood(fromFileName name: String, fallback: ComedyMood) -> ComedyMood {
+        let lower = name.lowercased()
+        if lower.contains("shock") || lower.contains("hey maa") || lower.contains("hey_maa") || lower.contains("mataji") || lower.contains("jetha") || lower.contains("baap") || lower.contains("twist") || lower.contains("kya") {
+            return .shock
+        }
+        if lower.contains("babita") || lower.contains("flirt") || lower.contains("roman") || lower.contains("love") || lower.contains("flute") || lower.contains("entry") {
+            return .flirt
+        }
+        if lower.contains("popat") || lower.contains("sad") || lower.contains("fail") || lower.contains("cry") || lower.contains("cancel") || lower.contains("tragedy") {
+            return .fail
+        }
+        if lower.contains("roast") || lower.contains("champak") || lower.contains("bapuji") || lower.contains("angry") || lower.contains("bhide") || lower.contains("slap") || lower.contains("burn") || lower.contains("nahane") {
+            return .roast
+        }
+        if lower.contains("cricket") || lower.contains("sannata") || lower.contains("awkward") || lower.contains("silence") || lower.contains("iyer") {
+            return .awkward
+        }
+        if lower.contains("drama") || lower.contains("dhoom") || lower.contains("tension") || lower.contains("suspense") || lower.contains("cid") {
+            return .drama
+        }
+        if lower.contains("win") || lower.contains("swag") || lower.contains("garba") || lower.contains("party") || lower.contains("thug") || lower.contains("sodhi") {
+            return .victory
+        }
+        if lower.contains("funny") || lower.contains("comedy") || lower.contains("laugh") || lower.contains("daya") || lower.contains("dhol") || lower.contains("tmkoc") || lower.contains("boing") {
+            return .funny
+        }
+        return fallback
+    }
+
+    func importCustomAudio(from sourceURL: URL, mood: ComedyMood, autoSortByName: Bool = false) throws -> SFXClip {
         let accessed = sourceURL.startAccessingSecurityScopedResource()
         defer { if accessed { sourceURL.stopAccessingSecurityScopedResource() } }
 
         let ext = sourceURL.pathExtension.isEmpty ? "mp3" : sourceURL.pathExtension.lowercased()
         let baseName = sourceURL.deletingPathExtension().lastPathComponent
+        let targetMood = autoSortByName ? inferMood(fromFileName: baseName, fallback: mood) : mood
         let uniqueFile = "\(UUID().uuidString.prefix(8))_\(baseName.replacingOccurrences(of: " ", with: "_")).\(ext)"
         let dest = customDir.appendingPathComponent(uniqueFile)
 
@@ -75,7 +117,7 @@ final class SitcomSoundEngine: ObservableObject {
         let clip = SFXClip(
             id: "custom_\(UUID().uuidString)",
             name: baseName,
-            mood: mood,
+            mood: targetMood,
             builtInType: nil,
             customFileName: uniqueFile,
             isEnabled: true
@@ -85,20 +127,57 @@ final class SitcomSoundEngine: ObservableObject {
         return clip
     }
 
+    /// Picks up any MP3/WAV/M4A files copied directly into Files > On My iPhone > Punchline > CustomSFX.
     @discardableResult
-    func playRandomClip(for mood: ComedyMood, volume: Float = 0.95) -> SFXClip? {
-        let enabled = clips.filter { $0.mood == mood && $0.isEnabled }
-        guard !enabled.isEmpty else { return nil }
+    func rescanCustomFolder() -> Int {
+        let allowed = Set(["mp3", "wav", "m4a", "aac", "caf"])
+        let existingFiles = Set(clips.compactMap { $0.customFileName })
+        guard let urls = try? fm.contentsOfDirectory(at: customDir, includingPropertiesForKeys: nil) else {
+            return 0
+        }
+        var added = 0
+        for url in urls {
+            let ext = url.pathExtension.lowercased()
+            let fname = url.lastPathComponent
+            guard allowed.contains(ext), !existingFiles.contains(fname) else { continue }
+            let base = url.deletingPathExtension().lastPathComponent
+            let mood = inferMood(fromFileName: base, fallback: .funny)
+            let clip = SFXClip(
+                id: "custom_\(UUID().uuidString)",
+                name: base,
+                mood: mood,
+                builtInType: nil,
+                customFileName: fname,
+                isEnabled: true
+            )
+            clips.insert(clip, at: 0)
+            added += 1
+        }
+        if added > 0 { saveManifest() }
+        return added
+    }
 
-        // Prefer custom user clips (e.g. imported TMKOC sounds) 75% of the time if available!
-        let customOnes = enabled.filter { $0.isCustom }
-        let chosen: SFXClip
-        if !customOnes.isEmpty && (enabled.count == customOnes.count || Double.random(in: 0...1) < 0.75) {
-            chosen = customOnes.randomElement()!
-        } else {
-            chosen = enabled.randomElement()!
+    @discardableResult
+    func playRandomClip(for mood: ComedyMood, volume: Float = 0.95, realClipsOnly: Bool = false) -> SFXClip? {
+        let customForMood = clips.filter { $0.mood == mood && $0.isCustom && $0.isEnabled }
+        if !customForMood.isEmpty {
+            let chosen = customForMood.randomElement()!
+            play(clip: chosen, volume: volume)
+            return chosen
         }
 
+        if realClipsOnly {
+            // If user strictly wants ONLY real imported audio (no generated sounds), fallback to any real clip if available
+            let anyCustom = clips.filter { $0.isCustom && $0.isEnabled }
+            if let chosen = anyCustom.randomElement() {
+                play(clip: chosen, volume: volume)
+                return chosen
+            }
+            return nil
+        }
+
+        let enabled = clips.filter { $0.mood == mood && $0.isEnabled }
+        guard let chosen = enabled.randomElement() else { return nil }
         play(clip: chosen, volume: volume)
         return chosen
     }
@@ -121,7 +200,6 @@ final class SitcomSoundEngine: ObservableObject {
             player.prepareToPlay()
             player.play()
 
-            // Prune finished players and retain active ones.
             activePlayers.removeAll { !$0.isPlaying }
             activePlayers.append(player)
 
@@ -129,7 +207,7 @@ final class SitcomSoundEngine: ObservableObject {
             isPlayingSFX = true
             let dur = max(0.25, player.duration)
             Task { @MainActor in
-                try? await Task.sleep(nanoseconds: UInt64((dur + 0.15) * 1_000_000_000))
+                try? await Task.sleep(nanoseconds: UInt64((dur + 0.20) * 1_000_000_000))
                 self.activePlayers.removeAll { !$0.isPlaying }
                 if self.activePlayers.isEmpty {
                     self.isPlayingSFX = false
@@ -172,7 +250,7 @@ final class SitcomSoundEngine: ObservableObject {
         }
     }
 
-    // MARK: - Procedural Sitcom SFX Synthesizer (100% offline, zero external assets)
+    // MARK: - Built-in Fallback Synth SFX
 
     private func prepareBuiltInWavFiles() {
         for type in BuiltInSFXType.allCases {
@@ -212,22 +290,15 @@ final class SitcomSoundEngine: ObservableObject {
             for i in 0..<n {
                 let t = Double(i) / sampleRate
                 let env = min(1.0, t / 0.02) * min(1.0, (dur - t) / 0.06)
-                let freq: Double
-                if t < 0.36 {
-                    let u = t / 0.36
-                    freq = 520.0 + 1380.0 * (u * u)
-                } else {
-                    let u = (t - 0.36) / (dur - 0.36)
-                    freq = 1900.0 - 1450.0 * u
-                }
+                let freq: Double = t < 0.36
+                    ? 520.0 + 1380.0 * pow(t / 0.36, 2)
+                    : 1900.0 - 1450.0 * ((t - 0.36) / (dur - 0.36))
                 phase += 2.0 * .pi * freq / sampleRate
-                let breath = Double.random(in: -0.04...0.04)
-                out[i] = Float((sin(phase) + 0.18 * sin(2.0 * phase) + breath) * env * 0.72)
+                out[i] = Float((sin(phase) + 0.18 * sin(2.0 * phase)) * env * 0.72)
             }
             return out
 
         case .tablaComicRiff:
-            // Playful 4-hit Indian dholak/tabla comedic cadence: "Dhin-Tak-Dhin-Dha!"
             let dur = 0.92
             let n = Int(dur * sampleRate)
             var out = [Float](repeating: 0, count: n)
@@ -254,7 +325,6 @@ final class SitcomSoundEngine: ObservableObject {
             return normalize(out)
 
         case .shockBoom:
-            // Classic Indian TV dramatic plot-twist boom + metallic sting!
             let dur = 1.25
             let n = Int(dur * sampleRate)
             var out = [Float](repeating: 0, count: n)
@@ -265,31 +335,23 @@ final class SitcomSoundEngine: ObservableObject {
                 let fLow = 130.0 * exp(-7.5 * t) + 38.0
                 phLow += 2.0 * .pi * fLow / sampleRate
                 let boom = tanh(2.4 * sin(phLow)) * boomEnv
-
-                // Dissonant dramatic brass/string cluster
                 let stingEnv = exp(-2.5 * t) * min(1.0, t / 0.005)
                 let sting = (sin(2.0 * .pi * 440.0 * t) + sin(2.0 * .pi * 466.16 * t) + 0.7 * sin(2.0 * .pi * 622.25 * t)) * 0.26 * stingEnv
-                let hitNoise = t < 0.04 ? Double.random(in: -0.6...0.6) * (1.0 - t / 0.04) : 0.0
-                out[i] = Float((boom * 0.85 + sting + hitNoise) * 0.85)
+                out[i] = Float((boom * 0.85 + sting) * 0.85)
             }
             return normalize(out)
 
         case .rimshot:
-            // Ba-Dum-Tss!
             let dur = 1.05
             let n = Int(dur * sampleRate)
             var out = [Float](repeating: 0, count: n)
-            // Snare 1
             addDrumHit(to: &out, at: 0.00, freq: 195, noiseAmt: 0.7, decay: 18, amp: 0.85, sr: sampleRate)
-            // Kick / Tom
             addDrumHit(to: &out, at: 0.17, freq: 110, noiseAmt: 0.25, decay: 12, amp: 0.95, sr: sampleRate)
-            // Crash cymbal Tss
             let cStart = Int(0.36 * sampleRate)
             for i in cStart..<n {
                 let t = Double(i - cStart) / sampleRate
                 let env = exp(-4.8 * t)
-                let shimmer = Double.random(in: -1...1) * (0.65 + 0.35 * sin(2.0 * .pi * 6200.0 * t))
-                out[i] += Float(shimmer * env * 0.42)
+                out[i] += Float(Double.random(in: -1...1) * env * 0.42)
             }
             return normalize(out)
 
@@ -297,8 +359,7 @@ final class SitcomSoundEngine: ObservableObject {
             let dur = 1.35
             let n = Int(dur * sampleRate)
             var out = [Float](repeating: 0, count: n)
-            let bursts = [0.05, 0.22, 0.40, 0.72, 0.89, 1.06]
-            for b in bursts {
+            for b in [0.05, 0.22, 0.40, 0.72, 0.89, 1.06] {
                 let start = Int(b * sampleRate)
                 let len = Int(0.11 * sampleRate)
                 for j in 0..<len where start + j < n {
@@ -312,15 +373,12 @@ final class SitcomSoundEngine: ObservableObject {
             return normalize(out)
 
         case .sadTrombone:
-            // Wah - Wah - Wah - Waaaaah
             let dur = 1.65
             let n = Int(dur * sampleRate)
             var out = [Float](repeating: 0, count: n)
             let notes: [(Double, Double, Double, Bool)] = [
-                (0.00, 0.32, 311.13, false),
-                (0.35, 0.32, 293.66, false),
-                (0.70, 0.32, 277.18, false),
-                (1.05, 0.58, 261.63, true)
+                (0.00, 0.32, 311.13, false), (0.35, 0.32, 293.66, false),
+                (0.70, 0.32, 277.18, false), (1.05, 0.58, 261.63, true)
             ]
             for (start, lenSec, freq, slideDown) in notes {
                 let sIdx = Int(start * sampleRate)
@@ -331,14 +389,13 @@ final class SitcomSoundEngine: ObservableObject {
                     let env = min(1.0, t / 0.025) * min(1.0, (lenSec - t) / 0.07)
                     let vibrato = slideDown ? (1.0 - 0.14 * (t / lenSec)) + 0.015 * sin(2.0 * .pi * 6.0 * t) : 1.0
                     ph += 2.0 * .pi * (freq * vibrato) / sampleRate
-                    let brass = sin(ph) + 0.55 * sin(2.0 * ph) + 0.32 * sin(3.0 * ph) + 0.18 * sin(4.0 * ph)
+                    let brass = sin(ph) + 0.55 * sin(2.0 * ph) + 0.32 * sin(3.0 * ph)
                     out[sIdx + j] += Float(brass * env * 0.38)
                 }
             }
             return normalize(out)
 
         case .romanticShimmer:
-            // Dreamy Bollywood harp/flute glissando
             let dur = 1.40
             let n = Int(dur * sampleRate)
             var out = [Float](repeating: 0, count: n)
@@ -349,8 +406,7 @@ final class SitcomSoundEngine: ObservableObject {
                 for j in 0..<len where start + j < n {
                     let t = Double(j) / sampleRate
                     let env = min(1.0, t / 0.01) * exp(-4.2 * t)
-                    let harp = sin(2.0 * .pi * freq * t) + 0.25 * sin(2.0 * .pi * freq * 2.0 * t)
-                    out[start + j] += Float(harp * env * 0.28)
+                    out[start + j] += Float((sin(2.0 * .pi * freq * t) + 0.25 * sin(4.0 * .pi * freq * t)) * env * 0.28)
                 }
             }
             return normalize(out)
@@ -365,8 +421,7 @@ final class SitcomSoundEngine: ObservableObject {
                 let env = min(1.0, t / 0.015) * exp(-2.8 * t)
                 let sweep = 240.0 + 1350.0 * abs(sin(2.0 * .pi * 4.5 * t))
                 ph += 2.0 * .pi * sweep / sampleRate
-                let grit = tanh(3.2 * sin(ph)) + 0.35 * Double.random(in: -1...1)
-                out[i] = Float(grit * env * 0.65)
+                out[i] = Float((tanh(3.2 * sin(ph)) + 0.35 * Double.random(in: -1...1)) * env * 0.65)
             }
             return normalize(out)
 
@@ -378,14 +433,12 @@ final class SitcomSoundEngine: ObservableObject {
             for i in 0..<n {
                 let t = Double(i) / sampleRate
                 let env = min(1.0, t / 0.008) * exp(-5.5 * t)
-                let freq = 220.0 * pow(9.5, t / dur)
-                ph += 2.0 * .pi * freq / sampleRate
+                ph += 2.0 * .pi * (220.0 * pow(9.5, t / dur)) / sampleRate
                 out[i] = Float(sin(ph) * env * 0.85)
             }
             return normalize(out)
 
         case .swagFanfare:
-            // Punchy victory brass triad + airhorn punch
             let dur = 1.10
             let n = Int(dur * sampleRate)
             var out = [Float](repeating: 0, count: n)
@@ -401,30 +454,25 @@ final class SitcomSoundEngine: ObservableObject {
                     let t = Double(j) / sampleRate
                     let env = min(1.0, t / 0.012) * min(1.0, (lenSec - t) / 0.06)
                     var sum = 0.0
-                    for f in freqs {
-                        sum += sin(2.0 * .pi * f * t) + 0.45 * sin(2.0 * .pi * f * 2.0 * t)
-                    }
+                    for f in freqs { sum += sin(2.0 * .pi * f * t) + 0.45 * sin(4.0 * .pi * f * t) }
                     out[sIdx + j] += Float(tanh(sum * 0.5) * env * 0.65)
                 }
             }
             return normalize(out)
 
         case .laughBurst:
-            // Classic stylized sitcom chuckle cadence ("Ha-Ha-Ha-Ha!")
             let dur = 1.15
             let n = Int(dur * sampleRate)
             var out = [Float](repeating: 0, count: n)
-            let laughs = [0.02, 0.21, 0.40, 0.59, 0.78]
-            for (idx, st) in laughs.enumerated() {
+            for (idx, st) in [0.02, 0.21, 0.40, 0.59, 0.78].enumerated() {
                 let sIdx = Int(st * sampleRate)
                 let cnt = Int(0.16 * sampleRate)
                 let pitch = 360.0 - Double(idx) * 24.0
                 for j in 0..<cnt where sIdx + j < n {
                     let t = Double(j) / sampleRate
                     let env = sin(.pi * Double(j) / Double(cnt))
-                    let voice = sin(2.0 * .pi * pitch * t) + 0.5 * sin(2.0 * .pi * pitch * 2.0 * t)
-                    let breath = Double.random(in: -0.35...0.35)
-                    out[sIdx + j] += Float((voice * 0.55 + breath) * env * 0.55)
+                    let voice = sin(2.0 * .pi * pitch * t) + 0.5 * sin(4.0 * .pi * pitch * t)
+                    out[sIdx + j] += Float((voice * 0.55 + Double.random(in: -0.35...0.35)) * env * 0.55)
                 }
             }
             return normalize(out)
@@ -439,8 +487,7 @@ final class SitcomSoundEngine: ObservableObject {
             let t = Double(j) / sr
             let env = exp(-decay * t)
             ph += 2.0 * .pi * (freq * exp(-6.0 * t) + 55.0) / sr
-            let sig = sin(ph) * (1.0 - noiseAmt) + Double.random(in: -1...1) * noiseAmt
-            out[sIdx + j] += Float(sig * env * amp)
+            out[sIdx + j] += Float((sin(ph) * (1.0 - noiseAmt) + Double.random(in: -1...1) * noiseAmt) * env * amp)
         }
     }
 
@@ -452,34 +499,31 @@ final class SitcomSoundEngine: ObservableObject {
     }
 
     private func encodeMono16BitWAV(samples: [Float], sampleRate: Int) -> Data? {
-        let numSamples = samples.count
-        let dataSize = UInt32(numSamples * 2)
+        let dataSize = UInt32(samples.count * 2)
         var data = Data()
         data.append("RIFF".data(using: .ascii)!)
         var chunkSize = UInt32(36 + dataSize).littleEndian
         data.append(Data(bytes: &chunkSize, count: 4))
         data.append("WAVEfmt ".data(using: .ascii)!)
-        var subchunk1Size = UInt32(16).littleEndian
-        data.append(Data(bytes: &subchunk1Size, count: 4))
-        var audioFormat = UInt16(1).littleEndian
-        data.append(Data(bytes: &audioFormat, count: 2))
-        var numChannels = UInt16(1).littleEndian
-        data.append(Data(bytes: &numChannels, count: 2))
+        var sub1 = UInt32(16).littleEndian
+        data.append(Data(bytes: &sub1, count: 4))
+        var fmt = UInt16(1).littleEndian
+        data.append(Data(bytes: &fmt, count: 2))
+        var ch = UInt16(1).littleEndian
+        data.append(Data(bytes: &ch, count: 2))
         var sr = UInt32(sampleRate).littleEndian
         data.append(Data(bytes: &sr, count: 4))
-        var byteRate = UInt32(sampleRate * 2).littleEndian
-        data.append(Data(bytes: &byteRate, count: 4))
-        var blockAlign = UInt16(2).littleEndian
-        data.append(Data(bytes: &blockAlign, count: 2))
-        var bitsPerSample = UInt16(16).littleEndian
-        data.append(Data(bytes: &bitsPerSample, count: 2))
+        var br = UInt32(sampleRate * 2).littleEndian
+        data.append(Data(bytes: &br, count: 4))
+        var ba = UInt16(2).littleEndian
+        data.append(Data(bytes: &ba, count: 2))
+        var bps = UInt16(16).littleEndian
+        data.append(Data(bytes: &bps, count: 2))
         data.append("data".data(using: .ascii)!)
-        var subchunk2Size = dataSize.littleEndian
-        data.append(Data(bytes: &subchunk2Size, count: 4))
-
+        var sub2 = dataSize.littleEndian
+        data.append(Data(bytes: &sub2, count: 4))
         for s in samples {
-            let clamped = max(-1.0, min(1.0, s))
-            var pcm = Int16(clamped * 32767.0).littleEndian
+            var pcm = Int16(max(-1.0, min(1.0, s)) * 32767.0).littleEndian
             data.append(Data(bytes: &pcm, count: 2))
         }
         return data

@@ -132,6 +132,20 @@ struct SFXClip: Identifiable, Codable, Hashable {
     var isCustom: Bool { customFileName != nil }
 }
 
+enum SpeechEngineMode: String, CaseIterable, Identifiable, Codable {
+    case whisperOfflineAI
+    case appleSpeechInstant
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .whisperOfflineAI: return "Whisper AI (Offline · Far-Field)"
+        case .appleSpeechInstant: return "Apple Speech (Instant)"
+        }
+    }
+}
+
 enum SpeechLocaleOption: String, CaseIterable, Identifiable, Codable {
     case hindiIndia = "hi-IN"
     case englishIndia = "en-IN"
@@ -144,6 +158,13 @@ enum SpeechLocaleOption: String, CaseIterable, Identifiable, Codable {
         case .hindiIndia: return "Hindi + Hinglish (hi-IN)"
         case .englishIndia: return "English India (en-IN)"
         case .englishUS: return "English US (en-US)"
+        }
+    }
+
+    var whisperLangCode: String? {
+        switch self {
+        case .hindiIndia: return "hi"
+        case .englishIndia, .englishUS: return "en"
         }
     }
 }
@@ -165,17 +186,17 @@ enum SensitivityMode: String, CaseIterable, Identifiable, Codable {
 
     var minScoreThreshold: Double {
         switch self {
-        case .chill: return 2.2
-        case .balanced: return 1.2
-        case .hyper: return 0.7
+        case .chill: return 2.1
+        case .balanced: return 1.15
+        case .hyper: return 0.65
         }
     }
 
     var acousticPeakThreshold: Float {
         switch self {
-        case .chill: return 0.58
-        case .balanced: return 0.42
-        case .hyper: return 0.30
+        case .chill: return 0.62
+        case .balanced: return 0.45
+        case .hyper: return 0.32
         }
     }
 }
@@ -190,11 +211,15 @@ struct TriggerEvent: Identifiable {
 }
 
 struct PunchlineSettings: Codable {
+    var engineMode: SpeechEngineMode = .whisperOfflineAI
+    var whisperModel: WhisperModelVariant = .base
+    var farFieldBoostEnabled: Bool = true
+    var realClipsOnlyMode: Bool = false
     var locale: SpeechLocaleOption = .hindiIndia
     var preferOnDevice: Bool = true
     var sensitivity: SensitivityMode = .balanced
-    var cooldownSeconds: Double = 3.8
-    var pauseBeatSeconds: Double = 0.42
+    var cooldownSeconds: Double = 3.5
+    var pauseBeatSeconds: Double = 0.45
     var autoCricketsEnabled: Bool = true
     var awkwardSilenceSeconds: Double = 3.4
     var sfxVolume: Double = 0.95

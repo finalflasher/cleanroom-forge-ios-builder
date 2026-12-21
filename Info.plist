@@ -17,17 +17,17 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.0</string>
+	<string>1.1.0</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>2</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Punchline listens to live conversations to play Indian sitcom &amp; comedy sound effects right after punchlines.</string>
+	<string>Punchline uses far-field voice capture and on-device Whisper AI to listen to conversations and play comedy sound effects right after punchlines.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Punchline uses on-device Hindi/Hinglish speech recognition to detect funny moments, shocks, roasts, and awkward pauses in real time.</string>
+	<string>Punchline uses on-device speech recognition for instant Hindi/Hinglish comedy timing.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

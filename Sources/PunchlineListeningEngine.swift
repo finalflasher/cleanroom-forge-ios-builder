@@ -18,12 +18,19 @@ final class PunchlineListeningEngine: ObservableObject {
     }
 
     let soundEngine: SitcomSoundEngine
+    let whisperEngine: WhisperAIEngine
     private let classifier = ComedyMoodClassifier()
+    private let farFieldDSP = FarFieldAudioProcessor()
 
     private var audioEngine: AVAudioEngine?
     private var speechRecognizer: SFSpeechRecognizer?
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
+
+    // Whisper 16kHz utterance buffer
+    private var whisperUtteranceSamples: [Float] = []
+    private var hasActiveUtterance: Bool = false
+    private var isRunningWhisperInference: Bool = false
 
     private var lastSpeechActivityDate: Date = Date.distantPast
     private var lastTriggerDate: Date = Date.distantPast
@@ -37,10 +44,11 @@ final class PunchlineListeningEngine: ObservableObject {
     private var beatTimer: Timer?
     private var rolloverTimer: Timer?
 
-    private let settingsKey = "punchline_settings_v1"
+    private let settingsKey = "punchline_settings_v2"
 
-    init(soundEngine: SitcomSoundEngine) {
+    init(soundEngine: SitcomSoundEngine, whisperEngine: WhisperAIEngine) {
         self.soundEngine = soundEngine
+        self.whisperEngine = whisperEngine
         loadSettings()
     }
 
@@ -62,18 +70,34 @@ final class PunchlineListeningEngine: ObservableObject {
             return
         }
 
-        let speechStatus = await requestSpeechAuthorization()
-        guard speechStatus == .authorized else {
-            permissionError = "Speech Recognition permission denied. Enable it in Settings > Punchline."
-            statusMessage = "Speech recognition access required"
-            return
+        if settings.engineMode == .appleSpeechInstant {
+            let speechStatus = await requestSpeechAuthorization()
+            guard speechStatus == .authorized else {
+                permissionError = "Speech Recognition permission denied. Enable it in Settings > Punchline."
+                statusMessage = "Speech recognition access required"
+                return
+            }
+        } else if !whisperEngine.isLoaded {
+            statusMessage = "Loading Offline Whisper AI (\(settings.whisperModel.title))…"
+            await whisperEngine.loadModel(settings.whisperModel)
+            if !whisperEngine.isLoaded {
+                permissionError = whisperEngine.statusText
+                statusMessage = "Whisper load failed"
+                return
+            }
         }
 
         do {
+            farFieldDSP.reset()
+            whisperUtteranceSamples.removeAll(keepingCapacity: true)
+            hasActiveUtterance = false
             try configureAudioSession()
             try beginAudioAndRecognition()
             isListening = true
-            statusMessage = "Listening live (\(settings.locale.label))…"
+            let modeLabel = settings.engineMode == .whisperOfflineAI
+                ? "Offline Whisper AI (Far-Field)"
+                : "Apple Speech (\(settings.locale.label))"
+            statusMessage = "Listening · \(modeLabel)"
             startTimers()
         } catch {
             permissionError = "Could not start live audio: \(error.localizedDescription)"
@@ -102,13 +126,21 @@ final class PunchlineListeningEngine: ObservableObject {
         audioLevel = 0.0
         pendingMood = nil
         armedDetection = nil
+        whisperUtteranceSamples.removeAll()
+        hasActiveUtterance = false
         statusMessage = "Paused · Tap orb to resume"
     }
 
     func triggerManual(mood: ComedyMood) {
         configurePlaybackSessionIfIdle()
-        if let clip = soundEngine.playRandomClip(for: mood, volume: Float(settings.sfxVolume)) {
+        if let clip = soundEngine.playRandomClip(
+            for: mood,
+            volume: Float(settings.sfxVolume),
+            realClipsOnly: settings.realClipsOnlyMode
+        ) {
             recordEvent(mood: mood, clipName: clip.name, cue: "Manual Pad", isManual: true)
+        } else if settings.realClipsOnlyMode {
+            statusMessage = "Import real TMKOC MP3s in SFX Pack tab first!"
         }
     }
 
@@ -158,24 +190,34 @@ final class PunchlineListeningEngine: ObservableObject {
             opts.insert(.allowBluetoothA2DP)
             opts.insert(.allowBluetooth)
         }
-        try session.setCategory(.playAndRecord, mode: .measurement, options: opts)
+        // .voiceChat activates hardware Acoustic Echo Cancellation (AEC) + Far-Field Noise Suppression!
+        let mode: AVAudioSession.Mode = settings.farFieldBoostEnabled ? .voiceChat : .measurement
+        try session.setCategory(.playAndRecord, mode: mode, options: opts)
         try session.setActive(true, options: .notifyOthersOnDeactivation)
     }
 
     private func beginAudioAndRecognition() throws {
         let engine = AVAudioEngine()
         let inputNode = engine.inputNode
-        let format = inputNode.outputFormat(forBus: 0)
 
+        if settings.farFieldBoostEnabled {
+            try? inputNode.setVoiceProcessingEnabled(true)
+        }
+
+        let format = inputNode.outputFormat(forBus: 0)
         audioEngine = engine
-        startFreshRecognitionSession()
+
+        if settings.engineMode == .appleSpeechInstant {
+            startFreshRecognitionSession()
+        }
 
         inputNode.removeTap(onBus: 0)
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             guard let self else { return }
-            let rms = Self.computeRMS(buffer: buffer)
+            let farField = self.settings.farFieldBoostEnabled
+            let chunk = self.farFieldDSP.process(buffer: buffer, farFieldBoostEnabled: farField)
             Task { @MainActor in
-                self.handleAudioBuffer(buffer: buffer, rms: rms)
+                self.handleProcessedChunk(buffer: buffer, chunk: chunk)
             }
         }
 
@@ -206,33 +248,44 @@ final class PunchlineListeningEngine: ObservableObject {
             guard let self else { return }
             Task { @MainActor in
                 if let result {
-                    let text = result.bestTranscription.formattedString
-                    self.handleTranscriptUpdate(text)
+                    self.handleTranscriptUpdate(result.bestTranscription.formattedString)
                 }
-                if error != nil && self.isListening {
-                    // Gracefully recycle recognition task if Apple ends the session.
+                if error != nil && self.isListening && self.settings.engineMode == .appleSpeechInstant {
                     self.startFreshRecognitionSession()
                 }
             }
         }
     }
 
-    private func handleAudioBuffer(buffer: AVAudioPCMBuffer, rms: Float) {
-        // Don't feed our own SFX playback back into the detector.
+    private func handleProcessedChunk(buffer: AVAudioPCMBuffer, chunk: FarFieldAudioProcessor.ProcessedChunk) {
         if soundEngine.isPlayingSFX {
-            audioLevel = max(0.05, rms * 0.25)
+            audioLevel = max(0.04, chunk.boostedRMS * 0.2)
             return
         }
 
-        recognitionRequest?.append(buffer)
-        let normalized = min(1.0, rms * 5.2)
+        if settings.engineMode == .appleSpeechInstant {
+            recognitionRequest?.append(buffer)
+        }
+
+        let normalized = min(1.0, chunk.boostedRMS * 3.8)
         audioLevel = audioLevel * 0.55 + normalized * 0.45
 
         let now = Date()
-        if normalized > 0.11 {
+        if chunk.isSpeechLikely || normalized > 0.14 {
             lastSpeechActivityDate = now
             spokeSinceLastCricket = true
+            hasActiveUtterance = true
         }
+
+        // Accumulate clean boosted 16kHz audio for Offline Whisper AI (cap at 6 seconds rolling)
+        if settings.engineMode == .whisperOfflineAI && (hasActiveUtterance || chunk.isSpeechLikely) {
+            whisperUtteranceSamples.append(contentsOf: chunk.samples16k)
+            let maxSamples = 16000 * 6
+            if whisperUtteranceSamples.count > maxSamples {
+                whisperUtteranceSamples.removeFirst(whisperUtteranceSamples.count - maxSamples)
+            }
+        }
+
         if normalized >= settings.sensitivity.acousticPeakThreshold {
             hadLoudBurstRecently = true
             lastLoudBurstDate = now
@@ -257,7 +310,6 @@ final class PunchlineListeningEngine: ObservableObject {
             sensitivity: settings.sensitivity,
             hadLoudBurst: hadLoudBurstRecently
         ) {
-            // Keep the strongest mood detected in this sentence so it fires right on the beat!
             if armedDetection == nil || hit.score >= (armedDetection?.score ?? 0) {
                 armedDetection = hit
                 pendingMood = hit.mood
@@ -274,12 +326,13 @@ final class PunchlineListeningEngine: ObservableObject {
             }
         }
 
-        // Apple SFSpeechRecognizer caps tasks around ~60s; rollover cleanly every 50s.
         rolloverTimer?.invalidate()
-        rolloverTimer = Timer.scheduledTimer(withTimeInterval: 50.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, self.isListening else { return }
-                self.startFreshRecognitionSession()
+        if settings.engineMode == .appleSpeechInstant {
+            rolloverTimer = Timer.scheduledTimer(withTimeInterval: 50.0, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, self.isListening else { return }
+                    self.startFreshRecognitionSession()
+                }
             }
         }
     }
@@ -288,11 +341,44 @@ final class PunchlineListeningEngine: ObservableObject {
         guard isListening, !soundEngine.isPlayingSFX else { return }
         let now = Date()
         let sinceLastTrigger = now.timeIntervalSince(lastTriggerDate)
-        guard sinceLastTrigger >= settings.cooldownSeconds else { return }
-
         let silenceGap = now.timeIntervalSince(max(lastSpeechActivityDate, lastTranscriptUpdateDate))
 
-        // 1. Fire armed punchline SFX right after the speaker pauses (comic beat!)
+        // MODE A: Offline Whisper AI — run Neural Engine transcription right when speaker pauses!
+        if settings.engineMode == .whisperOfflineAI {
+            if hasActiveUtterance && !isRunningWhisperInference && whisperUtteranceSamples.count >= 8000 {
+                if silenceGap >= settings.pauseBeatSeconds || whisperUtteranceSamples.count >= 16000 * 5 {
+                    let clipSamples = whisperUtteranceSamples
+                    whisperUtteranceSamples.removeAll(keepingCapacity: true)
+                    hasActiveUtterance = false
+                    isRunningWhisperInference = true
+
+                    let lang = settings.locale.whisperLangCode
+                    let burst = hadLoudBurstRecently
+                    Task { @MainActor in
+                        defer { self.isRunningWhisperInference = false }
+                        if let text = await self.whisperEngine.transcribe(samples16k: clipSamples, languageCode: lang) {
+                            self.liveTranscript = text
+                            self.lastTranscriptUpdateDate = Date()
+                            if let hit = self.classifier.classify(
+                                recentText: text,
+                                customKeywords: self.settings.customKeywords,
+                                sensitivity: self.settings.sensitivity,
+                                hadLoudBurst: burst
+                            ), Date().timeIntervalSince(self.lastTriggerDate) >= self.settings.cooldownSeconds {
+                                self.fireAutoSFX(mood: hit.mood, cue: hit.matchedCue)
+                                self.hadLoudBurstRecently = false
+                                self.spokeSinceLastCricket = false
+                            }
+                        }
+                    }
+                    return
+                }
+            }
+        }
+
+        guard sinceLastTrigger >= settings.cooldownSeconds else { return }
+
+        // MODE B: Apple Speech Instant armed detection
         if let detection = armedDetection {
             if silenceGap >= settings.pauseBeatSeconds || (hadLoudBurstRecently && silenceGap >= 0.18) {
                 fireAutoSFX(mood: detection.mood, cue: detection.matchedCue)
@@ -304,15 +390,15 @@ final class PunchlineListeningEngine: ObservableObject {
             }
         }
 
-        // 2. Pure loud laughter / shout peak with no keyword match
-        if hadLoudBurstRecently && silenceGap >= 0.30 && settings.sensitivity != .chill {
+        // Pure loud laughter peak fallback
+        if hadLoudBurstRecently && silenceGap >= 0.35 && settings.sensitivity != .chill {
             fireAutoSFX(mood: .funny, cue: "Laugh / Energy Peak")
             hadLoudBurstRecently = false
             spokeSinceLastCricket = false
             return
         }
 
-        // 3. Awkward Silence Auto-Crickets (when someone finishes talking and nobody replies!)
+        // Awkward Silence Auto-Crickets
         if settings.autoCricketsEnabled && spokeSinceLastCricket && silenceGap >= settings.awkwardSilenceSeconds {
             fireAutoSFX(mood: .awkward, cue: "Awkward Silence (\(String(format: "%.1fs", silenceGap)))")
             spokeSinceLastCricket = false
@@ -321,7 +407,11 @@ final class PunchlineListeningEngine: ObservableObject {
 
     private func fireAutoSFX(mood: ComedyMood, cue: String) {
         lastTriggerDate = Date()
-        if let clip = soundEngine.playRandomClip(for: mood, volume: Float(settings.sfxVolume)) {
+        if let clip = soundEngine.playRandomClip(
+            for: mood,
+            volume: Float(settings.sfxVolume),
+            realClipsOnly: settings.realClipsOnlyMode
+        ) {
             recordEvent(mood: mood, clipName: clip.name, cue: cue, isManual: false)
         }
     }
@@ -339,18 +429,6 @@ final class PunchlineListeningEngine: ObservableObject {
         if history.count > 25 {
             history = Array(history.prefix(25))
         }
-    }
-
-    nonisolated private static func computeRMS(buffer: AVAudioPCMBuffer) -> Float {
-        guard let channelData = buffer.floatChannelData?[0] else { return 0 }
-        let frameCount = Int(buffer.frameLength)
-        guard frameCount > 0 else { return 0 }
-        var sum: Float = 0
-        for i in 0..<frameCount {
-            let s = channelData[i]
-            sum += s * s
-        }
-        return sqrt(sum / Float(frameCount))
     }
 
     private func saveSettings() {

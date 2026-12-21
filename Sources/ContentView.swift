@@ -1,9 +1,10 @@
-import UIKit
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct ContentView: View {
     @EnvironmentObject var soundEngine: SitcomSoundEngine
+    @EnvironmentObject var whisperEngine: WhisperAIEngine
     @EnvironmentObject var engine: PunchlineListeningEngine
 
     var body: some View {
@@ -15,12 +16,12 @@ struct ContentView: View {
 
             SoundPackView()
                 .tabItem {
-                    Label("SFX Pack", systemImage: "music.note.list")
+                    Label("TMKOC Pack", systemImage: "music.note.list")
                 }
 
             SettingsView()
                 .tabItem {
-                    Label("Settings", systemImage: "slider.horizontal.3")
+                    Label("AI & Audio", systemImage: "cpu.fill")
                 }
         }
         .tint(Color(red: 1.0, green: 0.76, blue: 0.18))
@@ -31,6 +32,7 @@ struct ContentView: View {
 
 struct LiveStudioView: View {
     @EnvironmentObject var soundEngine: SitcomSoundEngine
+    @EnvironmentObject var whisperEngine: WhisperAIEngine
     @EnvironmentObject var engine: PunchlineListeningEngine
 
     private let columns = [
@@ -41,7 +43,8 @@ struct LiveStudioView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 18) {
+                VStack(spacing: 16) {
+                    aiStatusStrip
                     micOrbCard
                     liveTranscriptCard
                     if let ev = engine.lastEvent {
@@ -73,17 +76,47 @@ struct LiveStudioView: View {
                         soundEngine.stopAll()
                     } label: {
                         Image(systemName: "speaker.slash.fill")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     }
                 }
             }
         }
     }
 
+    private var aiStatusStrip: some View {
+        HStack(spacing: 8) {
+            Image(systemName: engine.settings.engineMode == .whisperOfflineAI ? "cpu.fill" : "waveform")
+                .foregroundStyle(Color.orange)
+            Text(engine.settings.engineMode == .whisperOfflineAI
+                 ? (whisperEngine.isLoaded ? "Whisper AI · ANE \(whisperEngine.lastInferenceMs > 0 ? "(\(whisperEngine.lastInferenceMs)ms)" : "Ready")" : "Whisper AI · Auto-loads on Listen")
+                 : "Apple Speech · Instant")
+                .font(.caption.bold())
+                .foregroundStyle(Color.white)
+                .lineLimit(1)
+            Spacer()
+            if engine.settings.farFieldBoostEnabled {
+                Text("FAR-FIELD +23dB")
+                    .font(.caption2.bold())
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color.cyan.opacity(0.18))
+                    .foregroundStyle(Color.cyan)
+                    .clipShape(Capsule())
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(Color.white.opacity(0.045))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+        )
+    }
+
     private var micOrbCard: some View {
         VStack(spacing: 14) {
             ZStack {
-                // Pulsing acoustic ring
                 Circle()
                     .fill(
                         RadialGradient(
@@ -122,14 +155,19 @@ struct LiveStudioView: View {
                             )
                             .shadow(color: (engine.isListening ? Color.orange : Color.black).opacity(0.45), radius: 18, y: 6)
 
-                        VStack(spacing: 5) {
-                            Image(systemName: engine.isListening ? "waveform" : "mic.fill")
-                                .font(.system(size: 32, weight: .bold))
-                                .foregroundStyle(.white)
-                            Text(engine.isListening ? "STOP" : "LISTEN")
-                                .font(.caption2.bold())
-                                .tracking(1.2)
-                                .foregroundStyle(.white.opacity(0.9))
+                        if whisperEngine.isLoading {
+                            ProgressView()
+                                .tint(.white)
+                        } else {
+                            VStack(spacing: 5) {
+                                Image(systemName: engine.isListening ? "waveform" : "mic.fill")
+                                    .font(.system(size: 32, weight: .bold))
+                                    .foregroundStyle(Color.white)
+                                Text(engine.isListening ? "STOP" : "LISTEN")
+                                    .font(.caption2.bold())
+                                    .tracking(1.2)
+                                    .foregroundStyle(Color.white.opacity(0.9))
+                            }
                         }
                     }
                 }
@@ -137,20 +175,19 @@ struct LiveStudioView: View {
             }
 
             VStack(spacing: 4) {
-                Text(engine.statusMessage)
+                Text(whisperEngine.isLoading ? whisperEngine.statusText : engine.statusMessage)
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.white)
                     .multilineTextAlignment(.center)
 
                 if let err = engine.permissionError {
                     Text(err)
                         .font(.caption)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(Color.red)
                         .multilineTextAlignment(.center)
                 }
             }
 
-            // Quick Sensitivity Segmented Picker
             Picker("Sensitivity", selection: $engine.settings.sensitivity) {
                 ForEach(SensitivityMode.allCases) { mode in
                     Text(mode.label).tag(mode)
@@ -170,10 +207,19 @@ struct LiveStudioView: View {
     private var liveTranscriptCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label("Live Dialogue", systemImage: "text.bubble.fill")
+                Label("Captured Dialogue", systemImage: "text.bubble.fill")
                     .font(.caption.bold())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                 Spacer()
+                if engine.settings.realClipsOnlyMode {
+                    Text("REAL SFX ONLY")
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color.green.opacity(0.2))
+                        .foregroundStyle(Color.green)
+                        .clipShape(Capsule())
+                }
                 if let armed = engine.pendingMood {
                     Text("Armed: \(armed.title)")
                         .font(.caption2.bold())
@@ -184,7 +230,7 @@ struct LiveStudioView: View {
                         .clipShape(Capsule())
                 }
             }
-            Text(engine.liveTranscript.isEmpty ? "Baat karo — punchline ya pause aate hi SFX bajega…" : engine.liveTranscript)
+            Text(engine.liveTranscript.isEmpty ? "Door se bhi baat karo — Far-Field Whisper AI dialogue capture karega…" : engine.liveTranscript)
                 .font(.callout)
                 .foregroundStyle(engine.liveTranscript.isEmpty ? Color.secondary : Color.white)
                 .lineLimit(3)
@@ -211,10 +257,10 @@ struct LiveStudioView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(ev.clipName)
                     .font(.subheadline.bold())
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.white)
                 Text("\(ev.mood.title) · \(ev.matchedCue)")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
             }
             Spacer()
             Text(ev.isManual ? "TAP" : "AUTO")
@@ -240,9 +286,9 @@ struct LiveStudioView: View {
                 Text("Instant Sitcom Pads")
                     .font(.headline)
                 Spacer()
-                Text("0ms Tap")
+                Text(soundEngine.customClipCount > 0 ? "\(soundEngine.customClipCount) Real Clips Ready" : "0ms Tap")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(soundEngine.customClipCount > 0 ? Color.green : Color.secondary)
             }
 
             LazyVGrid(columns: columns, spacing: 10) {
@@ -262,11 +308,11 @@ struct LiveStudioView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(mood.title)
                                     .font(.subheadline.bold())
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.white)
                                     .lineLimit(1)
                                 Text(mood.hindiTag)
                                     .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Color.secondary)
                                     .lineLimit(1)
                             }
                             Spacer(minLength: 0)
@@ -289,22 +335,22 @@ struct LiveStudioView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Recent Reactions")
                 .font(.subheadline.bold())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondary)
             ForEach(engine.history.prefix(6)) { ev in
                 HStack {
                     Image(systemName: ev.mood.icon)
                         .foregroundStyle(ev.mood.accentColor)
                     Text(ev.clipName)
                         .font(.caption.bold())
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.white)
                     Text("· \(ev.matchedCue)")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                         .lineLimit(1)
                     Spacer()
                     Text(ev.timestamp, style: .time)
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                 }
                 .padding(.vertical, 4)
             }
@@ -315,20 +361,53 @@ struct LiveStudioView: View {
     }
 }
 
-// MARK: - 2. SFX PACK & CUSTOM TMKOC IMPORTER VIEW
+// MARK: - 2. REAL TMKOC SFX PACK & AUTO-SORT IMPORTER VIEW
 
 struct SoundPackView: View {
     @EnvironmentObject var soundEngine: SitcomSoundEngine
     @EnvironmentObject var engine: PunchlineListeningEngine
 
     @State private var selectedMood: ComedyMood = .funny
-    @State private var showFileImporter = false
+    @State private var showSmartImporter = false
+    @State private var showMoodImporter = false
     @State private var newKeyword = ""
     @State private var importNotice = ""
 
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    Button {
+                        showSmartImporter = true
+                    } label: {
+                        Label("Bulk Import Real TMKOC MP3s (Auto-Sort)", systemImage: "sparkles.rectangle.stack.fill")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(Color.orange)
+                    }
+
+                    Button {
+                        let added = soundEngine.rescanCustomFolder()
+                        importNotice = added > 0
+                            ? "Found & auto-sorted \(added) new audio file(s) from Files > Punchline > CustomSFX!"
+                            : "No new files found in Files > On My iPhone > Punchline > CustomSFX."
+                    } label: {
+                        Label("Rescan Files > Punchline > CustomSFX", systemImage: "folder.badge.plus")
+                            .font(.subheadline)
+                    }
+
+                    Toggle("Real Imported Clips Only (Disable Synth)", isOn: $engine.settings.realClipsOnlyMode)
+
+                    if !importNotice.isEmpty {
+                        Text(importNotice)
+                            .font(.caption)
+                            .foregroundStyle(Color.green)
+                    }
+                } header: {
+                    Text("Real Show SFX Pack")
+                } footer: {
+                    Text("Select multiple real TMKOC / comedy MP3/WAV clips at once — Punchline auto-sorts them by filename (e.g., jethalal_shock.mp3, babita_entry.mp3, popat_sad.mp3) and disables generated synth sounds when 'Real Imported Clips Only' is ON.")
+                }
+
                 Section {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
@@ -344,7 +423,7 @@ struct SoundPackView: View {
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 8)
                                     .background(selectedMood == mood ? mood.accentColor : Color.white.opacity(0.08))
-                                    .foregroundStyle(selectedMood == mood ? .black : .white)
+                                    .foregroundStyle(selectedMood == mood ? Color.black : Color.white)
                                     .clipShape(Capsule())
                                 }
                                 .buttonStyle(.plain)
@@ -358,58 +437,57 @@ struct SoundPackView: View {
 
                 Section {
                     Button {
-                        showFileImporter = true
+                        showMoodImporter = true
                     } label: {
-                        Label("Import Custom MP3 / WAV into \(selectedMood.title)", systemImage: "square.and.arrow.down.fill")
+                        Label("Add MP3 / WAV specifically to \(selectedMood.title)", systemImage: "square.and.arrow.down.fill")
                             .font(.subheadline.bold())
                             .foregroundStyle(selectedMood.accentColor)
                     }
 
-                    if !importNotice.isEmpty {
-                        Text(importNotice)
+                    let list = soundEngine.clips(for: selectedMood, realOnly: engine.settings.realClipsOnlyMode)
+                    if list.isEmpty {
+                        Text("No real clips in \(selectedMood.title) yet. Tap Bulk Import above to add real TMKOC MP3s.")
                             .font(.caption)
-                            .foregroundStyle(.green)
-                    }
-
-                    ForEach(soundEngine.clips(for: selectedMood)) { clip in
-                        HStack(spacing: 12) {
-                            Button {
-                                engine.triggerManualClip(clip)
-                            } label: {
-                                Image(systemName: "play.circle.fill")
-                                    .font(.title2)
-                                    .foregroundStyle(selectedMood.accentColor)
-                            }
-                            .buttonStyle(.plain)
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(clip.name)
-                                    .font(.subheadline.weight(.semibold))
-                                Text(clip.isCustom ? "Custom Imported Audio" : "Built-in Sitcom Synth")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Toggle("", isOn: Binding(
-                                get: { clip.isEnabled },
-                                set: { _ in soundEngine.toggleClip(clip) }
-                            ))
-                            .labelsHidden()
-                        }
-                        .swipeActions(edge: .trailing) {
-                            if clip.isCustom {
-                                Button(role: .destructive) {
-                                    soundEngine.deleteCustomClip(clip)
+                            .foregroundStyle(Color.secondary)
+                    } else {
+                        ForEach(list) { clip in
+                            HStack(spacing: 12) {
+                                Button {
+                                    engine.triggerManualClip(clip)
                                 } label: {
-                                    Label("Delete", systemImage: "trash")
+                                    Image(systemName: "play.circle.fill")
+                                        .font(.title2)
+                                        .foregroundStyle(selectedMood.accentColor)
+                                }
+                                .buttonStyle(.plain)
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(clip.name)
+                                        .font(.subheadline.weight(.semibold))
+                                    Text(clip.isCustom ? "Real Imported Clip" : "Built-in Synth Fallback")
+                                        .font(.caption2)
+                                        .foregroundStyle(clip.isCustom ? Color.green : Color.secondary)
+                                }
+                                Spacer()
+                                Toggle("", isOn: Binding(
+                                    get: { clip.isEnabled },
+                                    set: { _ in soundEngine.toggleClip(clip) }
+                                ))
+                                .labelsHidden()
+                            }
+                            .swipeActions(edge: .trailing) {
+                                if clip.isCustom {
+                                    Button(role: .destructive) {
+                                        soundEngine.deleteCustomClip(clip)
+                                    } label: {
+                                        Label("Delete", systemImage: "trash")
+                                    }
                                 }
                             }
                         }
                     }
                 } header: {
-                    Text("\(selectedMood.title) Sounds · \(selectedMood.hindiTag)")
-                } footer: {
-                    Text("Custom imported clips (like TMKOC / meme MP3s) are automatically prioritized over built-in synth SFX.")
+                    Text("\(selectedMood.title) Clips · \(selectedMood.hindiTag)")
                 }
 
                 Section {
@@ -427,7 +505,7 @@ struct SoundPackView: View {
                     if customWords.isEmpty {
                         Text("Built-in Hindi/Hinglish triggers are active. Add inside-joke words here!")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.secondary)
                     } else {
                         ForEach(customWords, id: \.self) { kw in
                             HStack {
@@ -437,7 +515,7 @@ struct SoundPackView: View {
                                     engine.removeCustomKeyword(kw, for: selectedMood)
                                 } label: {
                                     Image(systemName: "xmark.circle.fill")
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Color.secondary)
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -447,46 +525,103 @@ struct SoundPackView: View {
                     Text("Custom Trigger Words (\(selectedMood.title))")
                 }
             }
-            .navigationTitle("SFX Pack")
+            .navigationTitle("TMKOC SFX Pack")
             .fileImporter(
-                isPresented: $showFileImporter,
+                isPresented: $showSmartImporter,
                 allowedContentTypes: [.audio, .mp3, .wav, .mpeg4Audio],
                 allowsMultipleSelection: true
             ) { result in
-                switch result {
-                case .success(let urls):
-                    var imported = 0
-                    for url in urls {
-                        if (try? soundEngine.importCustomAudio(from: url, mood: selectedMood)) != nil {
-                            imported += 1
-                        }
-                    }
-                    importNotice = imported > 0
-                        ? "Imported \(imported) clip(s) into \(selectedMood.title)!"
-                        : "Could not import selected file(s)."
-                case .failure(let err):
-                    importNotice = "Import error: \(err.localizedDescription)"
+                handleImport(result: result, autoSort: true)
+            }
+            .fileImporter(
+                isPresented: $showMoodImporter,
+                allowedContentTypes: [.audio, .mp3, .wav, .mpeg4Audio],
+                allowsMultipleSelection: true
+            ) { result in
+                handleImport(result: result, autoSort: false)
+            }
+        }
+    }
+
+    private func handleImport(result: Result<[URL], Error>, autoSort: Bool) {
+        switch result {
+        case .success(let urls):
+            var imported = 0
+            for url in urls {
+                if (try? soundEngine.importCustomAudio(from: url, mood: selectedMood, autoSortByName: autoSort)) != nil {
+                    imported += 1
                 }
             }
+            if imported > 0 {
+                engine.settings.realClipsOnlyMode = true
+                importNotice = autoSort
+                    ? "Imported & auto-sorted \(imported) real clip(s)! Real Clips Only mode enabled."
+                    : "Imported \(imported) real clip(s) into \(selectedMood.title)! Real Clips Only mode enabled."
+            } else {
+                importNotice = "Could not import selected file(s)."
+            }
+        case .failure(let err):
+            importNotice = "Import error: \(err.localizedDescription)"
         }
     }
 }
 
-// MARK: - 3. SETTINGS VIEW
+// MARK: - 3. AI & AUDIO SETTINGS VIEW
 
 struct SettingsView: View {
+    @EnvironmentObject var whisperEngine: WhisperAIEngine
     @EnvironmentObject var engine: PunchlineListeningEngine
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("Speech Recognition") {
+                Section("Offline AI Speech Engine") {
+                    Picker("Recognition Engine", selection: $engine.settings.engineMode) {
+                        ForEach(SpeechEngineMode.allCases) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    }
+
+                    if engine.settings.engineMode == .whisperOfflineAI {
+                        Picker("Whisper AI Model", selection: $engine.settings.whisperModel) {
+                            ForEach(WhisperModelVariant.allCases) { v in
+                                Text(v.title).tag(v)
+                            }
+                        }
+
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(whisperEngine.statusText)
+                                    .font(.caption)
+                                    .foregroundStyle(whisperEngine.isLoaded ? Color.green : Color.secondary)
+                            }
+                            Spacer()
+                            if whisperEngine.isLoading {
+                                ProgressView()
+                            } else {
+                                Button(whisperEngine.loadedVariant == engine.settings.whisperModel && whisperEngine.isLoaded ? "Loaded" : "Download / Load") {
+                                    Task { await whisperEngine.loadModel(engine.settings.whisperModel) }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(.orange)
+                                .disabled(whisperEngine.loadedVariant == engine.settings.whisperModel && whisperEngine.isLoaded)
+                            }
+                        }
+                    }
+
                     Picker("Language", selection: $engine.settings.locale) {
                         ForEach(SpeechLocaleOption.allCases) { opt in
                             Text(opt.label).tag(opt)
                         }
                     }
-                    Toggle("Prefer On-Device Offline", isOn: $engine.settings.preferOnDevice)
+                }
+
+                Section {
+                    Toggle("Far-Field Voice Boost (+23dB AGC)", isOn: $engine.settings.farFieldBoostEnabled)
+                } header: {
+                    Text("Distant Voice Capture")
+                } footer: {
+                    Text("Enables Apple hardware Acoustic Echo Cancellation (AEC), room noise suppression, 85Hz rumble filter, and +23dB adaptive gain so voices 2–4 meters away are captured clearly.")
                 }
 
                 Section("Comic Timing & Anti-Spam") {
@@ -495,7 +630,7 @@ struct SettingsView: View {
                             Text("Cooldown Between SFX")
                             Spacer()
                             Text(String(format: "%.1fs", engine.settings.cooldownSeconds))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                         }
                         Slider(value: $engine.settings.cooldownSeconds, in: 1.5...12.0, step: 0.5)
                     }
@@ -505,9 +640,9 @@ struct SettingsView: View {
                             Text("Post-Punchline Pause Beat")
                             Spacer()
                             Text(String(format: "%.2fs", engine.settings.pauseBeatSeconds))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                         }
-                        Slider(value: $engine.settings.pauseBeatSeconds, in: 0.20...1.00, step: 0.05)
+                        Slider(value: $engine.settings.pauseBeatSeconds, in: 0.25...1.00, step: 0.05)
                     }
 
                     Toggle("Awkward Silence Auto-Crickets", isOn: $engine.settings.autoCricketsEnabled)
@@ -517,7 +652,7 @@ struct SettingsView: View {
                                 Text("Silence Trigger Gap")
                                 Spacer()
                                 Text(String(format: "%.1fs", engine.settings.awkwardSilenceSeconds))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Color.secondary)
                             }
                             Slider(value: $engine.settings.awkwardSilenceSeconds, in: 2.0...6.5, step: 0.2)
                         }
@@ -530,7 +665,7 @@ struct SettingsView: View {
                             Text("SFX Volume")
                             Spacer()
                             Text("\(Int(engine.settings.sfxVolume * 100))%")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                         }
                         Slider(value: $engine.settings.sfxVolume, in: 0.2...1.0, step: 0.05)
                     }
@@ -541,15 +676,12 @@ struct SettingsView: View {
                     HStack {
                         Text("Version")
                         Spacer()
-                        Text("1.0.0 (Build 1)")
-                            .foregroundStyle(.secondary)
+                        Text("1.1.0 (Build 2)")
+                            .foregroundStyle(Color.secondary)
                     }
-                    Text("Punchline listens live on-device and drops sitcom sound effects right after punchlines. Import your favorite TMKOC/meme MP3 clips in the SFX Pack tab.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("Settings")
+            .navigationTitle("AI & Audio")
         }
     }
 }
