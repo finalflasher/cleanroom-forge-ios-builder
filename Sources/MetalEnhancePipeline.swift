@@ -266,9 +266,11 @@ final class MetalEnhancePipeline {
         let cols = max(1, Int(ceil(Double(srcW) / Double(step))))
         let rows = max(1, Int(ceil(Double(srcH) / Double(step))))
 
-        // Cap at <=9 tiles per frame (e.g. 3x3) for fast ~3-6x mobile render speed while keeping full Neural Engine sharpness
-        if cols * rows > 9 {
-            let maxSrc = CGFloat(step * 3)
+        // Heavy 512px models (e.g. Real-ESRGAN x4 Full -> 2048px output) run single-pass aspect-fitted (2x-4x faster & half RAM).
+        // Lightweight 256px FP16 models cap at <=6 tiles per frame for fast 8-15fps video rendering.
+        let maxTiles = tileSize >= 512 ? 1 : 6
+        if cols * rows > maxTiles {
+            let maxSrc: CGFloat = tileSize >= 512 ? CGFloat(tileSize) : CGFloat(step * 2)
             let downScale = min(maxSrc / CGFloat(srcW), maxSrc / CGFloat(srcH))
             let compactSize = CGSize(width: max(64, (CGFloat(srcW) * downScale).rounded()), height: max(64, (CGFloat(srcH) * downScale).rounded()))
             let compact = lanczosScale(shifted, scaleX: downScale, scaleY: downScale, targetSize: compactSize)

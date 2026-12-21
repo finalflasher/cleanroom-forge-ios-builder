@@ -24,7 +24,7 @@ final class ModelDownloader: ObservableObject {
     @Published var lastRefreshStatus: String = "Checking latest Core ML models…"
     @Published var newModelsAvailableCount: Int = 0
 
-    private let catalogKey = "fluxa.savedCatalogV2"
+    private let catalogKey = "fluxa.savedCatalogV3"
     private let installedSHAKey = "fluxa.installedRepoSHAsV1"
     private var installedSHAs: [String: String] = [:]
     private var latestSHAs: [String: String] = [:]
@@ -79,10 +79,23 @@ final class ModelDownloader: ObservableObject {
         latestSHAs = result.repoSHAs
 
         let previousIDs = Set(catalog.map { $0.id })
+        func normKey(_ m: FluxaModelSpec) -> String {
+            let cleaned = m.name.lowercased()
+                .replacingOccurrences(of: "full", with: "")
+                .replacingOccurrences(of: "optimized", with: "")
+                .replacingOccurrences(of: "coreml", with: "")
+                .replacingOccurrences(of: "-", with: "")
+                .replacingOccurrences(of: "_", with: "")
+                .replacingOccurrences(of: " ", with: "")
+            return "\(m.kind.rawValue)|\(cleaned)"
+        }
         var merged = FluxaModelCatalog.builtIn
-        var seen = Set(merged.map { $0.id })
-        for item in result.models where seen.insert(item.id).inserted {
-            merged.append(item)
+        var seenIDs = Set(merged.map { $0.id })
+        var seenNames = Set(merged.map { normKey($0) })
+        for item in result.models {
+            if seenIDs.insert(item.id).inserted && seenNames.insert(normKey(item)).inserted {
+                merged.append(item)
+            }
         }
         catalog = sortByQuality(merged)
         saveCatalog()

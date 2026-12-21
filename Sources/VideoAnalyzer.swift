@@ -96,8 +96,19 @@ enum VideoAnalyzer {
         } else if isFakeUpscaledBlur {
             profile = .compressed
             reason = String(format: "Soft / Fake-HD detected (%dx%d, sharpness %.0f%%) — Auto Pre-Downscale (%@) collapses blur before AI upscaling.", width, height, avgSharpRatio * 100, recPreDownscale.rawValue)
-            recUpscalerID = downloadedIDs.contains("nomos-webphoto-4x") ? "nomos-webphoto-4x" : "realesrgan-x4-full"
-            recUpscalerName = downloadedIDs.contains("nomos-webphoto-4x") ? "4x Nomos WebPhoto ESRGAN" : "Real-ESRGAN x4 Full"
+            if downloadedIDs.contains("realesrgan-wdn-x4v3-fp16") {
+                recUpscalerID = "realesrgan-wdn-x4v3-fp16"
+                recUpscalerName = "Real-ESRGAN WDN Denoise x4v3"
+            } else if downloadedIDs.contains("realesrgan-general-x4v3-fp16") {
+                recUpscalerID = "realesrgan-general-x4v3-fp16"
+                recUpscalerName = "Real-ESRGAN General x4v3"
+            } else if downloadedIDs.contains("nomos-webphoto-4x") {
+                recUpscalerID = "nomos-webphoto-4x"
+                recUpscalerName = "4x Nomos WebPhoto ESRGAN"
+            } else {
+                recUpscalerID = "realesrgan-general-x4v3-fp16"
+                recUpscalerName = "Real-ESRGAN General x4v3"
+            }
             recDenoise = 0.25
             recScale = minDim >= 1800 ? .none : .x2
         } else if bitrateMbps < 2.4 || bpp < 0.065 || minDim <= 540 {
@@ -117,9 +128,9 @@ enum VideoAnalyzer {
         } else {
             profile = .liveAction
             reason = String(format: "Natural live-action texture (%dx%d @ %.0ffps) — Neural Upscaling.", width, height, fps)
-            if downloadedIDs.contains("realesrgan-x4-full") {
-                recUpscalerID = "realesrgan-x4-full"
-                recUpscalerName = "Real-ESRGAN x4 Full"
+            if downloadedIDs.contains("realesrgan-general-x4v3-fp16") {
+                recUpscalerID = "realesrgan-general-x4v3-fp16"
+                recUpscalerName = "Real-ESRGAN General x4v3"
             } else if downloadedIDs.contains("realesrgan-x2plus-opt") {
                 recUpscalerID = "realesrgan-x2plus-opt"
                 recUpscalerName = "Real-ESRGAN x2plus Optimized"

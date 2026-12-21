@@ -90,6 +90,8 @@ struct FluxaLiveActivity: Widget {
                         }
                     }
                     .padding(.top, 4)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 6)
                 }
             } compactLeading: {
                 Image(systemName: context.attributes.isRender ? "sparkles" : "arrow.down.circle.fill")

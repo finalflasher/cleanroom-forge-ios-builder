@@ -208,6 +208,31 @@ enum VideoRenderEngine {
         var peakRAM = DiagnosticsLogger.appFootprintMB()
         var nextMilestonePct = 20
 
+        var finishedCleanly = false
+        defer {
+            if !finishedCleanly {
+                let elapsed = max(0.1, Date().timeIntervalSince(renderStart))
+                let denom = Double(max(1, totalProcessedFrames))
+                telemetry.tilesPerFrame = tilesPerFrame
+                telemetry.framesProcessed = totalProcessedFrames
+                telemetry.framesWritten = totalWrittenFrames
+                telemetry.sceneCutsSkipped = sceneCuts
+                telemetry.avgUpscaleMs = sumUpscaleMs / denom
+                telemetry.avgFaceMs = sumFaceMs / denom
+                telemetry.avgInterpMs = sumInterpMs / denom
+                telemetry.avgEncodeMs = sumEncodeMs / denom
+                telemetry.avgTotalMs = (elapsed * 1000.0) / denom
+                telemetry.avgFPS = Double(totalProcessedFrames) / elapsed
+                telemetry.elapsedSec = elapsed
+                telemetry.thermalPauses = thermalPauses
+                telemetry.backgroundPauses = bgPauses
+                telemetry.segmentsStitched = max(1, segmentURLs.count)
+                telemetry.peakFootprintMB = peakRAM
+                telemetry.outcome = Task.isCancelled ? "Cancelled" : "Failed"
+                DiagnosticsLogger.shared.recordRenderTelemetry(telemetry)
+            }
+        }
+
         let audioTrack = (settings.slowMo == .none) ? (try? await asset.loadTracks(withMediaType: .audio).first) : nil
 
         while cursorSec < endSec - (0.5 / srcFPS) {
@@ -359,6 +384,7 @@ enum VideoRenderEngine {
         telemetry.segmentsStitched = segmentURLs.count
         telemetry.endBatteryPct = endBattery
         telemetry.peakFootprintMB = peakRAM
+        finishedCleanly = true
         telemetry.outcome = "Completed"
         DiagnosticsLogger.shared.recordRenderTelemetry(telemetry)
         DiagnosticsLogger.shared.log("RENDER", String(format: "Completed %dx%d @ %dfps in %.1fs (%.2f fps, upscale=%.0fms, interp=%.0fms, encode=%.0fms, bgPauses=%d, segs=%d)",
