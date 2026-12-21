@@ -702,13 +702,22 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/fluxa-ios/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "tintColor": "#545458",
       "category": "photo-video",
-      "version": "1.7.0",
-      "versionDate": "2026-12-21T15:11:49Z",
-      "versionDescription": "v1.7.0 (Build 8): Fixed milky white washout (fixed false HDR10 detection on 8-bit H.264 + eliminated double-HLG color transform with strict BT.709/sRGB propagation), removed Core ML double-downscale cap (up to 16 tiles + crisp UnsharpMask + lighter 16% FaceProtect), upgraded 60/120fps to a real GPU Metal Bidirectional Optical Flow compute shader, fixed Settings version display, and added full performance/quality/output-verification telemetry.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/fluxa-v1.7.0/Fluxa.ipa",
-      "size": 961177,
+      "version": "1.8.0",
+      "versionDate": "2026-12-21T15:41:02Z",
+      "versionDescription": "v1.8.0 (Build 9): Added true Generative Detail-Synthesizing AI models — Real-ESRGAN x4plus 23-Block RRDB GAN (16.7M params, FP16 ANE) + GFPGAN v1.4 StyleGAN2 Generative Face Restorer (reconstructs crisp eyes, eyelashes & skin pores on blurry faces), fixed slight skin-tone lift with exact Rec.709 (ITU_R_709) color matching, removed harsh post-sharpening, and prioritized full GAN models in Auto-Select.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/fluxa-v1.8.0/Fluxa.ipa",
+      "size": 966797,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.8.0",
+          "buildVersion": "9",
+          "date": "2026-12-21T15:41:02Z",
+          "localizedDescription": "v1.8.0 (Build 9): Added true Generative Detail-Synthesizing AI models — Real-ESRGAN x4plus 23-Block RRDB GAN (16.7M params, FP16 ANE) + GFPGAN v1.4 StyleGAN2 Generative Face Restorer (reconstructs crisp eyes, eyelashes & skin pores on blurry faces), fixed slight skin-tone lift with exact Rec.709 (ITU_R_709) color matching, removed harsh post-sharpening, and prioritized full GAN models in Auto-Select.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/fluxa-v1.8.0/Fluxa.ipa",
+          "size": 966797,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "1.7.0",
           "buildVersion": "8",
