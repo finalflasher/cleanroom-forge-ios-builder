@@ -64,6 +64,7 @@ enum VideoRenderEngine {
         var sumMotionPx = 0.0
         var motionSamples = 0
         var usedMetalFlow = false
+        var usedGFPGAN = false
         var tilesPerFrame = 0
         var aiInputW = 0
         var aiInputH = 0
@@ -92,7 +93,8 @@ enum VideoRenderEngine {
         atSeconds: Double,
         settings: RenderSettings,
         analysis: VideoAnalysisReport?,
-        upscalerURL: URL?
+        upscalerURL: URL?,
+        faceRestorerURL: URL? = nil
     ) async throws -> (before: UIImage, after: UIImage) {
         let asset = AVURLAsset(url: url)
         let gen = AVAssetImageGenerator(asset: asset)
@@ -118,6 +120,7 @@ enum VideoRenderEngine {
         let preDown = resolvedPreDownscaleFactor(settings: settings, analysis: analysis)
         let pipeline = MetalEnhancePipeline(preserveHDR: false)
         pipeline.loadUpscalerIfAvailable(compiledURL: upscalerURL)
+        pipeline.loadFaceRestorerIfAvailable(compiledURL: faceRestorerURL)
         let res = pipeline.enhanceFrame(srcCI, targetSize: targetSize, settings: settings, preDownscaleFactor: preDown)
         guard let outCG = pipeline.ciContext.createCGImage(res.image, from: CGRect(origin: .zero, size: targetSize)) else {
             return (beforeUI, beforeUI)
@@ -148,6 +151,7 @@ enum VideoRenderEngine {
         upscalerURL: URL?,
         upscalerName: String,
         rifeURL: URL?,
+        faceRestorerURL: URL? = nil,
         lifecycleGate: RenderLifecycleGate,
         onProgress: @escaping @Sendable (RenderProgressUpdate) -> Void
     ) async throws -> URL {
@@ -204,6 +208,7 @@ enum VideoRenderEngine {
         let pipeline = MetalEnhancePipeline(preserveHDR: isHDR)
         pipeline.loadUpscalerIfAvailable(compiledURL: upscalerURL)
         pipeline.loadRIFEIfAvailable(compiledURL: rifeURL)
+        pipeline.loadFaceRestorerIfAvailable(compiledURL: faceRestorerURL)
 
         let startBattery = await MainActor.run { () -> Int in
             UIDevice.current.isBatteryMonitoringEnabled = true
@@ -221,7 +226,8 @@ enum VideoRenderEngine {
             upscalerName: upscalerName,
             preDownscaleFactor: Double(preDownFactor),
             interpEngineName: subSteps > 1 ? (pipeline.isMetalFlowReady ? "Metal Bidirectional Flow" : "Optical Flow Blend") : "Off",
-            colorPipeline: isHDR ? "HDR10 HLG (ITU-R 2100)" : "SDR BT.709 / sRGB",
+            colorPipeline: isHDR ? "HDR10 HLG (ITU-R 2100)" : "SDR BT.709 (Rec.709 Exact)",
+            faceEngineName: pipeline.faceProtector.isGFPGANLoaded ? "GFPGAN v1.4 (Generative)" : "Apple Vision Protect",
             startBatteryPct: startBattery,
             endBatteryPct: startBattery,
             startThermal: startThermal,
@@ -554,7 +560,7 @@ enum VideoRenderEngine {
         }
         let targetCS = isHDR
             ? (CGColorSpace(name: CGColorSpace.itur_2100_HLG) ?? CGColorSpaceCreateDeviceRGB())
-            : (CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB())
+            : (CGColorSpace(name: CGColorSpace.itur_709) ?? CGColorSpaceCreateDeviceRGB())
         var hasPrevSlot = false
         var useSlotA = true
 
@@ -626,6 +632,7 @@ enum VideoRenderEngine {
                     stats.aiInputH = timing.aiInputH
                 }
                 if timing.didCapDownscale { stats.didCapDownscale = true }
+                if timing.usedGFPGAN { stats.usedGFPGAN = true }
                 if let qa = decodedStep.audit { stats.qualityAudit = qa }
 
                 // Intermediate frames (60/120fps / Slow-Mo) via true GPU Metal Bidirectional Optical Flow!

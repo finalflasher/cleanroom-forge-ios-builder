@@ -12,6 +12,7 @@ struct FrameEnhanceTiming {
     let aiInputW: Int
     let aiInputH: Int
     let didCapDownscale: Bool
+    let usedGFPGAN: Bool
 }
 
 struct InterpTiming {
@@ -127,7 +128,7 @@ final class MetalEnhancePipeline {
             opts[.workingColorSpace] = CGColorSpace(name: CGColorSpace.extendedLinearITUR_2020) ?? CGColorSpaceCreateDeviceRGB()
             opts[.workingFormat] = CIFormat.RGBAh
         } else {
-            opts[.workingColorSpace] = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+            opts[.workingColorSpace] = CGColorSpace(name: CGColorSpace.itur_709) ?? CGColorSpaceCreateDeviceRGB()
         }
         if let dev = device {
             self.ciContext = CIContext(mtlDevice: dev, options: opts)
@@ -191,6 +192,10 @@ final class MetalEnhancePipeline {
         }
     }
 
+    func loadFaceRestorerIfAvailable(compiledURL: URL?) {
+        faceProtector.loadGFPGANIfAvailable(compiledURL: compiledURL)
+    }
+
     // MARK: - Frame Upscaling & Fake-HD De-Blur Restoration
 
     func enhanceFrame(
@@ -201,7 +206,7 @@ final class MetalEnhancePipeline {
     ) -> (image: CIImage, timing: FrameEnhanceTiming) {
         let srcExtent = input.extent
         guard srcExtent.width > 0, srcExtent.height > 0 else {
-            return (input, FrameEnhanceTiming(upscaleMs: 0, faceMs: 0, tilesUsed: 0, aiInputW: 0, aiInputH: 0, didCapDownscale: false))
+            return (input, FrameEnhanceTiming(upscaleMs: 0, faceMs: 0, tilesUsed: 0, aiInputW: 0, aiInputH: 0, didCapDownscale: false, usedGFPGAN: false))
         }
 
         let t0 = CFAbsoluteTimeGetCurrent()
@@ -261,31 +266,27 @@ final class MetalEnhancePipeline {
             }
         }
 
-        // 4. Crisp Micro-Contrast & Unsharp Mask (reveals fine AI texture without haloing)
-        if settings.sharpenStrength > 0.02 {
-            if let usm = CIFilter(name: "CIUnsharpMask") {
-                usm.setValue(enhanced, forKey: kCIInputImageKey)
-                usm.setValue(1.2, forKey: kCIInputRadiusKey)
-                usm.setValue(settings.sharpenStrength * 0.75, forKey: kCIInputIntensityKey)
-                if let out = usm.outputImage?.cropped(to: CGRect(origin: .zero, size: targetSize)) {
-                    enhanced = out
-                }
-            }
-            if let sharp = CIFilter(name: "CISharpenLuminance") {
-                sharp.setValue(enhanced, forKey: kCIInputImageKey)
-                sharp.setValue(settings.sharpenStrength * 0.50, forKey: kCIInputSharpnessKey)
-                if let out = sharp.outputImage?.cropped(to: CGRect(origin: .zero, size: targetSize)) {
-                    enhanced = out
-                }
+        // 4. Gentle optional micro-clarity (generative GANs synthesize organic detail without artificial sharpen halos)
+        if settings.sharpenStrength > 0.02, let sharp = CIFilter(name: "CISharpenLuminance") {
+            sharp.setValue(enhanced, forKey: kCIInputImageKey)
+            sharp.setValue(settings.sharpenStrength * 0.40, forKey: kCIInputSharpnessKey)
+            if let out = sharp.outputImage?.cropped(to: CGRect(origin: .zero, size: targetSize)) {
+                enhanced = out
             }
         }
         let upscaleMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
 
-        // 5. Subtle AI Face Protection (Built-in Apple Vision)
+        // 5. Generative Face Restoration (GFPGAN StyleGAN2 if downloaded) or subtle Apple Vision protection
         var faceMs = 0.0
-        if settings.faceProtection && shouldRunNeural {
+        var usedGFPGAN = false
+        if settings.faceProtection && (shouldRunNeural || faceProtector.isGFPGANLoaded) {
             let tf = CFAbsoluteTimeGetCurrent()
-            enhanced = faceProtector.protectFaces(enhanced: enhanced, naturalReference: naturalUpscaled)
+            let cs = preserveHDR
+                ? (CGColorSpace(name: CGColorSpace.itur_2100_HLG) ?? CGColorSpaceCreateDeviceRGB())
+                : (CGColorSpace(name: CGColorSpace.itur_709) ?? CGColorSpaceCreateDeviceRGB())
+            let faceRes = faceProtector.protectOrRestoreFaces(enhanced: enhanced, naturalReference: naturalUpscaled, colorSpace: cs)
+            enhanced = faceRes.image
+            usedGFPGAN = faceRes.usedGFPGAN
             faceMs = (CFAbsoluteTimeGetCurrent() - tf) * 1000.0
         }
 
@@ -297,7 +298,8 @@ final class MetalEnhancePipeline {
                 tilesUsed: tilesUsed,
                 aiInputW: aiInputW,
                 aiInputH: aiInputH,
-                didCapDownscale: didCapDownscale
+                didCapDownscale: didCapDownscale,
+                usedGFPGAN: usedGFPGAN
             )
         )
     }
@@ -434,7 +436,7 @@ final class MetalEnhancePipeline {
     // MARK: - Quality & Color Audit (Detects Brightness Washout & Sharpness Gain)
 
     func measureQualityAudit(before: CIImage, after: CIImage) -> QualityAuditSample {
-        let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let srgb = CGColorSpace(name: CGColorSpace.itur_709) ?? CGColorSpaceCreateDeviceRGB()
         let bStats = sampleLumaAndEdge(before, colorSpace: srgb)
         let aStats = sampleLumaAndEdge(after, colorSpace: srgb)
         let deltaPct = (aStats.luma - bStats.luma) * 100.0
@@ -508,10 +510,10 @@ final class MetalEnhancePipeline {
         let cols = max(1, Int(ceil(Double(srcW) / Double(step))))
         let rows = max(1, Int(ceil(Double(srcH) / Double(step))))
 
-        // Heavy 512px models run single-pass; fast 256px FP16 models allow up to 16 tiles (no premature double-downscale!)
-        let maxTiles = tileSize >= 512 ? 1 : 16
+        // Support full generative detail across 128px ANE RRDBNet (up to 36 tiles), 256px (16 tiles), 512px (4 tiles)
+        let maxTiles = tileSize <= 128 ? 36 : (tileSize >= 512 ? 4 : 16)
         if cols * rows > maxTiles {
-            let maxSrc: CGFloat = tileSize >= 512 ? CGFloat(tileSize) : CGFloat(step * 4)
+            let maxSrc: CGFloat = tileSize <= 128 ? CGFloat(step * 6) : (tileSize >= 512 ? CGFloat(step * 2) : CGFloat(step * 4))
             let downScale = min(maxSrc / CGFloat(srcW), maxSrc / CGFloat(srcH))
             let compactSize = CGSize(width: max(64, (CGFloat(srcW) * downScale).rounded()), height: max(64, (CGFloat(srcH) * downScale).rounded()))
             let compact = lanczosScale(shifted, scaleX: downScale, scaleY: downScale, targetSize: compactSize)
@@ -522,7 +524,7 @@ final class MetalEnhancePipeline {
         var canvas: CIImage?
         var outScaleRatio: CGFloat = 1.0
         var tilesRun = 0
-        let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let srgb = CGColorSpace(name: CGColorSpace.itur_709) ?? CGColorSpaceCreateDeviceRGB()
 
         for r in 0..<rows {
             for c in 0..<cols {

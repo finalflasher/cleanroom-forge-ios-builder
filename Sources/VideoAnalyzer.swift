@@ -96,18 +96,18 @@ enum VideoAnalyzer {
         } else if isFakeUpscaledBlur {
             profile = .compressed
             reason = String(format: "Soft / Fake-HD detected (%dx%d, sharpness %.0f%%) — Auto Pre-Downscale (%@) collapses blur before AI upscaling.", width, height, avgSharpRatio * 100, recPreDownscale.rawValue)
-            if downloadedIDs.contains("realesrgan-wdn-x4v3-fp16") {
-                recUpscalerID = "realesrgan-wdn-x4v3-fp16"
-                recUpscalerName = "Real-ESRGAN WDN Denoise x4v3"
-            } else if downloadedIDs.contains("realesrgan-general-x4v3-fp16") {
-                recUpscalerID = "realesrgan-general-x4v3-fp16"
-                recUpscalerName = "Real-ESRGAN General x4v3"
+            if downloadedIDs.contains("realesrgan-x4plus-rrdb-fp16") {
+                recUpscalerID = "realesrgan-x4plus-rrdb-fp16"
+                recUpscalerName = "Real-ESRGAN x4plus RRDB GAN"
             } else if downloadedIDs.contains("nomos-webphoto-4x") {
                 recUpscalerID = "nomos-webphoto-4x"
                 recUpscalerName = "4x Nomos WebPhoto ESRGAN"
+            } else if downloadedIDs.contains("realesrgan-x4-full") {
+                recUpscalerID = "realesrgan-x4-full"
+                recUpscalerName = "Real-ESRGAN x4 Full"
             } else {
-                recUpscalerID = "realesrgan-general-x4v3-fp16"
-                recUpscalerName = "Real-ESRGAN General x4v3"
+                recUpscalerID = "realesrgan-x4plus-rrdb-fp16"
+                recUpscalerName = "Real-ESRGAN x4plus RRDB GAN"
             }
             recDenoise = 0.25
             recScale = minDim >= 1800 ? .none : .x2

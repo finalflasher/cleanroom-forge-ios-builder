@@ -33,7 +33,8 @@ struct RenderTelemetrySnapshot: Sendable {
     var elapsedSec: Double = 0
 
     // Color & Quality audit
-    var colorPipeline: String = "SDR BT.709 / sRGB"
+    var colorPipeline: String = "SDR BT.709 (Rec.709 Exact)"
+    var faceEngineName: String = "Apple Vision Protect"
     var lumaDeltaPct: Double = 0
     var sharpnessGainRatio: Double = 1.0
 
@@ -194,8 +195,8 @@ final class DiagnosticsLogger: @unchecked Sendable {
                               rt.upscalerName, rt.preDownscaleFactor, rt.aiInputSummary, rt.didCapDownscale ? "YES" : "NO", rt.tilesPerFrame))
             out.append(String(format: "Interpolation: %@ | Frames: %d in -> %d out (%d interp, %d cuts) | MeanMotion=%.2fpx",
                               rt.interpEngineName, rt.framesProcessed, rt.framesWritten, rt.interpFramesGenerated, rt.sceneCutsSkipped, rt.meanMotionPx))
-            out.append(String(format: "Color & Quality: %@ | LumaDelta=%+.1f%% | SharpnessGain=%.2fx",
-                              rt.colorPipeline, rt.lumaDeltaPct, rt.sharpnessGainRatio))
+            out.append(String(format: "Color & Quality: %@ | FaceAI=%@ | LumaDelta=%+.1f%% | SharpnessGain=%.2fx",
+                              rt.colorPipeline, rt.faceEngineName, rt.lumaDeltaPct, rt.sharpnessGainRatio))
             out.append(String(format: "Stage Timing (avg ms/in-frame): total=%.1fms (upscale=%.1fms, face=%.1fms, flow=%.1fms, warp=%.1fms, encode=%.1fms) | Mux=%.0fms",
                               rt.avgTotalMs, rt.avgUpscaleMs, rt.avgFaceMs, rt.avgFlowComputeMs, rt.avgMetalWarpMs, rt.avgEncodeMs, rt.muxMs))
             out.append(String(format: "Frame Latency Percentiles: p50=%.1fms | p95=%.1fms | max=%.1fms | AvgFPS=%.2f | Elapsed=%.1fs",

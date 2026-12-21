@@ -180,18 +180,25 @@ final class FluxaController: ObservableObject {
         return spec
     }
 
+    func resolvedFaceRestorerSpec() -> FluxaModelSpec? {
+        guard settings.faceProtection else { return nil }
+        return downloader.catalog.first(where: { $0.kind == .faceRestorer && downloader.downloadedIDs.contains($0.id) })
+    }
+
     func refreshFramePreview() async {
         guard let url = selectedVideoURL else { return }
         isGeneratingPreview = true
         defer { isGeneratingPreview = false }
         let sampleSec = max(settings.trimStartSec, min((settings.trimStartSec + max(settings.trimEndSec, analysis?.durationSec ?? 1)) * 0.5, (analysis?.durationSec ?? 1) * 0.5))
         let upscalerURL = resolvedUpscalerSpec().map { downloader.compiledModelURL(for: $0) }
+        let faceURL = resolvedFaceRestorerSpec().map { downloader.compiledModelURL(for: $0) }
         if let pair = try? await VideoRenderEngine.generatePreviewPair(
             url: url,
             atSeconds: sampleSec,
             settings: settings,
             analysis: analysis,
-            upscalerURL: upscalerURL
+            upscalerURL: upscalerURL,
+            faceRestorerURL: faceURL
         ) {
             previewBefore = pair.before
             previewAfter = pair.after
@@ -281,6 +288,7 @@ final class FluxaController: ObservableObject {
         let upscalerURL = upscalerSpec.map { downloader.compiledModelURL(for: $0) }
         let upscalerName = upscalerSpec?.name ?? "Apple MetalFX + CAS"
         let rifeURL = resolvedRIFESpec().map { downloader.compiledModelURL(for: $0) }
+        let faceRestorerURL = resolvedFaceRestorerSpec().map { downloader.compiledModelURL(for: $0) }
         let currentAnalysis = analysis
         let gate = lifecycleGate
         startRenderLiveActivity(job: job)
@@ -295,6 +303,7 @@ final class FluxaController: ObservableObject {
                     upscalerURL: upscalerURL,
                     upscalerName: upscalerName,
                     rifeURL: rifeURL,
+                    faceRestorerURL: faceRestorerURL,
                     lifecycleGate: gate,
                     onProgress: { update in
                         Task { @MainActor [weak self] in

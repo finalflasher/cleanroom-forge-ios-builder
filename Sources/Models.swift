@@ -18,6 +18,7 @@ enum FluxaTab: String, CaseIterable, Identifiable {
 
 enum FluxaModelKind: String, Codable, CaseIterable, Identifiable {
     case upscaler = "Upscaler"
+    case faceRestorer = "Face AI"
     case interpolator = "Interpolator"
 
     var id: String { rawValue }
@@ -32,6 +33,7 @@ enum ModelQualityTier: String, Codable, CaseIterable {
 
 enum FluxaModelCategory: String, Codable, CaseIterable, Identifiable {
     case bestOverall = "Best Overall"
+    case faceRestoration = "Generative Face AI"
     case restoration = "Reels & Rescue"
     case animeAndFast = "Anime & Fast"
     case interpolation = "60/120fps Motion"
@@ -40,7 +42,8 @@ enum FluxaModelCategory: String, Codable, CaseIterable, Identifiable {
 
     var sectionTitle: String {
         switch self {
-        case .bestOverall: return "Best Overall · Live-Action & 4K"
+        case .bestOverall: return "Generative Detail · True 4K Upscaling"
+        case .faceRestoration: return "Generative Face Restoration (GFPGAN)"
         case .restoration: return "WhatsApp, Reels & Blurry Rescue"
         case .animeAndFast: return "Anime / 2D & Fast Everyday"
         case .interpolation: return "60 / 120fps & Slow-Mo AI"
@@ -49,7 +52,8 @@ enum FluxaModelCategory: String, Codable, CaseIterable, Identifiable {
 
     var guideSubtitle: String {
         switch self {
-        case .bestOverall: return "Use for iPhone camera clips, vlogs & maximum sharpness"
+        case .bestOverall: return "23-block RRDB GAN models that synthesize real hair, fabric & texture detail"
+        case .faceRestoration: return "StyleGAN2 AI that reconstructs crisp eyes, eyelashes & skin pores on blurry faces"
         case .restoration: return "Use for compressed, grainy, or downloaded social videos"
         case .animeAndFast: return "Use for cartoons, anime, or quick battery-friendly upscaling"
         case .interpolation: return "Use to turn 24/30fps into smooth 60/120fps or 2x–4x Slow-Mo"
@@ -59,6 +63,7 @@ enum FluxaModelCategory: String, Codable, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .bestOverall: return "crown.fill"
+        case .faceRestoration: return "face.smiling.inverse"
         case .restoration: return "sparkles"
         case .animeAndFast: return "bolt.fill"
         case .interpolation: return "waveform.path.ecg"
@@ -68,9 +73,10 @@ enum FluxaModelCategory: String, Codable, CaseIterable, Identifiable {
     var sortOrder: Int {
         switch self {
         case .bestOverall: return 0
-        case .restoration: return 1
-        case .animeAndFast: return 2
-        case .interpolation: return 3
+        case .faceRestoration: return 1
+        case .restoration: return 2
+        case .animeAndFast: return 3
+        case .interpolation: return 4
         }
     }
 }
@@ -190,6 +196,46 @@ struct FluxaModelSpec: Identifiable, Hashable, Codable {
 
 enum FluxaModelCatalog {
     static let builtIn: [FluxaModelSpec] = [
+        FluxaModelSpec(
+            id: "realesrgan-x4plus-rrdb-fp16",
+            name: "Real-ESRGAN x4plus RRDB GAN",
+            subtitle: "16.7M-Param 23-Block GAN · Pre-Compiled FP16 ANE · True Detail",
+            kind: .upscaler,
+            category: .bestOverall,
+            qualityScore: 99,
+            qualityTier: .ultra,
+            bestForHint: "Top Pick: Full 23-block generative GAN that creates real texture (not a sharpen filter)",
+            repoID: "BitesBytesLab/RealESRGAN-x4plus-CoreML",
+            subpath: "realesrgan_x4plus_128_fp16.mlmodelc",
+            bundleName: "realesrgan_x4plus_128_fp16.mlmodelc",
+            isCompiledMLModelC: true,
+            scaleFactor: 4,
+            sizeBytes: 34_112_890,
+            recommendedFor: [.liveAction, .compressed],
+            versionTag: "v4plus-ane",
+            downloads: 520,
+            isBuiltIn: true
+        ),
+        FluxaModelSpec(
+            id: "gfpgan-v14-face",
+            name: "GFPGAN v1.4 Face Restorer",
+            subtitle: "StyleGAN2 Generative Face AI · Reconstructs Eyes, Hair & Skin",
+            kind: .faceRestorer,
+            category: .faceRestoration,
+            qualityScore: 98,
+            qualityTier: .ultra,
+            bestForHint: "Runs automatically with Face AI ON to recreate razor-sharp detail on blurry faces",
+            repoID: "mlboydaisuke/GFPGAN-CoreML",
+            subpath: "GFPGAN.mlpackage",
+            bundleName: "GFPGAN.mlpackage",
+            isCompiledMLModelC: false,
+            scaleFactor: 1,
+            sizeBytes: 337_400_000,
+            recommendedFor: [.liveAction, .compressed],
+            versionTag: "v1.4-coreml",
+            downloads: 310,
+            isBuiltIn: true
+        ),
         FluxaModelSpec(
             id: "realesrgan-x4-full",
             name: "Real-ESRGAN x4 Full",
@@ -351,7 +397,7 @@ struct RenderSettings: Equatable, Codable {
     var faceProtection: Bool = true
     var preserveHDR: Bool = true
     var denoiseStrength: Double = 0.15
-    var sharpenStrength: Double = 0.25
+    var sharpenStrength: Double = 0.08
     var codec: ExportCodecChoice = .hevc10Bit
     var quality: Double = 0.88
     var trimStartSec: Double = 0
