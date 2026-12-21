@@ -1,0 +1,60 @@
+name: Build Punchline Unsigned IPA
+
+on:
+  push:
+    branches: [ punchline-ios ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-punchline:
+    runs-on: macos-15
+    steps:
+      - name: Checkout punchline-ios
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode Project
+        run: xcodegen generate
+
+      - name: Build Unsigned ARM64 Release
+        run: |
+          xcodebuild \
+            -project Punchline.xcodeproj \
+            -scheme Punchline \
+            -configuration Release \
+            -sdk iphoneos \
+            -arch arm64 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            BUILD_DIR="$PWD/build" \
+            build
+
+      - name: Package Unsigned Punchline.ipa
+        run: |
+          APP_PATH="build/Release-iphoneos/Punchline.app"
+          test -d "$APP_PATH"
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry Punchline.ipa Payload
+          ls -lh Punchline.ipa
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Info.plist)
+          BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" Info.plist)
+          TAG="punchline-v${VER}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" Punchline.ipa --clobber
+          else
+            gh release create "$TAG" Punchline.ipa \
+              --title "Punchline v${VER} (Build ${BUILD})" \
+              --notes "Punchline v${VER} (Build ${BUILD}) — Live Hindi/Hinglish Conversation Sitcom & TMKOC-Style Reaction SFX Engine for iPhone (On-Device Speech + Acoustic Beat Timing + 12 Procedural Sitcom SFX + Custom MP3/WAV Pack Import + Live Soundboard)."
+          fi
