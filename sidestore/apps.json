@@ -692,6 +692,40 @@
           "NSLocalNetworkUsageDescription": "TVPilot scans your local Wi-Fi network on port 5555 to auto-detect Android TVs and send wireless ADB commands."
         }
       }
+    },
+    {
+      "name": "Fluxa",
+      "bundleIdentifier": "com.finalflasher.fluxa",
+      "developerName": "FinalFlasher",
+      "subtitle": "Offline AI Video Upscaler & 120fps Interpolator",
+      "localizedDescription": "Native SwiftUI iOS offline AI Video Upscaler (2x/4x up to 4K) & Frame Interpolator (60/120fps & 2x/4x Slow-Mo) powered by Apple Neural Engine Core ML models (Real-ESRGAN, 4x Nomos WebPhoto, RIFE) plus zero-download MetalFX/CAS & Apple GPU Optical Flow with scene-cut detection. Includes Smart Auto-Model Picker, live Hugging Face model auto-refresh & update checks, Apple Vision AI Face Protection, 10-bit HDR HLG/Dolby Vision preservation, live synchronized split-screen Before/After player, render queue, trim, Thermal Guard, and Liquid Glass Dynamic Island Live Activities.",
+      "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/fluxa-ios/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
+      "tintColor": "#545458",
+      "category": "photo-video",
+      "version": "1.0.0",
+      "versionDate": "2026-12-21T11:29:04Z",
+      "versionDescription": "On-Device Offline AI Video Upscaler & Frame Interpolator (Core ML Neural Engine + Metal + Apple Optical Flow + Vision Face Protection + HDR 10-bit + Split-Screen Compare + Liquid Glass Live Activities).",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/fluxa-v1.0.0/Fluxa.ipa",
+      "size": 858667,
+      "minOSVersion": "17.0",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "buildVersion": "1",
+          "date": "2026-12-21T11:29:04Z",
+          "localizedDescription": "On-Device Offline AI Video Upscaler & Frame Interpolator (Core ML Neural Engine + Metal + Apple Optical Flow + Vision Face Protection + HDR 10-bit + Split-Screen Compare + Liquid Glass Live Activities).",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/fluxa-v1.0.0/Fluxa.ipa",
+          "size": 858667,
+          "minOSVersion": "17.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSPhotoLibraryUsageDescription": "Fluxa reads videos from your Photos library for offline on-device AI upscaling and frame interpolation.",
+          "NSPhotoLibraryAddUsageDescription": "Fluxa saves enhanced 4K/60-120fps videos directly to your Photos library."
+        }
+      }
     }
   ],
   "news": [
