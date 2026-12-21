@@ -810,6 +810,15 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.1.0",
+          "buildVersion": "2",
+          "date": "2026-12-21",
+          "localizedDescription": "v1.1.0: Offline Whisper AI (Apple Neural Engine CoreML) for accurate Hindi/Hinglish dialogue capture + Far-Field +23dB Voice Boost (AEC & noise suppression for 2-4m conversations) + Real TMKOC Clips Bulk Auto-Sort & Real Clips Only mode (disables synth sounds).",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/punchline-v1.1.0/Punchline.ipa",
+          "size": 2326423,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.0.0",
           "buildVersion": "1",
           "date": "2026-12-22T02:10:00+05:30",
@@ -825,7 +834,12 @@
           "NSMicrophoneUsageDescription": "Listens to live conversations to play comedy sound effects right after punchlines.",
           "NSSpeechRecognitionUsageDescription": "Uses on-device Hindi/Hinglish speech recognition to detect funny moments, shocks, roasts, and awkward pauses."
         }
-      }
+      },
+      "version": "1.1.0",
+      "versionDate": "2026-12-21",
+      "versionDescription": "v1.1.0: Offline Whisper AI (Apple Neural Engine CoreML) for accurate Hindi/Hinglish dialogue capture + Far-Field +23dB Voice Boost (AEC & noise suppression for 2-4m conversations) + Real TMKOC Clips Bulk Auto-Sort & Real Clips Only mode (disables synth sounds).",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/punchline-v1.1.0/Punchline.ipa",
+      "size": 2326423
     }
   ],
   "news": [
