@@ -29,6 +29,7 @@ jobs:
           curl -fsSL "https://deb.debian.org/debian/pool/main/libp/libpano13/libpano13_2.9.23+dfsg.orig.tar.xz" -o /tmp/lp_build/lp.tar.xz
           tar -xf /tmp/lp_build/lp.tar.xz -C /tmp/lp_build
           LP_DIR=$(ls -d /tmp/lp_build/libpano13* | head -n 1)
+          sed -i '' 's|#include <Carbon/Carbon.h>|/* iOS: no Carbon */|g' "$LP_DIR/filter.h"
           cp "$LP_DIR"/*.h ThirdParty/libpano13/include/pano13/
           SDK_PATH=$(xcrun --sdk iphoneos --show-sdk-path)
           CC=$(xcrun --sdk iphoneos --find clang)
