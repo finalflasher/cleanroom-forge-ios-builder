@@ -45,6 +45,11 @@ jobs:
         with:
           path: Resources/XFeat.mlpackage
           key: xfeat-coreml-v1-${{ hashFiles('scripts/export_xfeat_coreml.py') }}
+      - name: Setup Python 3.11 for CoreML Export
+        if: steps.cache-xfeat.outputs.cache-hit != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - name: Export Offline XFeat CoreML Package (FP16 ANE)
         if: steps.cache-xfeat.outputs.cache-hit != 'true'
         run: |
