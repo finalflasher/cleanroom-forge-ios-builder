@@ -469,7 +469,8 @@ static cv::Vec3d so3Log(const cv::Mat &R) {
 }
 
 static cv::Mat so3Exp(const cv::Vec3d &w) {
-    cv::Mat rvec = (cv::Mat_<double>(3, 1) << w[0], w[1], w[2]);
+    cv::Mat rvec(3, 1, CV_64F);
+    rvec.at<double>(0) = w[0]; rvec.at<double>(1) = w[1]; rvec.at<double>(2) = w[2];
     cv::Mat R;
     cv::Rodrigues(rvec, R);
     return R;
@@ -555,7 +556,8 @@ static bool solveGyroAnchoredSO3(
             cv::Mat Hij = rw * JiT; // Ji^T * I
             cv::Mat Hji = rw * Ji;  // I^T * Ji
 
-            cv::Mat rv = (cv::Mat_<double>(3, 1) << r[0], r[1], r[2]);
+            cv::Mat rv(3, 1, CV_64F);
+            rv.at<double>(0) = r[0]; rv.at<double>(1) = r[1]; rv.at<double>(2) = r[2];
             cv::Mat gi = rw * (JiT * rv);
             cv::Mat gj = rw * rv;
 
@@ -676,8 +678,10 @@ int fcn(int m, int n, double x[], double fvec[], int *iflag) {
         ray_i = normalizeVec(ray_i);
         ray_j = normalizeVec(ray_j);
 
-        cv::Mat vi = Rcur[cp.i] * (cv::Mat_<double>(3, 1) << ray_i[0], ray_i[1], ray_i[2]);
-        cv::Mat vj = Rcur[cp.j] * (cv::Mat_<double>(3, 1) << ray_j[0], ray_j[1], ray_j[2]);
+        cv::Mat riM(3, 1, CV_64F); riM.at<double>(0) = ray_i[0]; riM.at<double>(1) = ray_i[1]; riM.at<double>(2) = ray_i[2];
+        cv::Mat rjM(3, 1, CV_64F); rjM.at<double>(0) = ray_j[0]; rjM.at<double>(1) = ray_j[1]; rjM.at<double>(2) = ray_j[2];
+        cv::Mat vi = Rcur[cp.i] * riM;
+        cv::Mat vj = Rcur[cp.j] * rjM;
 
         double dx = vi.at<double>(0) - vj.at<double>(0);
         double dy = vi.at<double>(1) - vj.at<double>(1);
