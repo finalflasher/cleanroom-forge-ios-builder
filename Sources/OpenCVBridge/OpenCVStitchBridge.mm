@@ -8,8 +8,14 @@
 #import <opencv2/calib3d.hpp>
 #import <opencv2/video/tracking.hpp>
 #ifdef HAVE_LIBPANO13
+// Direct C declarations into statically linked libpano13.a (avoids filter.h min/max macro pollution with Apple simd/Metal/C++ std)
 extern "C" {
-#include <pano13/filter.h>
+int radial(double x_dest, double y_dest, double *x_src, double *y_src, void *params);
+int lmdif(int m, int n, double x[], double fvec[],
+          double ftol, double xtol, double gtol, int maxfev, double epsfcn,
+          double diag[], int mode, double factor, int nprint, int *info,
+          int *nfev, double fjac[], int ldfjac, int ipvt[], double qtf[],
+          double wa1[], double wa2[], double wa3[], double wa4[]);
 }
 #endif
 // v12.5.0: Zero-wobble pipeline (no pixel-bending optical flow; uses Edge-Barrier + Depth Anything V2 GraphCut)
