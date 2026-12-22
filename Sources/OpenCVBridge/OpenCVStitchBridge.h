@@ -10,13 +10,10 @@ typedef void (^StitchProgressBlock)(double progress, NSString *stage);
 + (void)requestCancel;
 + (void)resetCancel;
 
-/// Runs the v12.2 Apple Vision AI + OpenCV 5.1 Hybrid Spherical Pipeline:
-/// Optional Apple Vision AI Neural Homographies + SIFT(3000) + CLAHE ->
-/// 16-deg 3D SO(3) Gyro Consistency Filter -> 3-pass confidence cascade +
-/// Single Locked Shared Focal Length + Rotation-Only Refinement ->
-/// Gravity-leveled SphericalWarper -> Global Gain Compensation ->
-/// Fast GraphCut seams (0.09 MP) + Valid-Interior Rigid Sub-Pixel Snap ->
-/// Crisp 2-band MultiBandBlender + exact spherical angular ROI export.
+/// Runs the Orbis v15.0 Multi-Engine Spherical Pipeline:
+///   stitchMode = 0: Classic Vision AI / OpenCV BundleAdjuster + APAP
+///   stitchMode = 1: AI Gyro-Lock + Parallax (XFeat CoreML AI + Lie-Algebra SO(3) Gyro-Anchored Global Solver + DIS Optical-Flow Seam Parallax Warp)
+///   stitchMode = 2: Hugin Core (libpano13 MINPACK lmdif LM Optimizer + radial distortion + libpano13 equirectangular spherical projection)
 + (nullable NSData *)stitchAutoPanoramaWithRGBAFrames:(NSArray<NSData *> *)rgbaFrames
                                                widths:(NSArray<NSNumber *> *)widths
                                               heights:(NSArray<NSNumber *> *)heights
@@ -29,6 +26,7 @@ typedef void (^StitchProgressBlock)(double progress, NSString *stage);
                                            depthWidth:(int)depthWidth
                                           depthHeight:(int)depthHeight
                                     targetOutputWidth:(int)targetOutputWidth
+                                           stitchMode:(int)stitchMode
                                              outWidth:(int *)outWidth
                                             outHeight:(int *)outHeight
                                        outWarpedScale:(float *)outWarpedScale

@@ -169,7 +169,14 @@ enum SphereStitcher {
             var visionData: Data? = nil
             let visionW: Int32 = 480
             let visionH: Int32 = 640
-            if engine == .visionAIHybrid {
+            if engine == .aiGyroParallax || engine == .huginLibpano {
+                let stageMsg = (engine == .huginLibpano)
+                    ? "XFeat AI + Hugin control points…"
+                    : "XFeat CoreML neural alignment…"
+                await MainActor.run { progress(0.10, stageMsg) }
+                let computed = XFeatCoreMLAligner.computePairwiseHomographies(shots: shots)
+                if !computed.isEmpty { visionData = computed }
+            } else if engine == .visionAIHybrid {
                 await MainActor.run { progress(0.10, "Vision AI neural alignment…") }
                 let computed = VisionAIAligner.computePairwiseHomographies(
                     shots: shots,
@@ -200,6 +207,7 @@ enum SphereStitcher {
                 depthWidth: 0,
                 depthHeight: 0,
                 targetOutputWidth: Int32(outputWidth),
+                stitchMode: engine.bridgeStitchMode,
                 outWidth: &panoW,
                 outHeight: &panoH,
                 outWarpedScale: &warpedScale,

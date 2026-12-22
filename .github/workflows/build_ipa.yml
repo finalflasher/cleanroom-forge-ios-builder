@@ -23,6 +23,35 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
         run: brew install xcodegen
+      - name: Build libpano13 (Hugin Core) for iOS arm64
+        run: |
+          mkdir -p ThirdParty/libpano13/include/pano13 ThirdParty/libpano13/lib /tmp/lp_build
+          curl -fsSL "https://deb.debian.org/debian/pool/main/libp/libpano13/libpano13_2.9.23+dfsg.orig.tar.xz" -o /tmp/lp_build/lp.tar.xz
+          tar -xf /tmp/lp_build/lp.tar.xz -C /tmp/lp_build
+          LP_DIR=$(ls -d /tmp/lp_build/libpano13* | head -n 1)
+          cp "$LP_DIR"/*.h ThirdParty/libpano13/include/pano13/
+          SDK_PATH=$(xcrun --sdk iphoneos --show-sdk-path)
+          CC=$(xcrun --sdk iphoneos --find clang)
+          CFLAGS="-arch arm64 -isysroot $SDK_PATH -miphoneos-version-min=17.0 -O2 -D__Ansi__ -I$LP_DIR -Wno-implicit-function-declaration -Wno-deprecated-non-prototype"
+          $CC $CFLAGS -c "$LP_DIR/math.c" -o /tmp/lp_build/math.o
+          $CC $CFLAGS -c "$LP_DIR/lmdif.c" -o /tmp/lp_build/lmdif.o
+          $CC $CFLAGS -c "$LP_DIR/PaniniGeneral.c" -o /tmp/lp_build/PaniniGeneral.o
+          ar rcs ThirdParty/libpano13/lib/libpano13.a /tmp/lp_build/math.o /tmp/lp_build/lmdif.o /tmp/lp_build/PaniniGeneral.o
+          ls -lh ThirdParty/libpano13/lib/libpano13.a
+      - name: Cache XFeat CoreML Model
+        id: cache-xfeat
+        uses: actions/cache@v4
+        with:
+          path: Resources/XFeat.mlpackage
+          key: xfeat-coreml-v1-${{ hashFiles('scripts/export_xfeat_coreml.py') }}
+      - name: Export Offline XFeat CoreML Package (FP16 ANE)
+        if: steps.cache-xfeat.outputs.cache-hit != 'true'
+        run: |
+          python3 -m venv /tmp/xfeat_venv
+          /tmp/xfeat_venv/bin/pip install --upgrade pip
+          /tmp/xfeat_venv/bin/pip install torch==2.4.1 coremltools==8.1 numpy==1.26.4
+          /tmp/xfeat_venv/bin/python3 scripts/export_xfeat_coreml.py Resources
+          ls -lh Resources/XFeat.mlpackage
       - name: Generate Xcode Project
         run: xcodegen generate
       - name: Build Unsigned ARM64 .app

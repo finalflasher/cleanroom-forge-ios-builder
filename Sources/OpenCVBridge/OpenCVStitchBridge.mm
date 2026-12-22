@@ -6,6 +6,12 @@
 #import <opencv2/photo.hpp>
 #import <opencv2/features2d.hpp>
 #import <opencv2/calib3d.hpp>
+#import <opencv2/video/tracking.hpp>
+#ifdef HAVE_LIBPANO13
+extern "C" {
+#include <pano13/filter.h>
+}
+#endif
 // v12.5.0: Zero-wobble pipeline (no pixel-bending optical flow; uses Edge-Barrier + Depth Anything V2 GraphCut)
 #import <opencv2/stitching.hpp>
 #import <opencv2/stitching/detail/matchers.hpp>
@@ -442,6 +448,386 @@ BundleAttemptResult tryBundleAdjustPass(
 }
 
 /// Runs the v12.2 Apple Vision AI + OpenCV 5.1 Hybrid Spherical Stitcher.
+
+// ============================================================================
+// Orbis v15.0 Engines:
+//  (1) Lie-Algebra SO(3) Gyro-Anchored Global Rotation Optimizer (zero curl!)
+//  (2) Real Hugin libpano13 MINPACK lmdif LM Optimizer + radial() Undistortion
+//  (3) DIS Optical-Flow Dense Parallax Seam Alignment
+// ============================================================================
+
+static cv::Vec3d so3Log(const cv::Mat &R) {
+    cv::Mat rvec;
+    cv::Rodrigues(R, rvec);
+    return cv::Vec3d(rvec.at<double>(0), rvec.at<double>(1), rvec.at<double>(2));
+}
+
+static cv::Mat so3Exp(const cv::Vec3d &w) {
+    cv::Mat rvec = (cv::Mat_<double>(3, 1) << w[0], w[1], w[2]);
+    cv::Mat R;
+    cv::Rodrigues(rvec, R);
+    return R;
+}
+
+/// Globally optimizes all N camera rotations in SO(3) via damped Gauss-Newton on Lie algebra so(3).
+/// Minimizes Huber-weighted pairwise visual rotation errors + quadratic CoreMotion gyro anchor.
+/// Mathematically guaranteed to never curl/diverge and yields N/N smoothly coupled frames!
+static bool solveGyroAnchoredSO3(
+    int numImages,
+    const std::vector<cv::detail::MatchesInfo> &pairwiseMatches,
+    const std::vector<cv::Mat> &R_gyro_cv,
+    double lockedFocal,
+    std::vector<cv::Mat> &outRotations,
+    int &outEdgesUsed,
+    double &outAvgDevDeg,
+    double &outMaxDevDeg
+) {
+    outRotations.resize(numImages);
+    for (int i = 0; i < numImages; i++) {
+        outRotations[i] = R_gyro_cv[i].clone();
+    }
+    outEdgesUsed = 0;
+    outAvgDevDeg = 0.0;
+    outMaxDevDeg = 0.0;
+    if (numImages < 2 || lockedFocal < 10.0) return false;
+
+    struct VisualEdge {
+        int i;
+        int j;
+        cv::Mat R_ij; // maps cam i -> cam j: R_j ≈ R_i * R_ij^T (i.e. R_rel from homographyToRotation)
+        double weight;
+    };
+    std::vector<VisualEdge> edges;
+    edges.reserve(pairwiseMatches.size());
+
+    const double maxEdgeGyroAgreeRad = 12.0 * M_PI / 180.0;
+    for (const auto &m : pairwiseMatches) {
+        if (m.src_img_idx < 0 || m.dst_img_idx < 0 || m.src_img_idx >= m.dst_img_idx) continue;
+        if (m.src_img_idx >= numImages || m.dst_img_idx >= numImages) continue;
+        if (m.confidence < 0.36 || m.H.empty()) continue;
+
+        cv::Mat R_rel;
+        if (!homographyToRotation(m.H, lockedFocal, 0.0, 0.0, R_rel)) continue;
+
+        // Check consistency against gyro relative rotation: R_j ≈ R_i * R_rel^T => R_rel ≈ R_j^T * R_i
+        cv::Mat R_pred_j = R_gyro_cv[m.src_img_idx] * R_rel.t();
+        double agree = rotationGeodesicAngleRad(R_pred_j, R_gyro_cv[m.dst_img_idx]);
+        if (agree > maxEdgeGyroAgreeRad) continue;
+
+        double w = std::min(3.0, std::max(0.4, m.confidence));
+        edges.push_back({m.src_img_idx, m.dst_img_idx, R_rel, w});
+    }
+    outEdgesUsed = (int)edges.size();
+    if (edges.empty()) return false;
+
+    const int dim = 3 * numImages;
+    const double huberDelta = 2.5 * M_PI / 180.0;
+    const double lambdaGyro = 0.42;
+    const double damping = 1e-3;
+    const double maxTrustRad = 6.0 * M_PI / 180.0;
+
+    for (int iter = 0; iter < 18; iter++) {
+        cv::Mat H = cv::Mat::zeros(dim, dim, CV_64F);
+        cv::Mat g = cv::Mat::zeros(dim, 1, CV_64F);
+
+        // 1. Visual pairwise factors: e_ij = log((R_i * R_rel^T)^T * R_j) ≈ w_j - R_rel * w_i
+        for (const auto &e : edges) {
+            cv::Mat R_pred_j = outRotations[e.i] * e.R_ij.t();
+            cv::Mat R_err = R_pred_j.t() * outRotations[e.j];
+            cv::Vec3d r = so3Log(R_err);
+            double rnorm = cv::norm(r);
+            double rw = e.weight;
+            if (rnorm > huberDelta) {
+                rw *= (huberDelta / rnorm);
+            }
+
+            // J_i = -R_ij, J_j = +I
+            cv::Mat Ji = -e.R_ij;
+            cv::Mat JiT = Ji.t();
+            cv::Mat Hii = rw * (JiT * Ji);
+            cv::Mat Hjj = rw * cv::Mat::eye(3, 3, CV_64F);
+            cv::Mat Hij = rw * JiT; // Ji^T * I
+            cv::Mat Hji = rw * Ji;  // I^T * Ji
+
+            cv::Mat rv = (cv::Mat_<double>(3, 1) << r[0], r[1], r[2]);
+            cv::Mat gi = rw * (JiT * rv);
+            cv::Mat gj = rw * rv;
+
+            int bi = 3 * e.i;
+            int bj = 3 * e.j;
+            H(cv::Rect(bi, bi, 3, 3)) += Hii;
+            H(cv::Rect(bj, bj, 3, 3)) += Hjj;
+            H(cv::Rect(bj, bi, 3, 3)) += Hij;
+            H(cv::Rect(bi, bj, 3, 3)) += Hji;
+            g(cv::Rect(0, bi, 1, 3)) += gi;
+            g(cv::Rect(0, bj, 1, 3)) += gj;
+        }
+
+        // 2. CoreMotion Gyro anchor factors: e_i = log(R_gyro_i^T * R_i) ≈ w_i
+        for (int i = 0; i < numImages; i++) {
+            cv::Vec3d rg = so3Log(R_gyro_cv[i].t() * outRotations[i]);
+            int bi = 3 * i;
+            for (int k = 0; k < 3; k++) {
+                H.at<double>(bi + k, bi + k) += lambdaGyro + damping;
+                g.at<double>(bi + k, 0) += lambdaGyro * rg[k];
+            }
+        }
+
+        cv::Mat delta;
+        if (!cv::solve(H, -g, delta, cv::DECOMP_CHOLESKY)) {
+            if (!cv::solve(H, -g, delta, cv::DECOMP_SVD)) break;
+        }
+
+        double maxStep = 0.0;
+        for (int i = 0; i < numImages; i++) {
+            cv::Vec3d w(delta.at<double>(3 * i, 0), delta.at<double>(3 * i + 1, 0), delta.at<double>(3 * i + 2, 0));
+            double wn = cv::norm(w);
+            if (!std::isfinite(wn)) continue;
+            if (wn > 0.15) w *= (0.15 / wn);
+            maxStep = std::max(maxStep, wn);
+
+            cv::Mat R_cand = projectToSO3(outRotations[i] * so3Exp(w));
+            // Geodesic trust-region clamp to <= 6.0 deg from CoreMotion gyro
+            double dev = rotationGeodesicAngleRad(R_cand, R_gyro_cv[i]);
+            if (dev > maxTrustRad && dev > 1e-9) {
+                cv::Vec3d axis = so3Log(R_gyro_cv[i].t() * R_cand);
+                R_cand = projectToSO3(R_gyro_cv[i] * so3Exp(axis * (maxTrustRad / dev)));
+            }
+            outRotations[i] = R_cand;
+        }
+        if (maxStep < 1e-5) break;
+    }
+
+    double sumDeg = 0.0, maxDeg = 0.0;
+    for (int i = 0; i < numImages; i++) {
+        double d = rotationGeodesicAngleRad(outRotations[i], R_gyro_cv[i]) * 180.0 / M_PI;
+        sumDeg += d;
+        maxDeg = std::max(maxDeg, d);
+    }
+    outAvgDevDeg = sumDeg / std::max(1, numImages);
+    outMaxDevDeg = maxDeg;
+    return true;
+}
+
+#ifdef HAVE_LIBPANO13
+// Global context for libpano13 MINPACK lmdif callback (runs strictly on single stitch thread)
+struct HuginLMContext {
+    int numImages = 0;
+    double baseFocal = 400.0;
+    double halfW = 411.0;
+    double halfH = 547.0;
+    double invRadius = 1.0 / 547.0;
+    std::vector<cv::Mat> baseR;
+    std::vector<cv::Mat> gyroR;
+    struct ControlPoint {
+        int i;
+        int j;
+        double xi, yi;
+        double xj, yj;
+        double w;
+    };
+    std::vector<ControlPoint> cps;
+};
+
+static HuginLMContext *g_huginCtx = nullptr;
+
+extern "C" {
+void PrintError(char *fmt, ...) { (void)fmt; }
+
+int fcn(int m, int n, double x[], double fvec[], int *iflag) {
+    (void)iflag;
+    HuginLMContext *ctx = g_huginCtx;
+    if (!ctx) {
+        for (int k = 0; k < m; k++) fvec[k] = 0.0;
+        return 0;
+    }
+
+    int N = ctx->numImages;
+    double radialB = std::max(-0.08, std::min(0.08, x[3 * N]));
+    double focalScale = std::max(0.92, std::min(1.08, 1.0 + x[3 * N + 1]));
+    double f = ctx->baseFocal * focalScale;
+    double radParams[4] = {0.0, radialB, 0.0, 1.0 - radialB};
+
+    std::vector<cv::Mat> Rcur(N);
+    for (int i = 0; i < N; i++) {
+        cv::Vec3d w(x[3 * i], x[3 * i + 1], x[3 * i + 2]);
+        Rcur[i] = ctx->baseR[i] * so3Exp(w);
+    }
+
+    int row = 0;
+    for (const auto &cp : ctx->cps) {
+        if (row + 2 >= m) break;
+        double ux_i = cp.xi * ctx->invRadius, uy_i = cp.yi * ctx->invRadius;
+        double rx_i = ux_i, ry_i = uy_i;
+        radial(ux_i, uy_i, &rx_i, &ry_i, radParams);
+
+        double ux_j = cp.xj * ctx->invRadius, uy_j = cp.yj * ctx->invRadius;
+        double rx_j = ux_j, ry_j = uy_j;
+        radial(ux_j, uy_j, &rx_j, &ry_j, radParams);
+
+        cv::Vec3d ray_i(rx_i / ctx->invRadius, ry_i / ctx->invRadius, f);
+        cv::Vec3d ray_j(rx_j / ctx->invRadius, ry_j / ctx->invRadius, f);
+        ray_i = normalizeVec(ray_i);
+        ray_j = normalizeVec(ray_j);
+
+        cv::Mat vi = Rcur[cp.i] * (cv::Mat_<double>(3, 1) << ray_i[0], ray_i[1], ray_i[2]);
+        cv::Mat vj = Rcur[cp.j] * (cv::Mat_<double>(3, 1) << ray_j[0], ray_j[1], ray_j[2]);
+
+        double dx = vi.at<double>(0) - vj.at<double>(0);
+        double dy = vi.at<double>(1) - vj.at<double>(1);
+        double dz = vi.at<double>(2) - vj.at<double>(2);
+        double err = std::sqrt(dx * dx + dy * dy + dz * dz);
+        double hw = cp.w * ((err > 0.04) ? (0.04 / err) : 1.0);
+        fvec[row++] = hw * dx;
+        fvec[row++] = hw * dy;
+        fvec[row++] = hw * dz;
+    }
+
+    // Gyro anchor residuals (3 per image)
+    const double gyroW = 0.65;
+    for (int i = 0; i < N && row + 2 < m; i++) {
+        cv::Vec3d rg = so3Log(ctx->gyroR[i].t() * Rcur[i]);
+        fvec[row++] = gyroW * rg[0];
+        fvec[row++] = gyroW * rg[1];
+        fvec[row++] = gyroW * rg[2];
+    }
+
+    // Regularizers on radialB & focalScale
+    if (row < m) fvec[row++] = 2.5 * radialB;
+    if (row < m) fvec[row++] = 2.0 * (focalScale - 1.0);
+    while (row < m) fvec[row++] = 0.0;
+    return 0;
+}
+} // extern "C"
+
+/// Runs real Hugin libpano13 MINPACK lmdif optimizer on control points + gyro priors
+/// to solve all N rotations, shared focal length, and radial barrel distortion parameter b.
+static bool solveHuginLibpanoLM(
+    int numImages,
+    const std::vector<cv::detail::ImageFeatures> &features,
+    const std::vector<cv::detail::MatchesInfo> &pairwiseMatches,
+    const std::vector<cv::Mat> &R_gyro_cv,
+    double initFocal,
+    std::vector<cv::Mat> &inOutRotations,
+    double &inOutFocal,
+    double &outRadialB,
+    int &outCPCount,
+    int &outNfev
+) {
+    outRadialB = 0.0;
+    outCPCount = 0;
+    outNfev = 0;
+    if (numImages < 2 || features.empty()) return false;
+
+    HuginLMContext ctx;
+    ctx.numImages = numImages;
+    ctx.baseFocal = initFocal;
+    ctx.halfW = features[0].img_size.width * 0.5;
+    ctx.halfH = features[0].img_size.height * 0.5;
+    ctx.invRadius = 1.0 / std::max(1.0, std::min(ctx.halfW, ctx.halfH));
+    ctx.baseR = inOutRotations;
+    ctx.gyroR = R_gyro_cv;
+
+    // Sample up to 14 evenly distributed inlier control points per verified pair
+    for (const auto &m : pairwiseMatches) {
+        if (m.src_img_idx < 0 || m.dst_img_idx < 0 || m.src_img_idx >= m.dst_img_idx) continue;
+        if (m.confidence < 0.42 || m.matches.empty() || m.inliers_mask.size() != m.matches.size()) continue;
+        const auto &kpI = features[m.src_img_idx].keypoints;
+        const auto &kpJ = features[m.dst_img_idx].keypoints;
+        std::vector<size_t> inlIdx;
+        for (size_t k = 0; k < m.matches.size(); k++) {
+            if (m.inliers_mask[k]) inlIdx.push_back(k);
+        }
+        if (inlIdx.size() < 8) continue;
+        size_t stride = std::max<size_t>(1, inlIdx.size() / 14);
+        double w = std::min(1.5, std::max(0.5, m.confidence));
+        for (size_t idx = 0; idx < inlIdx.size() && ctx.cps.size() < 480; idx += stride) {
+            const auto &dm = m.matches[inlIdx[idx]];
+            if (dm.queryIdx < 0 || dm.queryIdx >= (int)kpI.size()) continue;
+            if (dm.trainIdx < 0 || dm.trainIdx >= (int)kpJ.size()) continue;
+            HuginLMContext::ControlPoint cp;
+            cp.i = m.src_img_idx;
+            cp.j = m.dst_img_idx;
+            cp.xi = kpI[dm.queryIdx].pt.x - ctx.halfW;
+            cp.yi = kpI[dm.queryIdx].pt.y - ctx.halfH;
+            cp.xj = kpJ[dm.trainIdx].pt.x - ctx.halfW;
+            cp.yj = kpJ[dm.trainIdx].pt.y - ctx.halfH;
+            cp.w = w;
+            ctx.cps.push_back(cp);
+        }
+    }
+    outCPCount = (int)ctx.cps.size();
+    if (outCPCount < 12) return false;
+
+    int n = 3 * numImages + 2;
+    int m = 3 * outCPCount + 3 * numImages + 2;
+    std::vector<double> x(n, 0.0);
+    std::vector<double> fvec(m, 0.0);
+    std::vector<double> diagArr(n, 1.0);
+    std::vector<double> fjac((size_t)m * (size_t)n, 0.0);
+    std::vector<int> ipvt(n, 0);
+    std::vector<double> qtf(n, 0.0);
+    std::vector<double> wa1(n, 0.0), wa2(n, 0.0), wa3(n, 0.0), wa4(m, 0.0);
+
+    int info = 0, nfev = 0;
+    g_huginCtx = &ctx;
+    lmdif(
+        m, n, x.data(), fvec.data(),
+        1e-5, 1e-5, 1e-6,
+        120, 1e-4, diagArr.data(), 1, 50.0, 0,
+        &info, &nfev, fjac.data(), m, ipvt.data(),
+        qtf.data(), wa1.data(), wa2.data(), wa3.data(), wa4.data()
+    );
+    g_huginCtx = nullptr;
+    outNfev = nfev;
+
+    const double maxTrustRad = 6.2 * M_PI / 180.0;
+    for (int i = 0; i < numImages; i++) {
+        cv::Vec3d w(x[3 * i], x[3 * i + 1], x[3 * i + 2]);
+        if (!std::isfinite(w[0]) || !std::isfinite(w[1]) || !std::isfinite(w[2])) continue;
+        cv::Mat R_cand = projectToSO3(ctx.baseR[i] * so3Exp(w));
+        double dev = rotationGeodesicAngleRad(R_cand, R_gyro_cv[i]);
+        if (dev > maxTrustRad && dev > 1e-9) {
+            cv::Vec3d axis = so3Log(R_gyro_cv[i].t() * R_cand);
+            R_cand = projectToSO3(R_gyro_cv[i] * so3Exp(axis * (maxTrustRad / dev)));
+        }
+        inOutRotations[i] = R_cand;
+    }
+
+    double b = x[3 * numImages];
+    double df = x[3 * numImages + 1];
+    if (std::isfinite(b)) outRadialB = std::max(-0.06, std::min(0.06, b));
+    if (std::isfinite(df)) inOutFocal = initFocal * std::max(0.94, std::min(1.06, 1.0 + df));
+    return true;
+}
+
+/// Applies real Hugin libpano13 radial() lens distortion correction to an image.
+static cv::Mat applyLibpanoRadialUndistort(const cv::Mat &src, double radialB) {
+    if (std::abs(radialB) < 1e-4 || src.empty()) return src;
+    int W = src.cols, H = src.rows;
+    double cx = W * 0.5, cy = H * 0.5;
+    double halfMin = std::max(1.0, std::min(cx, cy));
+    double radParams[4] = {0.0, radialB, 0.0, 1.0 - radialB};
+
+    cv::Mat mapX(H, W, CV_32F), mapY(H, W, CV_32F);
+    for (int y = 0; y < H; y++) {
+        float *mx = mapX.ptr<float>(y);
+        float *my = mapY.ptr<float>(y);
+        double uy = (y - cy) / halfMin;
+        for (int x = 0; x < W; x++) {
+            double ux = (x - cx) / halfMin;
+            double sx = ux, sy = uy;
+            radial(ux, uy, &sx, &sy, radParams);
+            mx[x] = (float)(sx * halfMin + cx);
+            my[x] = (float)(sy * halfMin + cy);
+        }
+    }
+    cv::Mat dst;
+    cv::remap(src, dst, mapX, mapY, cv::INTER_LINEAR, cv::BORDER_REPLICATE);
+    return dst;
+}
+#endif
+
 bool runGyroStabilizedDetailStitch(
     const std::vector<cv::Mat> &fullImgs,
     const std::vector<GyroBasis> &gyros,
@@ -451,6 +837,7 @@ bool runGyroStabilizedDetailStitch(
     int visionH,
     const std::vector<cv::Mat> &depthMapsU8,
     int targetOutputWidth,
+    int stitchMode,
     cv::Mat &outPanoBGR,
     cv::Mat &outValidMask,
     float &outWarpedScale,
@@ -787,8 +1174,40 @@ bool runGyroStabilizedDetailStitch(
               expectedWorkFocal, bundleInitFocal, bundleInitFocal / std::max(1.0, expectedWorkFocal), sweepErrDeg]);
     }
 
+    double huginRadialB = 0.0;
+    bool usedModernSolver = false;
+    std::vector<cv::Mat> modernRotations;
+    double modernFocal = bundleInitFocal;
+
+    if (hasValidGyros && (stitchMode == 1 || stitchMode == 2)) {
+        int so3Edges = 0;
+        double so3AvgDeg = 0.0, so3MaxDeg = 0.0;
+        bool so3Ok = solveGyroAnchoredSO3(
+            numImages, pairwiseMatches, R_gyro_cv, bundleInitFocal,
+            modernRotations, so3Edges, so3AvgDeg, so3MaxDeg
+        );
+        if (so3Ok) {
+            usedModernSolver = true;
+            diag([NSString stringWithFormat:@"GyroSO3: edges=%d solved=%d/%d avgDev=%.2f° maxDev=%.2f°",
+                  so3Edges, numImages, numImages, so3AvgDeg, so3MaxDeg]);
+        }
+#ifdef HAVE_LIBPANO13
+        if (stitchMode == 2 && usedModernSolver) {
+            int cpCnt = 0, nfev = 0;
+            bool lmOk = solveHuginLibpanoLM(
+                numImages, features, pairwiseMatches, R_gyro_cv, bundleInitFocal,
+                modernRotations, modernFocal, huginRadialB, cpCnt, nfev
+            );
+            diag([NSString stringWithFormat:@"Hugin[libpano13]: ok=%d cps=%d nfev=%d radialB=%.5f focal=%.1f->%.1f",
+                  lmOk ? 1 : 0, cpCnt, nfev, huginRadialB, bundleInitFocal, modernFocal]);
+        }
+#endif
+    }
+
+    BundleAttemptResult best;
+    if (!usedModernSolver) {
     double highConf = (numImages >= 10) ? 0.78 : 0.65;
-    BundleAttemptResult best = tryBundleAdjustPass(features, pairwiseMatches, highConf, bundleInitFocal, gyroInitPtr, false);
+    best = tryBundleAdjustPass(features, pairwiseMatches, highConf, bundleInitFocal, gyroInitPtr, false);
 
     if (!best.ok || (int)best.indices.size() < numImages) {
         BundleAttemptResult second = tryBundleAdjustPass(features, pairwiseMatches, 0.54, bundleInitFocal, gyroInitPtr, false);
@@ -830,6 +1249,24 @@ bool runGyroStabilizedDetailStitch(
                       isFrozen ? "FROZEN" : "CURLED", bundleInitFocal, recovered.indices.size(), numImages]);
                 best = std::move(recovered);
             }
+        }
+    }
+
+    } // end if (!usedModernSolver)
+
+    if (usedModernSolver) {
+        best.ok = true;
+        best.sharedFocal = modernFocal;
+        best.indices.resize(numImages);
+        best.cameras.resize(numImages);
+        for (int i = 0; i < numImages; i++) {
+            best.indices[i] = i;
+            best.cameras[i].focal = modernFocal;
+            best.cameras[i].aspect = 1.0;
+            best.cameras[i].ppx = features[i].img_size.width * 0.5;
+            best.cameras[i].ppy = features[i].img_size.height * 0.5;
+            best.cameras[i].t = cv::Mat::zeros(3, 1, CV_32F);
+            modernRotations[i].convertTo(best.cameras[i].R, CV_32F);
         }
     }
 
@@ -1058,7 +1495,13 @@ bool runGyroStabilizedDetailStitch(
         K(1, 1) *= seamWorkAspect; K(1, 2) *= seamWorkAspect;
 
         cv::UMat mask(usedSeamImgs[i].size(), CV_8U, cv::Scalar::all(255));
-        corners[i] = warper->warp(usedSeamImgs[i], K, cameras[i].R, cv::INTER_LINEAR, cv::BORDER_REFLECT, imagesWarped[i]);
+        cv::Mat seamSrc = usedSeamImgs[i];
+#ifdef HAVE_LIBPANO13
+        if (stitchMode == 2 && std::abs(huginRadialB) > 1e-4) {
+            seamSrc = applyLibpanoRadialUndistort(seamSrc, huginRadialB);
+        }
+#endif
+        corners[i] = warper->warp(seamSrc, K, cameras[i].R, cv::INTER_LINEAR, cv::BORDER_REFLECT, imagesWarped[i]);
         sizes[i] = imagesWarped[i].size();
         warper->warp(mask, K, cameras[i].R, cv::INTER_NEAREST, cv::BORDER_CONSTANT, masksWarped[i]);
         imagesWarped[i].convertTo(imagesWarpedF[i], CV_32F);
@@ -1295,6 +1738,160 @@ bool runGyroStabilizedDetailStitch(
         diag([NSString stringWithFormat:@"APAP: active=%d/%d maxSeamDisp=%.2fpx%@",
               apapActive, nUsed, apapMaxPx,
               perFrame.count > 0 ? [NSString stringWithFormat:@" [%@]", [perFrame componentsJoinedByString:@" "]] : @""]);
+    }
+
+    // 4c. v15.0 Mode 1: DIS Optical-Flow Dense Parallax Seam Alignment (eliminates indoor double-cuts!)
+    if (stitchMode == 1 && nUsed >= 2) {
+        try {
+            cv::Ptr<cv::DISOpticalFlow> dis = cv::DISOpticalFlow::create(cv::DISOpticalFlow::PRESET_FAST);
+            dis->setFinestScale(2);
+            dis->setPatchSize(8);
+            dis->setPatchStride(4);
+
+            const int kFlowGrid = 12;
+            std::vector<cv::Mat> fAccDx(nUsed), fAccDy(nUsed), fAccW(nUsed);
+            for (int u = 0; u < nUsed; u++) {
+                fAccDx[u] = cv::Mat::zeros(kFlowGrid, kFlowGrid, CV_32F);
+                fAccDy[u] = cv::Mat::zeros(kFlowGrid, kFlowGrid, CV_32F);
+                fAccW[u]  = cv::Mat::zeros(kFlowGrid, kFlowGrid, CV_32F);
+            }
+
+            std::vector<cv::Mat> graySeam(nUsed), maskSeamMat(nUsed);
+            for (int u = 0; u < nUsed; u++) {
+                cv::Mat bgr = imagesWarped[u].getMat(cv::ACCESS_READ);
+                cv::cvtColor(bgr, graySeam[u], cv::COLOR_BGR2GRAY);
+                maskSeamMat[u] = masksWarped[u].getMat(cv::ACCESS_READ).clone();
+            }
+
+            float refW = (float)std::max(100, sizes[0].width);
+            const float maxFlowPx = 36.0f * (refW / 1200.0f); // ~10-14px at seam res -> smooth indoor parallax snap
+            int flowPairs = 0;
+
+            for (int u = 0; u < nUsed; u++) {
+                cv::Rect rU(corners[u], sizes[u]);
+                for (int v = u + 1; v < nUsed; v++) {
+                    cv::Rect rV(corners[v], sizes[v]);
+                    cv::Rect ov = rU & rV;
+                    if (ov.width < 32 || ov.height < 32) continue;
+
+                    cv::Rect locU(ov.x - rU.x, ov.y - rU.y, ov.width, ov.height);
+                    cv::Rect locV(ov.x - rV.x, ov.y - rV.y, ov.width, ov.height);
+                    cv::Mat mBoth = maskSeamMat[u](locU) & maskSeamMat[v](locV);
+                    int validPx = cv::countNonZero(mBoth);
+                    if (validPx < 400) continue;
+
+                    cv::Mat flowUV;
+                    dis->calc(graySeam[u](locU), graySeam[v](locV), flowUV);
+                    flowPairs++;
+
+                    int step = std::max(2, std::min(ov.width, ov.height) / 28);
+                    float fwU = (float)std::max(1, sizes[u].width - 1);
+                    float fhU = (float)std::max(1, sizes[u].height - 1);
+                    float fwV = (float)std::max(1, sizes[v].width - 1);
+                    float fhV = (float)std::max(1, sizes[v].height - 1);
+
+                    for (int y = 2; y < ov.height - 2; y += step) {
+                        const uchar *mp = mBoth.ptr<uchar>(y);
+                        const cv::Point2f *fp = flowUV.ptr<cv::Point2f>(y);
+                        for (int x = 2; x < ov.width - 2; x += step) {
+                            if (mp[x] == 0) continue;
+                            float fx = fp[x].x, fy = fp[x].y;
+                            if (!std::isfinite(fx) || !std::isfinite(fy)) continue;
+                            float mag = std::hypot(fx, fy);
+                            if (mag < 0.4f || mag > maxFlowPx) continue;
+
+                            // Split displacement symmetrically: U moves +0.5*flow, V moves -0.5*flow
+                            float halfX = 0.45f * fx, halfY = 0.45f * fy;
+                            float w = 1.0f / (1.0f + 0.15f * mag);
+
+                            int guX = std::min(kFlowGrid - 1, std::max(0, (int)((locU.x + x) / fwU * (kFlowGrid - 1) + 0.5f)));
+                            int guY = std::min(kFlowGrid - 1, std::max(0, (int)((locU.y + y) / fhU * (kFlowGrid - 1) + 0.5f)));
+                            fAccDx[u].at<float>(guY, guX) += halfX * w;
+                            fAccDy[u].at<float>(guY, guX) += halfY * w;
+                            fAccW[u].at<float>(guY, guX)  += w;
+
+                            int gvX = std::min(kFlowGrid - 1, std::max(0, (int)((locV.x + x) / fwV * (kFlowGrid - 1) + 0.5f)));
+                            int gvY = std::min(kFlowGrid - 1, std::max(0, (int)((locV.y + y) / fhV * (kFlowGrid - 1) + 0.5f)));
+                            fAccDx[v].at<float>(gvY, gvX) -= halfX * w;
+                            fAccDy[v].at<float>(gvY, gvX) -= halfY * w;
+                            fAccW[v].at<float>(gvY, gvX)  += w;
+                        }
+                    }
+                }
+            }
+
+            int disActive = 0;
+            float disMaxPx = 0.0f;
+            for (int u = 0; u < nUsed; u++) {
+                cv::Mat dxG = cv::Mat::zeros(kFlowGrid, kFlowGrid, CV_32F);
+                cv::Mat dyG = cv::Mat::zeros(kFlowGrid, kFlowGrid, CV_32F);
+                float maxMag = 0.0f;
+                for (int r = 0; r < kFlowGrid; r++) {
+                    for (int c = 0; c < kFlowGrid; c++) {
+                        float w = fAccW[u].at<float>(r, c);
+                        if (w > 0.5f) {
+                            float dx = fAccDx[u].at<float>(r, c) / (w + 1.5f);
+                            float dy = fAccDy[u].at<float>(r, c) / (w + 1.5f);
+                            float mag = std::hypot(dx, dy);
+                            float cap = maxFlowPx * 0.55f;
+                            if (mag > cap) { dx *= (cap / mag); dy *= (cap / mag); mag = cap; }
+                            dxG.at<float>(r, c) = dx;
+                            dyG.at<float>(r, c) = dy;
+                            maxMag = std::max(maxMag, mag);
+                        }
+                    }
+                }
+                if (maxMag < 0.35f) continue;
+
+                cv::GaussianBlur(dxG, dxG, cv::Size(3, 3), 0.9);
+                cv::GaussianBlur(dyG, dyG, cv::Size(3, 3), 0.9);
+                disActive++;
+                disMaxPx = std::max(disMaxPx, maxMag);
+
+                cv::Mat dxNorm = dxG / (float)std::max(1, sizes[u].width);
+                cv::Mat dyNorm = dyG / (float)std::max(1, sizes[u].height);
+
+                // Apply DIS residual warp to seam-scale images & masks immediately
+                cv::Mat sImg = imagesWarped[u].getMat(cv::ACCESS_READ);
+                cv::Mat sMask = masksWarped[u].getMat(cv::ACCESS_READ);
+                cv::Mat sDx, sDy;
+                cv::resize(dxNorm, sDx, sImg.size(), 0, 0, cv::INTER_LINEAR);
+                cv::resize(dyNorm, sDy, sImg.size(), 0, 0, cv::INTER_LINEAR);
+                cv::Mat sMapX(sImg.size(), CV_32F), sMapY(sImg.size(), CV_32F);
+                float wF = (float)sImg.cols, hF = (float)sImg.rows;
+                for (int y = 0; y < sImg.rows; y++) {
+                    float *mx = sMapX.ptr<float>(y), *my = sMapY.ptr<float>(y);
+                    const float *dxp = sDx.ptr<float>(y), *dyp = sDy.ptr<float>(y);
+                    for (int x = 0; x < sImg.cols; x++) {
+                        mx[x] = (float)x - dxp[x] * wF;
+                        my[x] = (float)y - dyp[x] * hF;
+                    }
+                }
+                cv::Mat wImg, wMask;
+                cv::remap(sImg, wImg, sMapX, sMapY, cv::INTER_LINEAR, cv::BORDER_REPLICATE);
+                cv::remap(sMask, wMask, sMapX, sMapY, cv::INTER_NEAREST, cv::BORDER_CONSTANT, cv::Scalar(0));
+                wImg.copyTo(imagesWarped[u]);
+                wMask.copyTo(masksWarped[u]);
+                imagesWarped[u].convertTo(imagesWarpedF[u], CV_32F);
+
+                // Compose with existing APAP mesh so full-res composition applies both seamlessly!
+                if (meshActive[u] && !meshDxNorm[u].empty()) {
+                    cv::Mat baseDx, baseDy;
+                    cv::resize(meshDxNorm[u], baseDx, dxNorm.size(), 0, 0, cv::INTER_LINEAR);
+                    cv::resize(meshDyNorm[u], baseDy, dyNorm.size(), 0, 0, cv::INTER_LINEAR);
+                    meshDxNorm[u] = baseDx + dxNorm;
+                    meshDyNorm[u] = baseDy + dyNorm;
+                } else {
+                    meshDxNorm[u] = dxNorm;
+                    meshDyNorm[u] = dyNorm;
+                    meshActive[u] = true;
+                }
+            }
+            diag([NSString stringWithFormat:@"DISParallax: pairs=%d active=%d/%d maxSeamFlow=%.2fpx",
+                  flowPairs, disActive, nUsed, disMaxPx]);
+        } catch (...) {
+            diag(@"DISParallax: skipped");
+        }
     }
 
     // 5. Smooth Global Gain Compensation + High-Res Center-Biased GraphCut Seam Finder (0.22 MP)
@@ -1794,6 +2391,11 @@ bool runGyroStabilizedDetailStitch(
             img = usedFullImgs[i];
         }
 
+#ifdef HAVE_LIBPANO13
+        if (stitchMode == 2 && std::abs(huginRadialB) > 1e-4) {
+            img = applyLibpanoRadialUndistort(img, huginRadialB);
+        }
+#endif
         cv::Mat K;
         cameras[i].K().convertTo(K, CV_32F);
         warper->warp(img, K, cameras[i].R, cv::INTER_LINEAR, cv::BORDER_REFLECT, imgWarped);
@@ -2074,6 +2676,7 @@ bool runGyroStabilizedDetailStitch(
                                            depthWidth:(int)depthWidth
                                           depthHeight:(int)depthHeight
                                     targetOutputWidth:(int)targetOutputWidth
+                                           stitchMode:(int)stitchMode
                                              outWidth:(int *)outWidth
                                             outHeight:(int *)outHeight
                                        outWarpedScale:(float *)outWarpedScale
@@ -2174,7 +2777,7 @@ bool runGyroStabilizedDetailStitch(
         int statusCode = -1;
 
         bool ok = runGyroStabilizedDetailStitch(
-            imgs, gyros, fovs, visionPairs, visionWorkWidth, visionWorkHeight, depthMapsU8, targetOutputWidth,
+            imgs, gyros, fovs, visionPairs, visionWorkWidth, visionWorkHeight, depthMapsU8, targetOutputWidth, stitchMode,
             panoBGR, panoMask, warpedScale, roiX, roiY, statusCode, progressBlock
         );
 

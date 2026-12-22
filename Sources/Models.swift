@@ -260,6 +260,8 @@ enum ThemeColorHelper {
 }
 
 enum StitchingEngine: String, CaseIterable, Identifiable, Codable {
+    case aiGyroParallax = "ai_gyro_parallax"
+    case huginLibpano = "hugin_libpano13"
     case visionAIHybrid = "vision_ai_hybrid"
     case opencvAutoStitch = "autostitch"
 
@@ -267,38 +269,59 @@ enum StitchingEngine: String, CaseIterable, Identifiable, Codable {
 
     var title: String {
         switch self {
-        case .visionAIHybrid: return "Vision AI + OpenCV"
+        case .aiGyroParallax:   return "AI Gyro-Lock + Parallax"
+        case .huginLibpano:     return "Hugin Core (libpano13)"
+        case .visionAIHybrid:   return "Vision AI + OpenCV"
         case .opencvAutoStitch: return "OpenCV Pure"
         }
     }
 
     var shortTag: String {
         switch self {
-        case .visionAIHybrid: return "VisionAI"
+        case .aiGyroParallax:   return "AI-Gyro"
+        case .huginLibpano:     return "Hugin"
+        case .visionAIHybrid:   return "VisionAI"
         case .opencvAutoStitch: return "OpenCV"
         }
     }
 
     var badge: String {
         switch self {
-        case .visionAIHybrid: return "BUILT-IN AI"
-        case .opencvAutoStitch: return "BUILT-IN C++"
+        case .aiGyroParallax:   return "OFFLINE AI"
+        case .huginLibpano:     return "LIBPANO13"
+        case .visionAIHybrid:   return "APPLE AI"
+        case .opencvAutoStitch: return "CLASSIC C++"
         }
     }
 
     var subtitle: String {
         switch self {
+        case .aiGyroParallax:
+            return "XFeat CoreML AI + Gyro-Locked SO(3) + Optical-Flow Parallax Warp"
+        case .huginLibpano:
+            return "Hugin libpano13 MINPACK LM + Radial Lens Undistort + XFeat AI"
         case .visionAIHybrid:
-            return "Fast & reliable default (Apple AI + OpenCV)"
+            return "Classic Apple Vision AI + OpenCV BundleAdjuster"
         case .opencvAutoStitch:
-            return "Classic OpenCV feature matching"
+            return "Classic OpenCV SIFT feature matching"
         }
     }
 
     var iconName: String {
         switch self {
-        case .visionAIHybrid: return "sparkles"
+        case .aiGyroParallax:   return "cpu"
+        case .huginLibpano:     return "globe.americas.fill"
+        case .visionAIHybrid:   return "sparkles"
         case .opencvAutoStitch: return "pano.fill"
+        }
+    }
+
+    var bridgeStitchMode: Int32 {
+        switch self {
+        case .aiGyroParallax:   return 1
+        case .huginLibpano:     return 2
+        case .visionAIHybrid:   return 0
+        case .opencvAutoStitch: return 0
         }
     }
 }
@@ -447,7 +470,7 @@ final class AppSettings: ObservableObject {
         willSet { objectWillChange.send() }
     }
 
-    @AppStorage("spherehdr_stitch_engine") var engineRaw: String = StitchingEngine.visionAIHybrid.rawValue {
+    @AppStorage("spherehdr_stitch_engine") var engineRaw: String = StitchingEngine.aiGyroParallax.rawValue {
         willSet { objectWillChange.send() }
     }
     @AppStorage("spherehdr_target_density") var targetDensityRaw: String = SphereTargetDensity.standard.rawValue {
@@ -455,7 +478,7 @@ final class AppSettings: ObservableObject {
     }
 
     var engine: StitchingEngine {
-        get { StitchingEngine(rawValue: engineRaw) ?? .visionAIHybrid }
+        get { StitchingEngine(rawValue: engineRaw) ?? .aiGyroParallax }
         set { engineRaw = newValue.rawValue }
     }
 
