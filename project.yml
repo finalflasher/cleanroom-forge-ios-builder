@@ -27,8 +27,8 @@ targets:
         PRODUCT_NAME: SphereHDR
         INFOPLIST_FILE: Info.plist
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "15.0.0"
-        CURRENT_PROJECT_VERSION: "70"
+        MARKETING_VERSION: "15.0.1"
+        CURRENT_PROJECT_VERSION: "71"
         SWIFT_VERSION: "5.9"
         SWIFT_OBJC_BRIDGING_HEADER: Sources/SphereHDR-Bridging-Header.h
         CLANG_CXX_LANGUAGE_STANDARD: c++17
@@ -58,8 +58,8 @@ targets:
         PRODUCT_NAME: SphereHDRWidgets
         INFOPLIST_FILE: WidgetExtension/Info.plist
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "15.0.0"
-        CURRENT_PROJECT_VERSION: "70"
+        MARKETING_VERSION: "15.0.1"
+        CURRENT_PROJECT_VERSION: "71"
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1"
         IPHONEOS_DEPLOYMENT_TARGET: "17.0"

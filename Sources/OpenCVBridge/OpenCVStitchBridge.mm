@@ -639,10 +639,8 @@ struct HuginLMContext {
 
 static HuginLMContext *g_huginCtx = nullptr;
 
-extern "C" {
-void PrintError(char *fmt, ...) { (void)fmt; }
-
-int fcn(int m, int n, double x[], double fvec[], int *iflag) {
+static int huginLMResidualFn(int m, int n, double x[], double fvec[], int *iflag) {
+    (void)n;
     (void)iflag;
     HuginLMContext *ctx = g_huginCtx;
     if (!ctx) {
@@ -654,7 +652,8 @@ int fcn(int m, int n, double x[], double fvec[], int *iflag) {
     double radialB = std::max(-0.08, std::min(0.08, x[3 * N]));
     double focalScale = std::max(0.92, std::min(1.08, 1.0 + x[3 * N + 1]));
     double f = ctx->baseFocal * focalScale;
-    double radParams[4] = {0.0, radialB, 0.0, 1.0 - radialB};
+    // libpano13 radial() expects 6 doubles: [d, c, b, a, scale, correction_radius]
+    double radParams[6] = {1.0 - radialB, 0.0, radialB, 0.0, 1.0, 2.0};
 
     std::vector<cv::Mat> Rcur(N);
     for (int i = 0; i < N; i++) {
@@ -708,6 +707,12 @@ int fcn(int m, int n, double x[], double fvec[], int *iflag) {
     while (row < m) fvec[row++] = 0.0;
     return 0;
 }
+
+extern "C" {
+void PrintError(char *fmt, ...) { (void)fmt; }
+typedef int (*lmfunc)(int m, int n, double x[], double fvec[], int *iflag);
+// libpano13 lmdif.c declares `extern lmfunc fcn;` (a global function pointer variable, NOT a function!)
+lmfunc fcn = huginLMResidualFn;
 } // extern "C"
 
 /// Runs real Hugin libpano13 MINPACK lmdif optimizer on control points + gyro priors
@@ -817,7 +822,8 @@ static cv::Mat applyLibpanoRadialUndistort(const cv::Mat &src, double radialB) {
     int W = src.cols, H = src.rows;
     double cx = W * 0.5, cy = H * 0.5;
     double halfMin = std::max(1.0, std::min(cx, cy));
-    double radParams[4] = {0.0, radialB, 0.0, 1.0 - radialB};
+    // libpano13 radial() expects 6 doubles: [d, c, b, a, scale, correction_radius]
+    double radParams[6] = {1.0 - radialB, 0.0, radialB, 0.0, 1.0, 2.0};
 
     cv::Mat mapX(H, W, CV_32F), mapY(H, W, CV_32F);
     for (int y = 0; y < H; y++) {

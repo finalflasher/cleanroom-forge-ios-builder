@@ -173,8 +173,8 @@ enum XFeatCoreMLAligner {
             return nil
         }
 
-        let scoreFloats = multiArrayToFloats(scoreArr, expectedCount: modelH * modelW)
-        let featFloats = multiArrayToFloats(featsArr, expectedCount: featDim * featH * featW)
+        let scoreFloats = unpack4DToContiguous(scoreArr, cCount: 1, hCount: modelH, wCount: modelW)
+        let featFloats = unpack4DToContiguous(featsArr, cCount: featDim, hCount: featH, wCount: featW)
         guard scoreFloats.count == modelH * modelW, featFloats.count == featDim * featH * featW else {
             return nil
         }
@@ -312,7 +312,7 @@ enum XFeatCoreMLAligner {
         pts0.reserveCapacity(512)
         pts1.reserveCapacity(512)
 
-        let minCosine: Float = 0.78
+        let minCosine: Float = 0.72
         for i in 0..<m {
             let j = bestColForRow[i]
             if j >= 0 && bestRowForCol[j] == i && bestSimForRow[i] >= minCosine {
@@ -322,33 +322,92 @@ enum XFeatCoreMLAligner {
                 pts1.append(f1.coords[j * 2 + 1])
             }
         }
-        guard pts0.count >= 24 else { return nil } // >= 12 mutual matches
+        guard pts0.count >= 20 else { return nil } // >= 10 mutual matches
 
         let d0 = pts0.withUnsafeBufferPointer { Data(buffer: $0) }
         let d1 = pts1.withUnsafeBufferPointer { Data(buffer: $0) }
         var inliers: Int32 = 0
         guard let hData = OpenCVStitchBridge.findHomography(fromPoints0: d0, points1: d1, inliersOut: &inliers),
-              inliers >= 14 else {
+              inliers >= 10 else {
             return nil
         }
         return (hData, Int(inliers))
     }
 
-    private static func multiArrayToFloats(_ arr: MLMultiArray, expectedCount: Int) -> [Float] {
-        let count = min(arr.count, expectedCount)
-        var out = [Float](repeating: 0, count: count)
+    /// Unpacks a 4D CoreML tensor (1, C, H, W) respecting Apple Neural Engine padded `strides`.
+    private static func unpack4DToContiguous(_ arr: MLMultiArray, cCount: Int, hCount: Int, wCount: Int) -> [Float] {
+        let total = cCount * hCount * wCount
+        var out = [Float](repeating: 0, count: total)
+        let strides = arr.strides.map { $0.intValue }
+        guard strides.count >= 4 else { return [] }
+        let sC = strides[1]
+        let sH = strides[2]
+        let sW = strides[3]
+
         switch arr.dataType {
-        case .float32:
-            let ptr = arr.dataPointer.bindMemory(to: Float.self, capacity: count)
-            for i in 0..<count { out[i] = ptr[i] }
         case .float16:
-            let ptr = arr.dataPointer.bindMemory(to: Float16.self, capacity: count)
-            for i in 0..<count { out[i] = Float(ptr[i]) }
+            let ptr = arr.dataPointer.assumingMemoryBound(to: Float16.self)
+            var dst = 0
+            for c in 0..<cCount {
+                let cOff = c * sC
+                for y in 0..<hCount {
+                    let yOff = cOff + y * sH
+                    if sW == 1 {
+                        for x in 0..<wCount {
+                            out[dst] = Float(ptr[yOff + x])
+                            dst += 1
+                        }
+                    } else {
+                        for x in 0..<wCount {
+                            out[dst] = Float(ptr[yOff + x * sW])
+                            dst += 1
+                        }
+                    }
+                }
+            }
+        case .float32:
+            let ptr = arr.dataPointer.assumingMemoryBound(to: Float.self)
+            var dst = 0
+            for c in 0..<cCount {
+                let cOff = c * sC
+                for y in 0..<hCount {
+                    let yOff = cOff + y * sH
+                    if sW == 1 {
+                        for x in 0..<wCount {
+                            out[dst] = ptr[yOff + x]
+                            dst += 1
+                        }
+                    } else {
+                        for x in 0..<wCount {
+                            out[dst] = ptr[yOff + x * sW]
+                            dst += 1
+                        }
+                    }
+                }
+            }
         case .double:
-            let ptr = arr.dataPointer.bindMemory(to: Double.self, capacity: count)
-            for i in 0..<count { out[i] = Float(ptr[i]) }
+            let ptr = arr.dataPointer.assumingMemoryBound(to: Double.self)
+            var dst = 0
+            for c in 0..<cCount {
+                let cOff = c * sC
+                for y in 0..<hCount {
+                    let yOff = cOff + y * sH
+                    for x in 0..<wCount {
+                        out[dst] = Float(ptr[yOff + x * sW])
+                        dst += 1
+                    }
+                }
+            }
         default:
-            for i in 0..<count { out[i] = arr[i].floatValue }
+            var dst = 0
+            for c in 0..<cCount {
+                for y in 0..<hCount {
+                    for x in 0..<wCount {
+                        out[dst] = arr[[0, NSNumber(value: c), NSNumber(value: y), NSNumber(value: x)]].floatValue
+                        dst += 1
+                    }
+                }
+            }
         }
         return out
     }
