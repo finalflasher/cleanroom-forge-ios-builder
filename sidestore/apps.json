@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "15.1.0",
+          "buildVersion": "72",
+          "date": "2026-12-23T08:30:09Z",
+          "localizedDescription": "Orbis v15.1.0 (Build 72)",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v15.1.0/SphereHDR.ipa",
+          "size": 5729146,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "15.0.1",
           "buildVersion": "71",
           "date": "2026-12-23T07:30:14Z",
@@ -861,6 +870,16 @@
     }
   ],
   "news": [
+    {
+      "title": "Orbis 15.1 \u2014 Hugin Default, DIS Parallax & Halo Fix",
+      "identifier": "orbis-v15-1-0",
+      "caption": "Hugin Core (libpano13) default, CV_8U DIS Optical-Flow parallax warp active on both pro engines, eye-level middle-ring priority, fan-safe trim, and ceiling LED spotlight halo elimination.",
+      "date": "2026-12-23T08:30:09Z",
+      "tintColor": "#545458",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v15.0.1 \u2014 Offline XFeat AI, Gyro-Locked SO(3) + Parallax & Hugin libpano13",
       "identifier": "orbis-v15-0-1",
