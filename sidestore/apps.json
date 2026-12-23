@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "15.1.2",
+          "buildVersion": "74",
+          "date": "2026-12-23T22:32:50Z",
+          "localizedDescription": "Orbis v15.1.2 (Build 74)",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v15.1.2/SphereHDR.ipa",
+          "size": 5737103,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "15.1.1",
           "buildVersion": "73",
           "date": "2026-12-23T09:35:36Z",
@@ -879,6 +888,16 @@
     }
   ],
   "news": [
+    {
+      "title": "Orbis v15.1.2",
+      "identifier": "orbis-v15-1-2",
+      "caption": "Orbis v15.1.2 (Build 74)",
+      "date": "2026-12-23T22:32:50Z",
+      "tintColor": "#545458",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v15.1.1",
       "identifier": "orbis-v15-1-1",
