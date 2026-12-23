@@ -44,6 +44,8 @@ enum SphereStitcher {
         engine: StitchingEngine = .visionAIHybrid,
         saveToPhotos: Bool = true,
         location: CLLocation? = nil,
+        appendToLog: Bool = false,
+        logRunLabel: String? = nil,
         progress: @escaping (Double, String) -> Void
     ) async -> StitchedResult? {
         guard !shots.isEmpty else {
@@ -89,6 +91,8 @@ enum SphereStitcher {
                 saveToPhotos: saveToPhotos,
                 enableAutoCap: enableAutoCap,
                 effectiveLocation: effectiveLocation,
+                appendToLog: appendToLog,
+                logRunLabel: logRunLabel,
                 progress: progress
             )
         }.value
@@ -119,6 +123,8 @@ enum SphereStitcher {
         saveToPhotos: Bool,
         enableAutoCap: Bool,
         effectiveLocation: CLLocation?,
+        appendToLog: Bool,
+        logRunLabel: String?,
         progress: @escaping (Double, String) -> Void
     ) async -> StitchedResult? {
             resetCancel()
@@ -129,7 +135,9 @@ enum SphereStitcher {
                 frameCount: shots.count,
                 width: outputWidth,
                 height: outputHeight,
-                density: AppSettings.shared.targetDensity
+                density: AppSettings.shared.targetDensity,
+                appendMode: appendToLog,
+                runLabel: logRunLabel
             )
 
             await MainActor.run { progress(0.06, "Preparing \(shots.count) frames…") }

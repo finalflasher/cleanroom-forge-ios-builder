@@ -473,6 +473,9 @@ final class AppSettings: ObservableObject {
     @AppStorage("spherehdr_stitch_engine") var engineRaw: String = StitchingEngine.huginLibpano.rawValue {
         willSet { objectWillChange.send() }
     }
+    @AppStorage("spherehdr_debug_multi_engine_compare") var debugMultiEngineCompare: Bool = true {
+        willSet { objectWillChange.send() }
+    }
     @AppStorage("spherehdr_target_density") var targetDensityRaw: String = SphereTargetDensity.standard.rawValue {
         willSet { objectWillChange.send() }
     }
@@ -1109,23 +1112,29 @@ final class StitchDebugLog {
         return pct
     }
 
-    func beginRun(engine: StitchingEngine, frameCount: Int, width: Int, height: Int, density: SphereTargetDensity) {
-        let deviceLines = Self.collectDeviceSnapshot()
+    func beginRun(engine: StitchingEngine, frameCount: Int, width: Int, height: Int, density: SphereTargetDensity, appendMode: Bool = false, runLabel: String? = nil) {
+        let deviceLines = appendMode ? [] : Self.collectDeviceSnapshot()
         let startBatt = Self.currentBatteryPercent()
         lock.lock()
         runStartWall = Date().timeIntervalSince1970
         runStartCpu = Self.processCpuSeconds()
         runStartBattPct = startBatt
-        entries.removeAll(keepingCapacity: true)
-        let ts = ISO8601DateFormatter().string(from: Date())
-        entries.append("=== Orbis Stitch Log (\(ts)) ===")
-        entries.append(contentsOf: deviceLines)
-        entries.append("Engine: \(engine.title) | Frames: \(frameCount) | Target: \(width)×\(height) | Dots: \(density.title)")
-        if !captureEvents.isEmpty {
-            entries.append("--- Capture & Bracket Telemetry (\(captureEvents.count) events) ---")
-            entries.append(contentsOf: captureEvents)
-            entries.append("--- Stitch Pipeline ---")
-            captureEvents.removeAll(keepingCapacity: true)
+        let labelPrefix = runLabel.map { "\($0) " } ?? ""
+        if !appendMode {
+            entries.removeAll(keepingCapacity: true)
+            let ts = ISO8601DateFormatter().string(from: Date())
+            entries.append("=== Orbis Stitch Log (\(ts)) ===")
+            entries.append(contentsOf: deviceLines)
+            entries.append("\(labelPrefix)Engine: \(engine.title) | Frames: \(frameCount) | Target: \(width)×\(height) | Dots: \(density.title)")
+            if !captureEvents.isEmpty {
+                entries.append("--- Capture & Bracket Telemetry (\(captureEvents.count) events) ---")
+                entries.append(contentsOf: captureEvents)
+                entries.append("--- Stitch Pipeline ---")
+                captureEvents.removeAll(keepingCapacity: true)
+            }
+        } else {
+            entries.append("")
+            entries.append("=== \(labelPrefix)Engine: \(engine.title) | Frames: \(frameCount) | Target: \(width)×\(height) | Dots: \(density.title) ===")
         }
         persistLocked()
         lock.unlock()

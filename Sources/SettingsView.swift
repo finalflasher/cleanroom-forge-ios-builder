@@ -128,6 +128,21 @@ struct SettingsView: View {
             .padding(14 * uScale)
 
             Divider().overlay(settings.dividerColor)
+
+            Toggle(isOn: $settings.debugMultiEngineCompare) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Multi-Engine Compare (Debug)")
+                        .font(.system(size: 14 * tScale, weight: .semibold))
+                        .foregroundStyle(settings.primaryText)
+                    Text("Stitch every capture with all 4 engines & combine logs")
+                        .font(.system(size: 11.5 * tScale))
+                        .foregroundStyle(settings.secondaryText)
+                }
+            }
+            .tint(settings.toggleTintColor)
+            .padding(14 * uScale)
+
+            Divider().overlay(settings.dividerColor)
             overlapDotsRow
 
             Divider().overlay(settings.dividerColor)

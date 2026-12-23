@@ -1796,7 +1796,7 @@ bool runGyroStabilizedDetailStitch(
                 for (int v = u + 1; v < nUsed; v++) {
                     cv::Rect rV(corners[v], sizes[v]);
                     cv::Rect ov = rU & rV;
-                    if (ov.width < 32 || ov.height < 32) continue;
+                    if (ov.width < 48 || ov.height < 48) continue;
 
                     cv::Rect locU(ov.x - rU.x, ov.y - rU.y, ov.width, ov.height);
                     cv::Rect locV(ov.x - rV.x, ov.y - rV.y, ov.width, ov.height);
@@ -1804,8 +1804,15 @@ bool runGyroStabilizedDetailStitch(
                     int validPx = cv::countNonZero(mBoth);
                     if (validPx < 400) continue;
 
+                    cv::Mat gU = graySeam[u](locU).clone();
+                    cv::Mat gV = graySeam[v](locV).clone();
                     cv::Mat flowUV;
-                    dis->calc(graySeam[u](locU), graySeam[v](locV), flowUV);
+                    try {
+                        dis->calc(gU, gV, flowUV);
+                    } catch (...) {
+                        continue;
+                    }
+                    if (flowUV.empty() || flowUV.size() != gU.size()) continue;
                     flowPairs++;
 
                     int step = std::max(2, std::min(ov.width, ov.height) / 28);
@@ -1913,8 +1920,10 @@ bool runGyroStabilizedDetailStitch(
             }
             diag([NSString stringWithFormat:@"DISParallax: pairs=%d active=%d/%d maxSeamFlow=%.2fpx",
                   flowPairs, disActive, nUsed, disMaxPx]);
+        } catch (const cv::Exception &e) {
+            diag([NSString stringWithFormat:@"DISParallax: skipped (%s)", e.what()]);
         } catch (...) {
-            diag(@"DISParallax: skipped");
+            diag(@"DISParallax: skipped (unknown)");
         }
     }
 
@@ -2206,7 +2215,8 @@ bool runGyroStabilizedDetailStitch(
             // v15.1 Eye-Level Middle-Ring Priority: on multi-ring spheres (e.g. 22-dot), keep eye-level objects
             // (AC, TV, doors, curtains) intact inside the horizontal 0° ring instead of letting tilted ±46° frames slice them!
             cv::Mat midRingCore = cv::Mat::zeros(seamRoi.size(), CV_8U);
-            if (hasValidGyros && nUsed >= 10) {
+            bool hasMidRingCore = false;
+            if (hasValidGyros && nUsed >= 4) {
                 for (int i = 0; i < nUsed; i++) {
                     if (i < (int)usedOrigIdx.size() && usedOrigIdx[i] < (int)gyros.size() &&
                         std::abs(gyros[usedOrigIdx[i]].fwd[2]) < 0.34) {
@@ -2221,6 +2231,7 @@ bool runGyroStabilizedDetailStitch(
                 // Erode midRingCore by 16px so tilted ±46° frames keep a clean 16px overlap band for seamless DP routing
                 cv::Mat midErodeK = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(33, 33));
                 cv::erode(midRingCore, midRingCore, midErodeK);
+                hasMidRingCore = (cv::countNonZero(midRingCore) > 0);
             }
 
             // Gentle 3% overlap-safe rim trim (max 12px) avoids distorted 0.5x border edges without chopping close objects
@@ -2230,7 +2241,7 @@ bool runGyroStabilizedDetailStitch(
                 cv::Mat eroded;
                 cv::erode(origMasks[i], eroded, trimKernel);
                 // Yield eye-level middle-ring interior from tilted upper/lower ring frames (|pitch| > 30°)
-                if (hasValidGyros && nUsed >= 10 && i < (int)usedOrigIdx.size() && usedOrigIdx[i] < (int)gyros.size() &&
+                if (hasValidGyros && hasMidRingCore && i < (int)usedOrigIdx.size() && usedOrigIdx[i] < (int)gyros.size() &&
                     std::abs(gyros[usedOrigIdx[i]].fwd[2]) > 0.50) {
                     cv::Point rel = corners[i] - seamRoi.tl();
                     cv::Rect r = cv::Rect(rel.x, rel.y, eroded.cols, eroded.rows) & cv::Rect(0, 0, seamRoi.width, seamRoi.height);

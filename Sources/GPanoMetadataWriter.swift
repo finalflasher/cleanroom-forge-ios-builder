@@ -193,13 +193,16 @@ enum GPanoMetadataWriter {
                     imgW = pw
                     imgH = ph
                 }
+                let stem = url.deletingPathExtension().lastPathComponent
+                let parts = stem.split(separator: "_").map(String.init)
+                let parsedTag: String? = (parts.count >= 5) ? parts[3] : nil
                 return SavedSphereItem(
                     id: url.lastPathComponent,
                     url: url,
                     createdAt: date,
                     width: imgW,
                     height: imgH,
-                    engineTag: nil
+                    engineTag: parsedTag
                 )
             }
             .sorted { $0.createdAt > $1.createdAt }

@@ -429,27 +429,47 @@ final class StitchJobManager: ObservableObject {
                 }()
 
                 var res: StitchedResult? = nil
+                var multiResults: [StitchedResult] = []
+                let isMultiCompare = AppSettings.shared.debugMultiEngineCompare
+                let enginesToRun: [StitchingEngine] = isMultiCompare ? StitchingEngine.allCases : [AppSettings.shared.engine]
                 if !shots.isEmpty && !self.cancelledJobIDs.contains(jobID) {
-                    res = await SphereStitcher.stitch(
-                        shots: shots,
-                        outputWidth: resolution.width,
-                        outputHeight: resolution.height,
-                        engine: AppSettings.shared.engine,
-                        saveToPhotos: true,
-                        location: location
-                    ) { pct, stage in
-                        Task { @MainActor in
-                            if self.currentJob?.id == jobID && !self.isPausedForBackgroundExpiration {
-                                self.currentJob?.progress = max(self.currentJob?.progress ?? 0, pct)
-                                self.currentJob?.stageText = stage
-                                self.updateDynamicIsland(
-                                    progress: self.currentJob?.progress ?? pct,
-                                    stageText: stage,
-                                    isCompleted: false,
-                                    hasError: false,
-                                    isPaused: false
-                                )
+                    let totalEng = enginesToRun.count
+                    for (engIdx, eng) in enginesToRun.enumerated() {
+                        if self.cancelledJobIDs.contains(jobID) || self.isPausedForBackgroundExpiration { break }
+                        let runLabel: String? = (totalEng > 1) ? "[\(engIdx + 1)/\(totalEng)]" : nil
+                        let engRes = await SphereStitcher.stitch(
+                            shots: shots,
+                            outputWidth: resolution.width,
+                            outputHeight: resolution.height,
+                            engine: eng,
+                            saveToPhotos: true,
+                            location: location,
+                            appendToLog: engIdx > 0,
+                            logRunLabel: runLabel
+                        ) { pct, stage in
+                            Task { @MainActor in
+                                if self.currentJob?.id == jobID && !self.isPausedForBackgroundExpiration {
+                                    let mappedPct = (totalEng > 1)
+                                        ? (Double(engIdx) + pct) / Double(totalEng)
+                                        : pct
+                                    let mappedStage = (totalEng > 1)
+                                        ? "[\(engIdx + 1)/\(totalEng) \(eng.shortTag)] \(stage)"
+                                        : stage
+                                    self.currentJob?.progress = max(self.currentJob?.progress ?? 0, mappedPct)
+                                    self.currentJob?.stageText = mappedStage
+                                    self.updateDynamicIsland(
+                                        progress: self.currentJob?.progress ?? mappedPct,
+                                        stageText: mappedStage,
+                                        isCompleted: false,
+                                        hasError: false,
+                                        isPaused: false
+                                    )
+                                }
                             }
+                        }
+                        if let r = engRes {
+                            multiResults.append(r)
+                            if res == nil { res = r }
                         }
                     }
                 }
@@ -481,31 +501,33 @@ final class StitchJobManager: ObservableObject {
                 }
 
                 if let finished = res {
-                    self.completedHistory.insert(
-                        CompletedQueueEntry(
-                            completedAt: Date(),
-                            frameCount: item.frameCount,
-                            resolutionLabel: resolution.rawValue,
-                            summary: finished.diagnosticSummary,
-                            result: StitchedResult(
-                                sdrImage: finished.sdrImage,
-                                edrImage: finished.edrImage,
-                                hdrBuffer: nil,
-                                jpegDataWithGainMapAndGPano: Data(),
-                                savedItem: finished.savedItem,
-                                centerPitchRad: finished.centerPitchRad,
-                                bounds: finished.bounds,
-                                isPartialSphere: finished.isPartialSphere,
-                                isEDR: finished.isEDR,
-                                engine: finished.engine,
-                                elapsedSeconds: finished.elapsedSeconds,
-                                diagnosticSummary: finished.diagnosticSummary
-                            )
-                        ),
-                        at: 0
-                    )
-                    if self.completedHistory.count > 3 {
-                        self.completedHistory = Array(self.completedHistory.prefix(3))
+                    for mr in multiResults {
+                        self.completedHistory.insert(
+                            CompletedQueueEntry(
+                                completedAt: Date(),
+                                frameCount: item.frameCount,
+                                resolutionLabel: resolution.rawValue,
+                                summary: "[\(mr.engine.shortTag)] \(mr.diagnosticSummary)",
+                                result: StitchedResult(
+                                    sdrImage: mr.sdrImage,
+                                    edrImage: mr.edrImage,
+                                    hdrBuffer: nil,
+                                    jpegDataWithGainMapAndGPano: Data(),
+                                    savedItem: mr.savedItem,
+                                    centerPitchRad: mr.centerPitchRad,
+                                    bounds: mr.bounds,
+                                    isPartialSphere: mr.isPartialSphere,
+                                    isEDR: mr.isEDR,
+                                    engine: mr.engine,
+                                    elapsedSeconds: mr.elapsedSeconds,
+                                    diagnosticSummary: mr.diagnosticSummary
+                                )
+                            ),
+                            at: 0
+                        )
+                    }
+                    if self.completedHistory.count > 6 {
+                        self.completedHistory = Array(self.completedHistory.prefix(6))
                     }
 
                     nextCallback?(finished)
