@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
       - name: Build libpano13 (Hugin Core) for iOS arm64
         run: |
           mkdir -p ThirdParty/libpano13/include/pano13 ThirdParty/libpano13/lib /tmp/lp_build

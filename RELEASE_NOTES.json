@@ -1,5 +1,7 @@
 {
-  "title": "Orbis v15.0.1 \u2014 Offline XFeat AI, Gyro-Locked SO(3) + Parallax & Hugin libpano13",
-  "description": "Added two 100% on-device Stitch Engines in Settings: (1) AI Gyro-Lock + Parallax combining Offline XFeat CoreML (Apple Neural Engine) + curl-proof Lie-Algebra SO(3) Gyro-Anchored Global Solver + DIS Optical-Flow Parallax Seam Warp; (2) Hugin Core (libpano13 v2.9.23 compiled for iOS arm64) with MINPACK lmdif LM optimization and radial lens distortion correction.",
-  "caption": "2 new offline engines in Settings: XFeat AI Gyro-Lock + Parallax Warp & real Hugin libpano13 C core."
+  "version": "15.1.0",
+  "build": "72",
+  "title": "Orbis 15.1 — Hugin Default, DIS Parallax & Halo Fix",
+  "caption": "Hugin Core (libpano13) default, CV_8U DIS Optical-Flow parallax warp active on both pro engines, eye-level middle-ring priority, fan-safe trim, and ceiling LED spotlight halo elimination.",
+  "notes": "• Hugin Core (libpano13) is now the default stitching engine (5.3px reprojection & radial undistortion).\n• Fixed DISOpticalFlow CV_8U conversion and enabled gentle parallax seam-snapping on both Hugin Core and AI Gyro-Lock.\n• Eye-Level Middle-Ring Priority keeps AC units, TVs, doors, and curtains intact in the 0° horizontal ring on 22-dot full spheres.\n• Eliminated bright ceiling LED spotlight white halos in Multi-Band Blender and protected zenith ceiling fan blades from trim."
 }

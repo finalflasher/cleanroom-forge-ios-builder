@@ -1756,8 +1756,8 @@ bool runGyroStabilizedDetailStitch(
               perFrame.count > 0 ? [NSString stringWithFormat:@" [%@]", [perFrame componentsJoinedByString:@" "]] : @""]);
     }
 
-    // 4c. v15.0 Mode 1: DIS Optical-Flow Dense Parallax Seam Alignment (eliminates indoor double-cuts!)
-    if (stitchMode == 1 && nUsed >= 2) {
+    // 4c. v15.1 Mode 1 & 2: DIS Optical-Flow Dense Parallax Seam Alignment (CV_8U safe, eliminates indoor double-cuts!)
+    if ((stitchMode == 1 || stitchMode == 2) && nUsed >= 2) {
         try {
             cv::Ptr<cv::DISOpticalFlow> dis = cv::DISOpticalFlow::create(cv::DISOpticalFlow::PRESET_FAST);
             dis->setFinestScale(2);
@@ -1775,12 +1775,20 @@ bool runGyroStabilizedDetailStitch(
             std::vector<cv::Mat> graySeam(nUsed), maskSeamMat(nUsed);
             for (int u = 0; u < nUsed; u++) {
                 cv::Mat bgr = imagesWarped[u].getMat(cv::ACCESS_READ);
-                cv::cvtColor(bgr, graySeam[u], cv::COLOR_BGR2GRAY);
+                cv::Mat bgr8;
+                if (bgr.depth() != CV_8U) {
+                    bgr.convertTo(bgr8, CV_8U);
+                } else {
+                    bgr8 = bgr;
+                }
+                cv::cvtColor(bgr8, graySeam[u], cv::COLOR_BGR2GRAY);
                 maskSeamMat[u] = masksWarped[u].getMat(cv::ACCESS_READ).clone();
             }
 
             float refW = (float)std::max(100, sizes[0].width);
-            const float maxFlowPx = 36.0f * (refW / 1200.0f); // ~10-14px at seam res -> smooth indoor parallax snap
+            // Gentle cap on Hugin Core (Mode 2) to preserve straight architecture while snapping close-range parallax
+            const float flowBase = (stitchMode == 2) ? 24.0f : 34.0f;
+            const float maxFlowPx = flowBase * (refW / 1200.0f);
             int flowPairs = 0;
 
             for (int u = 0; u < nUsed; u++) {
@@ -2140,6 +2148,10 @@ bool runGyroStabilizedDetailStitch(
             long long parallaxTrimmedPx = 0, totalOrigMaskPx = 0;
             for (int i = 0; i < nUsed; i++) {
                 totalOrigMaskPx += cv::countNonZero(origMasks[i]);
+                // v15.1: Protect zenith/nadir frames (|pitch| > 65°, e.g. ceiling fans) from parallax blade-trimming
+                if (hasValidGyros && i < (int)usedOrigIdx.size() && usedOrigIdx[i] < (int)gyros.size()) {
+                    if (std::abs(gyros[usedOrigIdx[i]].fwd[2]) > 0.90) continue;
+                }
                 cv::Mat pMask = cv::Mat::zeros(origMasks[i].size(), CV_8U);
                 cv::Mat outerAllowed = cv::Mat::zeros(origMasks[i].size(), CV_8U);
                 cv::Point rel = corners[i] - seamRoi.tl();
@@ -2181,7 +2193,7 @@ bool runGyroStabilizedDetailStitch(
                     cv::Mat candTrim = dilatedP & outerAllowed;
                     int origCnt = std::max(1, cv::countNonZero(origMasks[i]));
                     int cnt = cv::countNonZero(candTrim);
-                    if (cnt > 0 && (double)cnt / (double)origCnt <= 0.18) {
+                    if (cnt > 0 && (double)cnt / (double)origCnt <= 0.12) {
                         parallaxRimWarped[i] = candTrim;
                         parallaxFramesCount++;
                         parallaxTrimmedPx += cnt;
@@ -2191,12 +2203,42 @@ bool runGyroStabilizedDetailStitch(
             double pTrimPct = (totalOrigMaskPx > 0) ? (100.0 * (double)parallaxTrimmedPx / (double)totalOrigMaskPx) : 0.0;
             diag([NSString stringWithFormat:@"ParallaxTrim: frames=%d/%d trimmed=%.2f%%", parallaxFramesCount, nUsed, pTrimPct]);
 
+            // v15.1 Eye-Level Middle-Ring Priority: on multi-ring spheres (e.g. 22-dot), keep eye-level objects
+            // (AC, TV, doors, curtains) intact inside the horizontal 0° ring instead of letting tilted ±46° frames slice them!
+            cv::Mat midRingCore = cv::Mat::zeros(seamRoi.size(), CV_8U);
+            if (hasValidGyros && nUsed >= 10) {
+                for (int i = 0; i < nUsed; i++) {
+                    if (i < (int)usedOrigIdx.size() && usedOrigIdx[i] < (int)gyros.size() &&
+                        std::abs(gyros[usedOrigIdx[i]].fwd[2]) < 0.34) {
+                        cv::Point rel = corners[i] - seamRoi.tl();
+                        cv::Rect r = cv::Rect(rel.x, rel.y, origMasks[i].cols, origMasks[i].rows) & cv::Rect(0, 0, seamRoi.width, seamRoi.height);
+                        if (r.width > 0 && r.height > 0) {
+                            cv::Mat sub = origMasks[i](cv::Rect(r.x - rel.x, r.y - rel.y, r.width, r.height));
+                            cv::bitwise_or(midRingCore(r), sub, midRingCore(r));
+                        }
+                    }
+                }
+                // Erode midRingCore by 16px so tilted ±46° frames keep a clean 16px overlap band for seamless DP routing
+                cv::Mat midErodeK = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(33, 33));
+                cv::erode(midRingCore, midRingCore, midErodeK);
+            }
+
             // Gentle 3% overlap-safe rim trim (max 12px) avoids distorted 0.5x border edges without chopping close objects
             int trimPx = std::max(2, std::min(12, (int)std::round(std::min(seamImgs[0].cols, seamImgs[0].rows) * 0.03)));
             cv::Mat trimKernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(trimPx * 2 + 1, trimPx * 2 + 1));
             for (int i = 0; i < nUsed; i++) {
                 cv::Mat eroded;
                 cv::erode(origMasks[i], eroded, trimKernel);
+                // Yield eye-level middle-ring interior from tilted upper/lower ring frames (|pitch| > 30°)
+                if (hasValidGyros && nUsed >= 10 && i < (int)usedOrigIdx.size() && usedOrigIdx[i] < (int)gyros.size() &&
+                    std::abs(gyros[usedOrigIdx[i]].fwd[2]) > 0.50) {
+                    cv::Point rel = corners[i] - seamRoi.tl();
+                    cv::Rect r = cv::Rect(rel.x, rel.y, eroded.cols, eroded.rows) & cv::Rect(0, 0, seamRoi.width, seamRoi.height);
+                    if (r.width > 0 && r.height > 0) {
+                        cv::Mat erSub = eroded(cv::Rect(r.x - rel.x, r.y - rel.y, r.width, r.height));
+                        erSub.setTo(0, midRingCore(r) > 0);
+                    }
+                }
                 if (!edgeHumanWarped[i].empty() && edgeHumanWarped[i].size() == eroded.size()) {
                     eroded.setTo(0, edgeHumanWarped[i] > 0);
                 }
@@ -2534,7 +2576,12 @@ bool runGyroStabilizedDetailStitch(
                 for (int x = 0; x < tileW; x++) {
                     if (vp[x] < 0.5f && bwp[x] > 1e-4f) {
                         float inv = 1.0f / bwp[x];
-                        ip[x] = bp[x] * inv;
+                        // v15.1: Cap margin-extrapolated pixels at 188 so clipped ceiling LED lights never bleed white halos
+                        ip[x] = cv::Vec3f(
+                            std::min(188.0f, bp[x][0] * inv),
+                            std::min(188.0f, bp[x][1] * inv),
+                            std::min(188.0f, bp[x][2] * inv)
+                        );
                         vp[x] = 1.0f;
                     }
                 }
@@ -2584,6 +2631,15 @@ bool runGyroStabilizedDetailStitch(
                     } else if (l == 3) {
                         float t = std::max(0.0f, std::min(1.0f, (w - 0.15f) / 0.70f));
                         w = t * t * (3.0f - 2.0f * t);
+                    }
+                    // v15.1: Prevent clipped ceiling LED spotlights (>205) from bleeding low-frequency white oval halos
+                    if (l >= 3) {
+                        const cv::Vec3f &gv = gImg[l].at<cv::Vec3f>(y, x);
+                        float maxC = std::max(gv[0], std::max(gv[1], gv[2]));
+                        if (maxC > 205.0f) {
+                            float t = std::max(0.0f, std::min(1.0f, (w - 0.42f) / 0.16f));
+                            w = t * t * (3.0f - 2.0f * t);
+                        }
                     }
                     if (w > 1e-6f) {
                         dp[x][0] += bp[x][0] * w;

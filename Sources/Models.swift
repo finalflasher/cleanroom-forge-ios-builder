@@ -260,8 +260,8 @@ enum ThemeColorHelper {
 }
 
 enum StitchingEngine: String, CaseIterable, Identifiable, Codable {
-    case aiGyroParallax = "ai_gyro_parallax"
     case huginLibpano = "hugin_libpano13"
+    case aiGyroParallax = "ai_gyro_parallax"
     case visionAIHybrid = "vision_ai_hybrid"
     case opencvAutoStitch = "autostitch"
 
@@ -470,7 +470,7 @@ final class AppSettings: ObservableObject {
         willSet { objectWillChange.send() }
     }
 
-    @AppStorage("spherehdr_stitch_engine") var engineRaw: String = StitchingEngine.aiGyroParallax.rawValue {
+    @AppStorage("spherehdr_stitch_engine") var engineRaw: String = StitchingEngine.huginLibpano.rawValue {
         willSet { objectWillChange.send() }
     }
     @AppStorage("spherehdr_target_density") var targetDensityRaw: String = SphereTargetDensity.standard.rawValue {
@@ -478,7 +478,7 @@ final class AppSettings: ObservableObject {
     }
 
     var engine: StitchingEngine {
-        get { StitchingEngine(rawValue: engineRaw) ?? .aiGyroParallax }
+        get { StitchingEngine(rawValue: engineRaw) ?? .huginLibpano }
         set { engineRaw = newValue.rawValue }
     }
 
