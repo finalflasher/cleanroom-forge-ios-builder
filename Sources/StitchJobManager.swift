@@ -431,7 +431,7 @@ final class StitchJobManager: ObservableObject {
                 var res: StitchedResult? = nil
                 var multiResults: [StitchedResult] = []
                 let isMultiCompare = AppSettings.shared.debugMultiEngineCompare
-                let enginesToRun: [StitchingEngine] = isMultiCompare ? StitchingEngine.allCases : [AppSettings.shared.engine]
+                let enginesToRun: [StitchingEngine] = isMultiCompare ? [.huginLibpano, .aiGyroParallax] : [AppSettings.shared.engine]
                 if !shots.isEmpty && !self.cancelledJobIDs.contains(jobID) {
                     let totalEng = enginesToRun.count
                     for (engIdx, eng) in enginesToRun.enumerated() {

@@ -1,5 +1,5 @@
 {
-  "version": "15.1.1",
-  "build": "73",
-  "notes": "Orbis v15.1.1: Fixed DIS Optical-Flow Parallax contiguous ROI bug (eliminates close-range sofa/floor/fan splits), enabled Eye-Level Middle-Ring Priority for >=4 frames, added Multi-Engine Compare (Debug) toggle (default ON) to stitch every capture across all 4 engines with combined telemetry log and Gallery engine badges."
+  "version": "15.1.2",
+  "build": "74",
+  "notes": "Orbis v15.1.2: Added True 360° Circular Wrap-Around Seam Heal (eliminates ±180° vertical brightness & alignment cut), added zenith/nadir rim trim to keep ceiling fans inside +45° ring, and streamlined Multi-Engine Compare (Debug) to Top-2 pro engines (Hugin Core + AI-Gyro)."
 }

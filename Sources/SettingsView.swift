@@ -134,7 +134,7 @@ struct SettingsView: View {
                     Text("Multi-Engine Compare (Debug)")
                         .font(.system(size: 14 * tScale, weight: .semibold))
                         .foregroundStyle(settings.primaryText)
-                    Text("Stitch every capture with all 4 engines & combine logs")
+                    Text("Compare Hugin Core & AI-Gyro on every capture (combined log)")
                         .font(.system(size: 11.5 * tScale))
                         .foregroundStyle(settings.secondaryText)
                 }

@@ -2237,9 +2237,12 @@ bool runGyroStabilizedDetailStitch(
             // Gentle 3% overlap-safe rim trim (max 12px) avoids distorted 0.5x border edges without chopping close objects
             int trimPx = std::max(2, std::min(12, (int)std::round(std::min(seamImgs[0].cols, seamImgs[0].rows) * 0.03)));
             cv::Mat trimKernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(trimPx * 2 + 1, trimPx * 2 + 1));
+            cv::Mat poleTrimKernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(49, 49));
             for (int i = 0; i < nUsed; i++) {
                 cv::Mat eroded;
-                cv::erode(origMasks[i], eroded, trimKernel);
+                bool isPoleFrame = (hasValidGyros && i < (int)usedOrigIdx.size() && usedOrigIdx[i] < (int)gyros.size() &&
+                                    std::abs(gyros[usedOrigIdx[i]].fwd[2]) > 0.90);
+                cv::erode(origMasks[i], eroded, isPoleFrame ? poleTrimKernel : trimKernel);
                 // Yield eye-level middle-ring interior from tilted upper/lower ring frames (|pitch| > 30°)
                 if (hasValidGyros && hasMidRingCore && i < (int)usedOrigIdx.size() && usedOrigIdx[i] < (int)gyros.size() &&
                     std::abs(gyros[usedOrigIdx[i]].fwd[2]) > 0.50) {
@@ -2690,8 +2693,164 @@ bool runGyroStabilizedDetailStitch(
         recon = up + accPyr[l];
     }
     cv::Rect cropRoi(0, 0, dstRoi.width, dstRoi.height);
-    cv::Mat finalF = recon(cropRoi);
+    cv::Mat finalF = recon(cropRoi).clone();
     cv::min(cv::max(finalF, 0.0f), 255.0f, finalF);
+
+    // v15.1.2: True 360° Circular Wrap-Around Seam Heal (±180° x=0 <-> x=W-1 boundary)
+    // Eliminates the hard vertical brightness step and residual vertical parallax jump at ±180°!
+    {
+        const float fullCirclePx = (float)(2.0 * M_PI * composeWarpedScale);
+        const int W = finalF.cols;
+        const int H = finalF.rows;
+        if (W >= 512 && H >= 128 && (float)W >= fullCirclePx * 0.97f) {
+            try {
+                const int kBand = std::min(256, W / 6);
+                cv::Mat w0Ref = accW[0](cropRoi);
+
+                // Step A: Estimate smooth vertical shift dy(y) across the ±180° seam via 1D strip NCC
+                const int kStripW = 16;
+                const int kMaxDy = 16;
+                const int kWinH = 64;
+                cv::Mat grayL(H, kStripW, CV_32F), grayR(H, kStripW, CV_32F);
+                for (int y = 0; y < H; y++) {
+                    const cv::Vec3f *row = finalF.ptr<cv::Vec3f>(y);
+                    float *gL = grayL.ptr<float>(y);
+                    float *gR = grayR.ptr<float>(y);
+                    for (int k = 0; k < kStripW; k++) {
+                        const cv::Vec3f &cL = row[W - kStripW + k];
+                        const cv::Vec3f &cR = row[k];
+                        gL[k] = 0.114f * cL[0] + 0.587f * cL[1] + 0.299f * cL[2];
+                        gR[k] = 0.114f * cR[0] + 0.587f * cR[1] + 0.299f * cR[2];
+                    }
+                }
+                cv::Mat dyProf = cv::Mat::zeros(H, 1, CV_32F);
+                cv::Mat dyW = cv::Mat::zeros(H, 1, CV_32F);
+                for (int cy = kWinH / 2 + kMaxDy; cy < H - kWinH / 2 - kMaxDy; cy += 16) {
+                    if (w0Ref.at<float>(cy, 4) < 1e-4f || w0Ref.at<float>(cy, W - 5) < 1e-4f) continue;
+                    // Check vertical edge energy so we only lock on textured rows (doorways, curtains, walls)
+                    float varL = 0.0f, meanL = 0.0f;
+                    for (int y = cy - kWinH / 2; y < cy + kWinH / 2; y++) meanL += grayL.at<float>(y, kStripW - 1);
+                    meanL /= (float)kWinH;
+                    for (int y = cy - kWinH / 2; y < cy + kWinH / 2; y++) {
+                        float d = grayL.at<float>(y, kStripW - 1) - meanL;
+                        varL += d * d;
+                    }
+                    if (varL / (float)kWinH < 25.0f) continue;
+
+                    int bestDy = 0;
+                    float bestErr = 1e30f;
+                    for (int dy = -kMaxDy; dy <= kMaxDy; dy++) {
+                        float err = 0.0f;
+                        for (int y = cy - kWinH / 2; y < cy + kWinH / 2; y += 2) {
+                            float vL = 0.5f * (grayL.at<float>(y, kStripW - 1) + grayL.at<float>(y, kStripW - 3));
+                            float vR = 0.5f * (grayR.at<float>(y + dy, 0) + grayR.at<float>(y + dy, 2));
+                            err += std::abs(vL - vR);
+                        }
+                        if (err < bestErr) { bestErr = err; bestDy = dy; }
+                    }
+                    for (int y = std::max(0, cy - 8); y < std::min(H, cy + 8); y++) {
+                        dyProf.at<float>(y, 0) = (float)bestDy;
+                        dyW.at<float>(y, 0) = 1.0f;
+                    }
+                }
+                cv::GaussianBlur(dyProf, dyProf, cv::Size(1, 151), 0, 40.0);
+                cv::GaussianBlur(dyW, dyW, cv::Size(1, 151), 0, 40.0);
+                float maxWrapDy = 0.0f;
+                for (int y = 0; y < H; y++) {
+                    float w = dyW.at<float>(y, 0);
+                    float d = (w > 0.15f) ? (dyProf.at<float>(y, 0) / w) : 0.0f;
+                    d = std::max(-(float)kMaxDy, std::min((float)kMaxDy, d));
+                    dyProf.at<float>(y, 0) = d;
+                    maxWrapDy = std::max(maxWrapDy, std::abs(d));
+                }
+                if (maxWrapDy >= 0.75f) {
+                    const int kWarpBand = std::min(160, kBand);
+                    cv::Mat leftSrc = finalF(cv::Rect(0, 0, kWarpBand, H)).clone();
+                    cv::Mat rightSrc = finalF(cv::Rect(W - kWarpBand, 0, kWarpBand, H)).clone();
+                    for (int y = 0; y < H; y++) {
+                        float dy = dyProf.at<float>(y, 0);
+                        if (std::abs(dy) < 0.05f) continue;
+                        cv::Vec3f *dstRow = finalF.ptr<cv::Vec3f>(y);
+                        for (int x = 0; x < kWarpBand; x++) {
+                            float t = 1.0f - (float)x / (float)kWarpBand;
+                            float ramp = t * t * (3.0f - 2.0f * t);
+                            // Right edge (W - 1 - x) shifts by -0.5*dy, left edge (x) shifts by +0.5*dy
+                            float syL = std::max(0.0f, std::min((float)(H - 1), (float)y + 0.5f * dy * ramp));
+                            int y0L = (int)syL, y1L = std::min(H - 1, y0L + 1);
+                            float fL = syL - (float)y0L;
+                            dstRow[x] = leftSrc.at<cv::Vec3f>(y0L, x) * (1.0f - fL) + leftSrc.at<cv::Vec3f>(y1L, x) * fL;
+
+                            int rx = kWarpBand - 1 - x;
+                            float syR = std::max(0.0f, std::min((float)(H - 1), (float)y - 0.5f * dy * ramp));
+                            int y0R = (int)syR, y1R = std::min(H - 1, y0R + 1);
+                            float fR = syR - (float)y0R;
+                            dstRow[W - kWarpBand + rx] = rightSrc.at<cv::Vec3f>(y0R, rx) * (1.0f - fR) + rightSrc.at<cv::Vec3f>(y1R, rx) * fR;
+                        }
+                    }
+                }
+
+                // Step B: Smooth 256px Circular Exposure & Color Equalizer across ±180° (kills vertical brightness line!)
+                cv::Mat deltaRGB = cv::Mat::zeros(H, 1, CV_32FC3);
+                cv::Mat deltaW = cv::Mat::zeros(H, 1, CV_32F);
+                const int kSample = 12;
+                for (int y = 0; y < H; y++) {
+                    const cv::Vec3f *row = finalF.ptr<cv::Vec3f>(y);
+                    const float *wRow = w0Ref.ptr<float>(y);
+                    cv::Vec3f sumL(0, 0, 0), sumR(0, 0, 0);
+                    int cntL = 0, cntR = 0;
+                    for (int k = 0; k < kSample; k++) {
+                        if (wRow[W - 1 - k] > 1e-4f) { sumL += row[W - 1 - k]; cntL++; }
+                        if (wRow[k] > 1e-4f) { sumR += row[k]; cntR++; }
+                    }
+                    if (cntL >= 4 && cntR >= 4) {
+                        cv::Vec3f avgL = sumL * (1.0f / (float)cntL);
+                        cv::Vec3f avgR = sumR * (1.0f / (float)cntR);
+                        // Clamp per-row delta to ±45 (protects against genuine edge objects while erasing exposure steps)
+                        cv::Vec3f diff = avgR - avgL;
+                        for (int c = 0; c < 3; c++) diff[c] = std::max(-45.0f, std::min(45.0f, diff[c]));
+                        deltaRGB.at<cv::Vec3f>(y, 0) = diff;
+                        deltaW.at<float>(y, 0) = 1.0f;
+                    }
+                }
+                cv::GaussianBlur(deltaRGB, deltaRGB, cv::Size(1, 101), 0, 24.0);
+                cv::GaussianBlur(deltaW, deltaW, cv::Size(1, 101), 0, 24.0);
+                float maxDeltaL1 = 0.0f;
+                for (int y = 0; y < H; y++) {
+                    float w = deltaW.at<float>(y, 0);
+                    if (w < 0.1f) continue;
+                    cv::Vec3f d = deltaRGB.at<cv::Vec3f>(y, 0) * (1.0f / w);
+                    maxDeltaL1 = std::max(maxDeltaL1, (std::abs(d[0]) + std::abs(d[1]) + std::abs(d[2])) / 3.0f);
+                    cv::Vec3f *row = finalF.ptr<cv::Vec3f>(y);
+                    for (int x = 0; x < kBand; x++) {
+                        float t = 1.0f - (float)x / (float)kBand;
+                        float s = 0.5f * t * t * (3.0f - 2.0f * t);
+                        for (int c = 0; c < 3; c++) {
+                            // Protect >200 EDR highlights from shifting
+                            float vR = row[x][c];
+                            if (vR < 200.0f) row[x][c] = std::max(0.0f, std::min(255.0f, vR - d[c] * s));
+                            float vL = row[W - 1 - x][c];
+                            if (vL < 200.0f) row[W - 1 - x][c] = std::max(0.0f, std::min(255.0f, vL + d[c] * s));
+                        }
+                    }
+                }
+
+                // Step C: Micro 6px circular cross-feather right on the ±180° pixel seam
+                const int kFeather = 6;
+                for (int y = 0; y < H; y++) {
+                    cv::Vec3f *row = finalF.ptr<cv::Vec3f>(y);
+                    cv::Vec3f seamMid = 0.5f * (row[0] + row[W - 1]);
+                    for (int x = 0; x < kFeather; x++) {
+                        float alpha = 0.5f * (1.0f - (float)x / (float)kFeather);
+                        row[x] = row[x] * (1.0f - alpha) + seamMid * alpha;
+                        row[W - 1 - x] = row[W - 1 - x] * (1.0f - alpha) + seamMid * alpha;
+                    }
+                }
+                diag([NSString stringWithFormat:@"WrapHeal360: band=%dpx maxDy=%.1fpx maxColorJump=%.1f",
+                      kBand, maxWrapDy, maxDeltaL1]);
+            } catch (...) {}
+        }
+    }
+
     finalF.convertTo(outPanoBGR, CV_8U);
 
     cv::Mat resultMask(dstRoi.size(), CV_8U);
