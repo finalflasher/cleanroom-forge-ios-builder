@@ -55,7 +55,7 @@ jobs:
         run: |
           python3 -m venv /tmp/xfeat_venv
           /tmp/xfeat_venv/bin/pip install --upgrade pip
-          /tmp/xfeat_venv/bin/pip install torch==2.4.1 coremltools==8.1 numpy==1.26.4
+          /tmp/xfeat_venv/bin/pip install torch==2.2.2 coremltools==8.1 numpy==1.26.4
           /tmp/xfeat_venv/bin/python3 scripts/export_xfeat_coreml.py Resources
           ls -lh Resources/XFeat.mlpackage
       - name: Generate Xcode Project
