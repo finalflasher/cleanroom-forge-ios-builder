@@ -1,0 +1,586 @@
+import Security
+import Foundation
+import Network
+import AVFoundation
+import UIKit
+import Darwin
+
+@MainActor
+final class CastManager: ObservableObject {
+    static let shared = CastManager()
+
+    @Published var discoveredDevices: [DiscoveredCastDevice] = []
+    @Published var isScanning = false
+    @Published var activeCastDevice: DiscoveredCastDevice? = nil
+    @Published var isAirPlayActive = false
+    @Published var airPlayDeviceName: String = ""
+    @Published var isExternalDisplayConnected = false
+    @Published var castStatusText: String = ""
+    @Published var castIsPlaying = false
+    @Published var castPositionSec: Double = 0
+    @Published var castDurationSec: Double = 0
+    @Published var castVolume: Float = 0.8
+
+    private var bonjourBrowser: NWBrowser?
+    private var castV2Conn: NWConnection?
+    private let netQueue = DispatchQueue(label: "com.finalflasher.kino.cast", qos: .userInitiated)
+    private var castRequestId: Int = 1
+    private var castTransportId: String = ""
+    private var castMediaSessionId: Int = 0
+    private var heartbeatTimer: Timer?
+    private var pollTimer: Timer?
+    private var pendingMediaToLoad: (url: URL, title: String, posterUrl: String, startSec: Double)?
+
+    private init() {
+        refreshAirPlayAndExternalStatus()
+        NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.refreshAirPlayAndExternalStatus() }
+        }
+        NotificationCenter.default.addObserver(
+            forName: UIScreen.didConnectNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.refreshAirPlayAndExternalStatus() }
+        }
+        NotificationCenter.default.addObserver(
+            forName: UIScreen.didDisconnectNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.refreshAirPlayAndExternalStatus() }
+        }
+    }
+
+    var isAnyRemoteCasting: Bool {
+        activeCastDevice != nil || isAirPlayActive || isExternalDisplayConnected
+    }
+
+    var activeDestinationName: String {
+        if let dev = activeCastDevice { return dev.name }
+        if isAirPlayActive && !airPlayDeviceName.isEmpty { return airPlayDeviceName }
+        if isExternalDisplayConnected { return "External Display (HDMI/USB-C)" }
+        return ""
+    }
+
+    func refreshAirPlayAndExternalStatus() {
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+        if let airplay = outputs.first(where: { $0.portType == .airPlay }) {
+            isAirPlayActive = true
+            airPlayDeviceName = airplay.portName
+        } else {
+            isAirPlayActive = false
+            airPlayDeviceName = ""
+        }
+        isExternalDisplayConnected = UIScreen.screens.count > 1
+    }
+
+    // MARK: - Discovery (Chromecast mDNS + DLNA SSDP)
+
+    func startDiscovery() {
+        isScanning = true
+        startChromecastBonjourDiscovery()
+        Task.detached { [weak self] in
+            await self?.runSsdpDiscovery()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) { [weak self] in
+            self?.isScanning = false
+        }
+    }
+
+    func stopDiscovery() {
+        bonjourBrowser?.cancel()
+        bonjourBrowser = nil
+        isScanning = false
+    }
+
+    private func startChromecastBonjourDiscovery() {
+        bonjourBrowser?.cancel()
+        let descriptor = NWBrowser.Descriptor.bonjourWithTXTRecord(type: "_googlecast._tcp", domain: "local.")
+        let params = NWParameters()
+        params.includePeerToPeer = true
+        let browser = NWBrowser(for: descriptor, using: params)
+        browser.browseResultsChangedHandler = { [weak self] results, _ in
+            for result in results {
+                guard case let .service(name, type, domain, _) = result.endpoint else { continue }
+                var friendly = name
+                var model = "Google Cast / Android TV"
+                if case let .bonjour(txt) = result.metadata {
+                    if let fn = txt["fn"], !fn.isEmpty { friendly = fn }
+                    if let md = txt["md"], !md.isEmpty { model = md }
+                }
+                self?.resolveBonjourService(name: name, type: type, domain: domain, friendlyName: friendly, modelName: model)
+            }
+        }
+        browser.start(queue: netQueue)
+        bonjourBrowser = browser
+    }
+
+    private func resolveBonjourService(name: String, type: String, domain: String, friendlyName: String, modelName: String) {
+        let endpoint = NWEndpoint.service(name: name, type: type, domain: domain, interface: nil)
+        let params = NWParameters.tcp
+        let conn = NWConnection(to: endpoint, using: params)
+        conn.stateUpdateHandler = { [weak self] state in
+            if case .ready = state {
+                if let remote = conn.currentPath?.remoteEndpoint,
+                   case let .hostPort(host, port) = remote {
+                    let hostStr = Self.cleanHostString(host)
+                    let portInt = Int(port.rawValue)
+                    let dev = DiscoveredCastDevice(
+                        id: "cc_\(hostStr)_\(portInt)",
+                        name: friendlyName,
+                        host: hostStr,
+                        port: portInt,
+                        kind: .chromecast,
+                        controlURL: nil,
+                        modelName: modelName
+                    )
+                    Task { @MainActor in
+                        self?.upsertDevice(dev)
+                    }
+                }
+                conn.cancel()
+            } else if case .failed = state {
+                conn.cancel()
+            }
+        }
+        conn.start(queue: netQueue)
+    }
+
+    private static func cleanHostString(_ host: NWEndpoint.Host) -> String {
+        let raw = "\(host)"
+        if let pct = raw.firstIndex(of: "%") {
+            return String(raw[..<pct])
+        }
+        return raw
+    }
+
+    private func runSsdpDiscovery() async {
+        let sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+        guard sock >= 0 else { return }
+        defer { close(sock) }
+
+        var tv = timeval(tv_sec: 2, tv_usec: 500_000)
+        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+        var dest = sockaddr_in()
+        dest.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        dest.sin_family = sa_family_t(AF_INET)
+        dest.sin_port = in_port_t(1900).bigEndian
+        inet_pton(AF_INET, "239.255.255.250", &dest.sin_addr)
+
+        let msearch = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: urn:schemas-upnp-org:service:AVTransport:1\r\n\r\n"
+        let reqBytes = Array(msearch.utf8)
+        withUnsafePointer(to: &dest) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                _ = sendto(sock, reqBytes, reqBytes.count, 0, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+
+        var locations = Set<String>()
+        var buf = [UInt8](repeating: 0, count: 4096)
+        let deadline = Date().addingTimeInterval(2.8)
+        while Date() < deadline {
+            let n = recv(sock, &buf, buf.count, 0)
+            if n <= 0 { break }
+            let resp = String(decoding: buf[0..<n], as: UTF8.self)
+            for line in resp.components(separatedBy: "\r\n") {
+                if line.lowercased().hasPrefix("location:") {
+                    let loc = line.dropFirst(9).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if loc.hasPrefix("http") { locations.insert(loc) }
+                }
+            }
+        }
+
+        for loc in locations {
+            if let dev = await fetchDlnaDeviceDescription(location: loc) {
+                await MainActor.run { self.upsertDevice(dev) }
+            }
+        }
+    }
+
+    private func fetchDlnaDeviceDescription(location: String) async -> DiscoveredCastDevice? {
+        guard let url = URL(string: location),
+              let (data, _) = try? await URLSession.shared.data(from: url),
+              let xml = String(data: data, encoding: .utf8) else { return nil }
+
+        let friendly = extractXmlTag("friendlyName", in: xml) ?? (url.host ?? "Smart TV")
+        let model = extractXmlTag("modelName", in: xml) ?? "DLNA Media Renderer"
+
+        // Find AVTransport controlURL
+        var controlPath: String? = nil
+        if let avRange = xml.range(of: "AVTransport:1") {
+            let sub = String(xml[avRange.lowerBound...])
+            controlPath = extractXmlTag("controlURL", in: sub)
+        }
+        guard let controlPath, let ctrlURL = URL(string: controlPath, relativeTo: url)?.absoluteURL else { return nil }
+
+        return DiscoveredCastDevice(
+            id: "dlna_\(ctrlURL.absoluteString)",
+            name: friendly,
+            host: url.host ?? "",
+            port: url.port ?? 80,
+            kind: .dlna,
+            controlURL: ctrlURL,
+            modelName: model
+        )
+    }
+
+    private func extractXmlTag(_ tag: String, in xml: String) -> String? {
+        guard let start = xml.range(of: "<\(tag)>"),
+              let end = xml.range(of: "</\(tag)>", range: start.upperBound..<xml.endIndex) else { return nil }
+        return String(xml[start.upperBound..<end.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func upsertDevice(_ device: DiscoveredCastDevice) {
+        if let idx = discoveredDevices.firstIndex(where: { $0.id == device.id }) {
+            discoveredDevices[idx] = device
+        } else {
+            discoveredDevices.append(device)
+        }
+    }
+
+    // MARK: - Cast Control (Chromecast CastV2 + DLNA SOAP)
+
+    func castMovie(
+        to device: DiscoveredCastDevice,
+        stream: ResolvedStream,
+        movie: MovieItem,
+        startPositionSec: Double
+    ) {
+        disconnectCast()
+        activeCastDevice = device
+        castStatusText = "Connecting to \(device.name)…"
+
+        // Use local LAN proxy so the TV streams seamlessly with all Google Photos headers & Range seeking!
+        let castURL = LocalStreamProxy.shared.start(for: stream) ?? stream.url
+
+        switch device.kind {
+        case .chromecast:
+            pendingMediaToLoad = (castURL, movie.title, movie.displayPosterUrl, startPositionSec)
+            connectChromecast(host: device.host, port: device.port)
+        case .dlna:
+            Task {
+                await castToDlna(device: device, mediaURL: castURL, title: movie.title, startSec: startPositionSec)
+            }
+        case .airplay, .externalDisplay:
+            break
+        }
+    }
+
+    func disconnectCast() {
+        heartbeatTimer?.invalidate()
+        heartbeatTimer = nil
+        pollTimer?.invalidate()
+        pollTimer = nil
+        if let dev = activeCastDevice, dev.kind == .dlna {
+            Task { await sendDlnaAction(device: dev, action: "Stop", body: "<InstanceID>0</InstanceID>") }
+        }
+        castV2Conn?.cancel()
+        castV2Conn = nil
+        castTransportId = ""
+        castMediaSessionId = 0
+        pendingMediaToLoad = nil
+        activeCastDevice = nil
+        castIsPlaying = false
+        castStatusText = ""
+        LocalStreamProxy.shared.stop()
+    }
+
+    func togglePlayPause() {
+        guard let dev = activeCastDevice else { return }
+        if dev.kind == .chromecast {
+            let type = castIsPlaying ? "PAUSE" : "PLAY"
+            sendCastMediaCommand(["type": type, "mediaSessionId": castMediaSessionId, "requestId": nextReqId()])
+            castIsPlaying.toggle()
+        } else if dev.kind == .dlna {
+            let action = castIsPlaying ? "Pause" : "Play"
+            let body = castIsPlaying ? "<InstanceID>0</InstanceID>" : "<InstanceID>0</InstanceID><Speed>1</Speed>"
+            Task { await sendDlnaAction(device: dev, action: action, body: body) }
+            castIsPlaying.toggle()
+        }
+    }
+
+    func seek(to seconds: Double) {
+        guard let dev = activeCastDevice else { return }
+        let clamped = max(0, seconds)
+        castPositionSec = clamped
+        if dev.kind == .chromecast {
+            sendCastMediaCommand(["type": "SEEK", "mediaSessionId": castMediaSessionId, "currentTime": clamped, "requestId": nextReqId()])
+        } else if dev.kind == .dlna {
+            let h = Int(clamped) / 3600
+            let m = (Int(clamped) % 3600) / 60
+            let s = Int(clamped) % 60
+            let target = String(format: "%02d:%02d:%02d", h, m, s)
+            Task {
+                await sendDlnaAction(device: dev, action: "Seek", body: "<InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>\(target)</Target>")
+            }
+        }
+    }
+
+    func setVolume(_ level: Float) {
+        castVolume = min(max(level, 0), 1)
+        guard let dev = activeCastDevice, dev.kind == .chromecast else { return }
+        sendCastJSON(
+            dest: "receiver-0",
+            ns: "urn:x-cast:com.google.cast.receiver",
+            dict: ["type": "SET_VOLUME", "volume": ["level": Double(castVolume)], "requestId": nextReqId()]
+        )
+    }
+
+    // MARK: - Chromecast CastV2 TLS Implementation
+
+    private func connectChromecast(host: String, port: Int) {
+        let tlsOpts = NWProtocolTLS.Options()
+        sec_protocol_options_set_verify_block(tlsOpts.securityProtocolOptions, { _, _, complete in
+            complete(true) // Chromecast uses self-signed local LAN TLS certs
+        }, netQueue)
+        let params = NWParameters(tls: tlsOpts)
+        let conn = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: UInt16(port)) ?? 8009, using: params)
+        castV2Conn = conn
+
+        conn.stateUpdateHandler = { [weak self] state in
+            Task { @MainActor in
+                guard let self else { return }
+                switch state {
+                case .ready:
+                    self.castStatusText = "Launching player on \(self.activeCastDevice?.name ?? "TV")…"
+                    self.sendCastJSON(dest: "receiver-0", ns: "urn:x-cast:com.google.cast.tp.connection", dict: ["type": "CONNECT"])
+                    self.sendCastJSON(dest: "receiver-0", ns: "urn:x-cast:com.google.cast.receiver", dict: ["type": "LAUNCH", "appId": "CC1AD845", "requestId": self.nextReqId()])
+                    self.startCastHeartbeat()
+                    self.receiveCastFrame(on: conn)
+                case .failed(let err):
+                    self.castStatusText = "Cast failed: \(err.localizedDescription)"
+                default:
+                    break
+                }
+            }
+        }
+        conn.start(queue: netQueue)
+    }
+
+    private func startCastHeartbeat() {
+        heartbeatTimer?.invalidate()
+        heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.sendCastJSON(dest: "receiver-0", ns: "urn:x-cast:com.google.cast.tp.heartbeat", dict: ["type": "PING"])
+                if let tid = self?.castTransportId, !tid.isEmpty {
+                    self?.sendCastMediaCommand(["type": "GET_STATUS", "requestId": self?.nextReqId() ?? 1])
+                }
+            }
+        }
+    }
+
+    private func receiveCastFrame(on conn: NWConnection) {
+        conn.receive(minimumIncompleteLength: 4, maximumLength: 4) { [weak self] lenData, _, _, err in
+            guard let self, let lenData, lenData.count == 4, err == nil else { return }
+            let length = lenData.withUnsafeBytes { $0.load(as: UInt32.self).bigEndian }
+            guard length > 0 && length < 2_000_000 else { return }
+            conn.receive(minimumIncompleteLength: Int(length), maximumLength: Int(length)) { payloadData, _, _, err2 in
+                guard let payloadData, err2 == nil else { return }
+                if let parsed = Self.decodeCastMessage(payloadData) {
+                    Task { @MainActor in
+                        self.handleCastMessage(ns: parsed.namespace, jsonText: parsed.payloadUtf8)
+                    }
+                }
+                self.receiveCastFrame(on: conn)
+            }
+        }
+    }
+
+    private func handleCastMessage(ns: String, jsonText: String) {
+        guard let data = jsonText.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let type = json["type"] as? String else { return }
+
+        if type == "PING" {
+            sendCastJSON(dest: "receiver-0", ns: "urn:x-cast:com.google.cast.tp.heartbeat", dict: ["type": "PONG"])
+            return
+        }
+
+        if type == "RECEIVER_STATUS",
+           let status = json["status"] as? [String: Any],
+           let apps = status["applications"] as? [[String: Any]],
+           let app = apps.first(where: { ($0["appId"] as? String) == "CC1AD845" }),
+           let tid = app["transportId"] as? String {
+            if castTransportId != tid {
+                castTransportId = tid
+                sendCastJSON(dest: tid, ns: "urn:x-cast:com.google.cast.tp.connection", dict: ["type": "CONNECT"])
+                if let pending = pendingMediaToLoad {
+                    pendingMediaToLoad = nil
+                    let loadDict: [String: Any] = [
+                        "type": "LOAD",
+                        "requestId": nextReqId(),
+                        "autoplay": true,
+                        "currentTime": pending.startSec,
+                        "media": [
+                            "contentId": pending.url.absoluteString,
+                            "contentType": "video/mp4",
+                            "streamType": "BUFFERED",
+                            "metadata": [
+                                "metadataType": 1,
+                                "title": pending.title,
+                                "images": pending.posterUrl.isEmpty ? [] : [["url": pending.posterUrl]]
+                            ]
+                        ]
+                    ]
+                    sendCastMediaCommand(loadDict)
+                    castStatusText = "Casting to \(activeCastDevice?.name ?? "TV")"
+                    castIsPlaying = true
+                }
+            }
+        }
+
+        if type == "MEDIA_STATUS",
+           let statuses = json["status"] as? [[String: Any]],
+           let st = statuses.first {
+            if let sid = st["mediaSessionId"] as? Int { castMediaSessionId = sid }
+            if let ct = st["currentTime"] as? Double { castPositionSec = ct }
+            if let media = st["media"] as? [String: Any], let dur = media["duration"] as? Double {
+                castDurationSec = dur
+            }
+            if let ps = st["playerState"] as? String {
+                castIsPlaying = (ps == "PLAYING" || ps == "BUFFERING")
+                castStatusText = ps == "BUFFERING" ? "Buffering on \(activeCastDevice?.name ?? "TV")…" : "Casting to \(activeCastDevice?.name ?? "TV")"
+            }
+        }
+    }
+
+    private func sendCastMediaCommand(_ dict: [String: Any]) {
+        guard !castTransportId.isEmpty else { return }
+        sendCastJSON(dest: castTransportId, ns: "urn:x-cast:com.google.cast.media", dict: dict)
+    }
+
+    private func sendCastJSON(dest: String, ns: String, dict: [String: Any]) {
+        guard let conn = castV2Conn,
+              let jsonData = try? JSONSerialization.data(withJSONObject: dict),
+              let jsonStr = String(data: jsonData, encoding: .utf8) else { return }
+        let msg = Self.encodeCastMessage(source: "sender-kino", dest: dest, ns: ns, payloadUtf8: jsonStr)
+        var len = UInt32(msg.count).bigEndian
+        var frame = Data(bytes: &len, count: 4)
+        frame.append(msg)
+        conn.send(content: frame, completion: .contentProcessed { _ in })
+    }
+
+    private func nextReqId() -> Int {
+        castRequestId += 1
+        return castRequestId
+    }
+
+    // Minimal Protobuf encoder/decoder for CastMessage (CastV2)
+    private static func encodeVarint(_ value: UInt64) -> Data {
+        var v = value
+        var out = Data()
+        while v >= 0x80 {
+            out.append(UInt8((v & 0x7F) | 0x80))
+            v >>= 7
+        }
+        out.append(UInt8(v))
+        return out
+    }
+
+    private static func encodeStringField(tag: UInt8, value: String) -> Data {
+        let bytes = Data(value.utf8)
+        var out = Data([tag])
+        out.append(encodeVarint(UInt64(bytes.count)))
+        out.append(bytes)
+        return out
+    }
+
+    private static func encodeCastMessage(source: String, dest: String, ns: String, payloadUtf8: String) -> Data {
+        var d = Data()
+        d.append(contentsOf: [0x08, 0x00]) // protocol_version = 0
+        d.append(encodeStringField(tag: 0x12, value: source))
+        d.append(encodeStringField(tag: 0x1A, value: dest))
+        d.append(encodeStringField(tag: 0x22, value: ns))
+        d.append(contentsOf: [0x28, 0x00]) // payload_type = STRING (0)
+        d.append(encodeStringField(tag: 0x32, value: payloadUtf8))
+        return d
+    }
+
+    private static func decodeCastMessage(_ data: Data) -> (namespace: String, payloadUtf8: String)? {
+        var idx = 0
+        let bytes = [UInt8](data)
+        var ns = ""
+        var payload = ""
+
+        func readVarint() -> UInt64? {
+            var res: UInt64 = 0
+            var shift: UInt64 = 0
+            while idx < bytes.count {
+                let b = bytes[idx]
+                idx += 1
+                res |= UInt64(b & 0x7F) << shift
+                if (b & 0x80) == 0 { return res }
+                shift += 7
+                if shift > 63 { return nil }
+            }
+            return nil
+        }
+
+        while idx < bytes.count {
+            guard let key = readVarint() else { break }
+            let fieldNum = key >> 3
+            let wireType = key & 0x07
+            if wireType == 0 {
+                _ = readVarint()
+            } else if wireType == 2 {
+                guard let len = readVarint(), idx + Int(len) <= bytes.count else { break }
+                let slice = bytes[idx..<(idx + Int(len))]
+                idx += Int(len)
+                if fieldNum == 4 { ns = String(decoding: slice, as: UTF8.self) }
+                else if fieldNum == 6 { payload = String(decoding: slice, as: UTF8.self) }
+            } else {
+                break
+            }
+        }
+        return payload.isEmpty ? nil : (ns, payload)
+    }
+
+    // MARK: - DLNA / UPnP SOAP
+
+    private func castToDlna(device: DiscoveredCastDevice, mediaURL: URL, title: String, startSec: Double) async {
+        let safeUrl = mediaURL.absoluteString
+            .replacingOccurrences(of: "&", with: "&amp;")
+        let safeTitle = title
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+        let didl = "&lt;DIDL-Lite xmlns=&quot;urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/&quot; xmlns:dc=&quot;http://purl.org/dc/elements/1.1/&quot; xmlns:upnp=&quot;urn:schemas-upnp-org:metadata-1-0/upnp/&quot;&gt;&lt;item id=&quot;0&quot; parentID=&quot;-1&quot; restricted=&quot;1&quot;&gt;&lt;dc:title&gt;\(safeTitle)&lt;/dc:title&gt;&lt;upnp:class&gt;object.item.videoItem&lt;/upnp:class&gt;&lt;res protocolInfo=&quot;http-get:*:video/mp4:*&quot;&gt;\(safeUrl)&lt;/res&gt;&lt;/item&gt;&lt;/DIDL-Lite&gt;"
+
+        let setUriBody = "<InstanceID>0</InstanceID><CurrentURI>\(safeUrl)</CurrentURI><CurrentURIMetaData>\(didl)</CurrentURIMetaData>"
+        await sendDlnaAction(device: device, action: "SetAVTransportURI", body: setUriBody)
+        await sendDlnaAction(device: device, action: "Play", body: "<InstanceID>0</InstanceID><Speed>1</Speed>")
+
+        castIsPlaying = true
+        castStatusText = "Casting via DLNA to \(device.name)"
+        if startSec > 5 {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            seek(to: startSec)
+        }
+    }
+
+    private func sendDlnaAction(device: DiscoveredCastDevice, action: String, body: String) async {
+        guard let url = device.controlURL else { return }
+        let soap = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
+          <s:Body>
+            <u:\(action) xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">
+              \(body)
+            </u:\(action)>
+          </s:Body>
+        </s:Envelope>
+        """
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("text/xml; charset=\"utf-8\"", forHTTPHeaderField: "Content-Type")
+        req.setValue("\"urn:schemas-upnp-org:service:AVTransport:1#\(action)\"", forHTTPHeaderField: "SOAPACTION")
+        req.httpBody = Data(soap.utf8)
+        _ = try? await URLSession.shared.data(for: req)
+    }
+}
