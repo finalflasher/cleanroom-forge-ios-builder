@@ -23,7 +23,7 @@ final class CastManager: ObservableObject {
 
     private var bonjourBrowser: NWBrowser?
     private var castV2Conn: NWConnection?
-    private let netQueue = DispatchQueue(label: "com.finalflasher.kino.cast", qos: .userInitiated)
+    private nonisolated let netQueue = DispatchQueue(label: "com.finalflasher.kino.cast", qos: .userInitiated)
     private var castRequestId: Int = 1
     private var castTransportId: String = ""
     private var castMediaSessionId: Int = 0
@@ -120,7 +120,7 @@ final class CastManager: ObservableObject {
         bonjourBrowser = browser
     }
 
-    private func resolveBonjourService(name: String, type: String, domain: String, friendlyName: String, modelName: String) {
+    private nonisolated func resolveBonjourService(name: String, type: String, domain: String, friendlyName: String, modelName: String) {
         let endpoint = NWEndpoint.service(name: name, type: type, domain: domain, interface: nil)
         let params = NWParameters.tcp
         let conn = NWConnection(to: endpoint, using: params)
@@ -151,7 +151,7 @@ final class CastManager: ObservableObject {
         conn.start(queue: netQueue)
     }
 
-    private static func cleanHostString(_ host: NWEndpoint.Host) -> String {
+    private nonisolated static func cleanHostString(_ host: NWEndpoint.Host) -> String {
         let raw = "\(host)"
         if let pct = raw.firstIndex(of: "%") {
             return String(raw[..<pct])
@@ -375,7 +375,7 @@ final class CastManager: ObservableObject {
         }
     }
 
-    private func receiveCastFrame(on conn: NWConnection) {
+    private nonisolated func receiveCastFrame(on conn: NWConnection) {
         conn.receive(minimumIncompleteLength: 4, maximumLength: 4) { [weak self] lenData, _, _, err in
             guard let self, let lenData, lenData.count == 4, err == nil else { return }
             let length = lenData.withUnsafeBytes { $0.load(as: UInt32.self).bigEndian }
@@ -502,7 +502,7 @@ final class CastManager: ObservableObject {
         return d
     }
 
-    private static func decodeCastMessage(_ data: Data) -> (namespace: String, payloadUtf8: String)? {
+    private nonisolated static func decodeCastMessage(_ data: Data) -> (namespace: String, payloadUtf8: String)? {
         var idx = 0
         let bytes = [UInt8](data)
         var ns = ""

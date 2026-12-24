@@ -124,8 +124,10 @@ actor MetadataClient {
 
         // 6. Backup: Apple iTunes (IN then US)
         if let primary = aliases.first {
-            let itunes = await fetchFromItunes(query: primary, year: year, country: "IN")
-                ?? await fetchFromItunes(query: primary, year: year, country: "US")
+            var itunes = await fetchFromItunes(query: primary, year: year, country: "IN")
+            if itunes == nil {
+                itunes = await fetchFromItunes(query: primary, year: year, country: "US")
+            }
             if var hit = itunes, !hit.posterUrl.isEmpty {
                 let ov = wikiInfo?.overview.isEmpty == false ? wikiInfo!.overview : hit.overview
                 hit.overview = ov
