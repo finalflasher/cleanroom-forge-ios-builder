@@ -894,6 +894,27 @@
       "versionDescription": "v1.1.0: Offline Whisper AI (Apple Neural Engine CoreML) for accurate Hindi/Hinglish dialogue capture + Far-Field +23dB Voice Boost (AEC & noise suppression for 2-4m conversations) + Real TMKOC Clips Bulk Auto-Sort & Real Clips Only mode (disables synth sounds).",
       "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/punchline-v1.1.0/Punchline.ipa",
       "size": 2326423
+    },
+    {
+      "name": "Kino",
+      "bundleIdentifier": "com.finalflasher.kino",
+      "developerName": "finalflasher",
+      "subtitle": "Apple TV-Style Cinema & Cast App",
+      "localizedDescription": "Native Apple TV-style cinema app for iPhone & iPad synced with your Kino Google Photos Main Library and isolated 4K Vault. Features zero-key IMDb/Wikipedia posters, AirPlay 2 + Chromecast + DLNA Smart TV + USB-C/HDMI External Display casting, and Lock-Screen / Screen-Off continuous playback.",
+      "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/kino_icon.png?v=1",
+      "tintColor": "#1C1C1E",
+      "category": "entertainment",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "buildVersion": "1",
+          "date": "2026-12-24T20:39:05Z",
+          "localizedDescription": "Kino v1.0.0 (Build 1) \u2014 Apple TV native UI, Kino Main Library + 4K Vault, AirPlay 2 / Chromecast / DLNA / External Display casting, and Lock-Screen / Screen-Off continuous playback.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.0.0/Kino.ipa",
+          "size": 1103774,
+          "minOSVersion": "17.0"
+        }
+      ]
     }
   ],
   "news": [
