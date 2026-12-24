@@ -6,7 +6,7 @@ struct HomeView: View {
     @ObservedObject var playback = PlaybackEngine.shared
     @ObservedObject var castManager = CastManager.shared
 
-    @State private var selectedMovie: MovieItem?
+    @State private var selectedEntry: CatalogEntry?
     @State private var showCastSheet = false
     @State private var heroIndex = 0
 
@@ -14,21 +14,21 @@ struct HomeView: View {
         NavigationStack {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 26) {
-                    if repo.visibleMainMovies.isEmpty {
+                    if repo.groupedMainCatalog.isEmpty {
                         emptyOrLoadingView
                     } else {
                         heroCarousel
                         continueWatchingShelf
                         recentlyAddedShelf
                         ForEach(MovieCategorizer.subCategories, id: \.self) { cat in
-                            let items = repo.movies(forCategory: cat)
+                            let items = repo.entries(forCategory: cat)
                             if !items.isEmpty {
-                                categoryShelf(title: cat, movies: items)
+                                categoryShelf(title: cat, entries: items)
                             }
                         }
                     }
                 }
-                .padding(.bottom, 100)
+                .padding(.bottom, 120)
             }
             .background(Color.black.ignoresSafeArea())
             .ignoresSafeArea(edges: .top)
@@ -39,14 +39,15 @@ struct HomeView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     HStack(spacing: 6) {
                         Image(systemName: "play.tv.fill")
-                            .font(.system(size: 16, weight: .bold))
+                            .font(.system(size: 15, weight: .bold))
                         Text("Kino")
-                            .font(.system(size: 20, weight: .bold))
+                            .font(.system(size: 19, weight: .bold))
                     }
                     .foregroundStyle(.white)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.16), lineWidth: 0.6))
                 }
 
                 ToolbarItem(placement: .topBarTrailing) {
@@ -62,15 +63,21 @@ struct HomeView: View {
                                     .foregroundStyle(.green)
                             }
                         }
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, 11)
                         .padding(.vertical, 6)
                         .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().strokeBorder(.white.opacity(0.16), lineWidth: 0.6))
                     }
                 }
             }
             .toolbarBackground(.hidden, for: .navigationBar)
-            .sheet(item: $selectedMovie) { movie in
-                MovieDetailView(movie: movie)
+            .sheet(item: $selectedEntry) { entry in
+                switch entry {
+                case .movie(let m):
+                    MovieDetailView(movie: m)
+                case .series(let s):
+                    SeriesDetailView(series: s)
+                }
             }
             .sheet(isPresented: $showCastSheet) {
                 CastSheetView()
@@ -78,12 +85,11 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - Apple TV+ Full-Bleed Hero Carousel
-
     private var heroCarousel: some View {
-        let heroes = repo.heroMovies
+        let heroes = repo.heroEntries
         return TabView(selection: $heroIndex) {
-            ForEach(Array(heroes.enumerated()), id: \.element.id) { idx, movie in
+            ForEach(Array(heroes.enumerated()), id: \.element.id) { idx, entry in
+                let movie = entry.representative
                 ZStack(alignment: .bottom) {
                     KinoCachedImage(urlString: movie.displayBackdropUrl)
                         .frame(height: 500)
@@ -103,11 +109,15 @@ struct HomeView: View {
 
                     VStack(spacing: 12) {
                         HStack(spacing: 6) {
-                            Text(movie.category.uppercased())
+                            Text(entry.category.uppercased())
                                 .font(.system(size: 10, weight: .bold))
                                 .tracking(1.0)
                                 .foregroundStyle(.white.opacity(0.85))
-                            if !movie.meta.year.isEmpty {
+                            if case .series(let s) = entry {
+                                Text("• \(s.badgeText)")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.8))
+                            } else if !movie.meta.year.isEmpty {
                                 Text("• \(movie.meta.year)")
                                     .font(.system(size: 11, weight: .semibold))
                                     .foregroundStyle(.white.opacity(0.75))
@@ -122,7 +132,7 @@ struct HomeView: View {
                         }
                         .foregroundStyle(.white)
 
-                        Text(movie.title)
+                        Text(entry.displayTitle)
                             .font(.system(size: 30, weight: .bold))
                             .foregroundStyle(.white)
                             .multilineTextAlignment(.center)
@@ -140,7 +150,11 @@ struct HomeView: View {
 
                         HStack(spacing: 10) {
                             Button {
-                                playback.play(movie: movie)
+                                if case .series(let s) = entry {
+                                    playback.play(movie: s.allEpisodesSorted.first ?? movie)
+                                } else {
+                                    playback.play(movie: movie)
+                                }
                             } label: {
                                 Label("Play", systemImage: "play.fill")
                                     .font(.subheadline.weight(.bold))
@@ -151,15 +165,15 @@ struct HomeView: View {
                             }
 
                             Button {
-                                selectedMovie = movie
+                                selectedEntry = entry
                             } label: {
-                                Label("Details", systemImage: "info.circle")
+                                Label(entry.isSeries ? "Episodes" : "Details", systemImage: entry.isSeries ? "list.bullet" : "info.circle")
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 18)
                                     .frame(height: 44)
                                     .background(.ultraThinMaterial, in: Capsule())
-                                    .overlay(Capsule().strokeBorder(.white.opacity(0.2), lineWidth: 0.6))
+                                    .overlay(Capsule().strokeBorder(.white.opacity(0.22), lineWidth: 0.6))
                             }
                         }
                         .padding(.top, 4)
@@ -172,8 +186,6 @@ struct HomeView: View {
         .tabViewStyle(.page(indexDisplayMode: .automatic))
         .frame(height: 500)
     }
-
-    // MARK: - Shelves
 
     @ViewBuilder
     private var continueWatchingShelf: some View {
@@ -196,8 +208,8 @@ struct HomeView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .contextMenu {
-                                    Button("Movie Details", systemImage: "info.circle") {
-                                        selectedMovie = movie
+                                    Button("Details", systemImage: "info.circle") {
+                                        selectedEntry = .movie(movie)
                                     }
                                     Button("Remove from Up Next", systemImage: "trash", role: .destructive) {
                                         settings.clearProgress(mediaKey: movie.mediaKey)
@@ -213,17 +225,17 @@ struct HomeView: View {
     }
 
     private var recentlyAddedShelf: some View {
-        categoryShelf(title: "Recently Added", movies: Array(repo.visibleMainMovies.prefix(18)))
+        categoryShelf(title: "Recently Added", entries: Array(repo.groupedMainCatalog.prefix(18)))
     }
 
-    private func categoryShelf(title: String, movies: [MovieItem]) -> some View {
+    private func categoryShelf(title: String, entries: [CatalogEntry]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text(title)
                     .font(.title3.bold())
                     .foregroundStyle(.white)
                 Spacer()
-                Text("\(movies.count)")
+                Text("\(entries.count)")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.45))
             }
@@ -231,11 +243,11 @@ struct HomeView: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 12) {
-                    ForEach(movies.prefix(20)) { movie in
+                    ForEach(entries.prefix(20)) { entry in
                         Button {
-                            selectedMovie = movie
+                            selectedEntry = entry
                         } label: {
-                            PosterCardView(movie: movie)
+                            CatalogCardView(entry: entry)
                         }
                         .buttonStyle(.plain)
                     }

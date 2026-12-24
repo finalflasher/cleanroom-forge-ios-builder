@@ -42,6 +42,19 @@ final class KinoRepository: ObservableObject {
         visibleMainMovies + visibleVaultMovies
     }
 
+    // Grouped Catalog (Clubs Series -> Seasons -> Episodes!)
+    var groupedMainCatalog: [CatalogEntry] {
+        SeriesGrouper.groupCatalog(visibleMainMovies)
+    }
+
+    var groupedVaultCatalog: [CatalogEntry] {
+        SeriesGrouper.groupCatalog(visibleVaultMovies)
+    }
+
+    var groupedAllCatalog: [CatalogEntry] {
+        SeriesGrouper.groupCatalog(allVisibleMovies)
+    }
+
     var continueWatchingMovies: [MovieItem] {
         let progress = KinoSettings.shared.progressMap
         let active = allVisibleMovies.filter { m in
@@ -53,18 +66,29 @@ final class KinoRepository: ObservableObject {
         }
     }
 
-    var heroMovies: [MovieItem] {
-        let withPosters = visibleMainMovies.filter { !$0.meta.posterUrl.isEmpty }
-        let source = withPosters.count >= 5 ? withPosters : visibleMainMovies
+    var heroEntries: [CatalogEntry] {
+        let all = groupedMainCatalog
+        let withPosters = all.filter { !$0.representative.meta.posterUrl.isEmpty }
+        let source = withPosters.count >= 5 ? withPosters : all
         return Array(source.prefix(7))
     }
 
-    func movies(forCategory category: String) -> [MovieItem] {
-        if category == MovieCategorizer.catAll { return visibleMainMovies }
+    func entries(forCategory category: String) -> [CatalogEntry] {
+        if category == MovieCategorizer.catAll { return groupedMainCatalog }
         if category == MovieCategorizer.catWatchlist {
-            return allVisibleMovies.filter { KinoSettings.shared.isInWatchlist($0.mediaKey) }
+            return groupedAllCatalog.filter { entry in
+                switch entry {
+                case .movie(let m):
+                    return KinoSettings.shared.isInWatchlist(m.mediaKey)
+                case .series(let s):
+                    return s.allEpisodesSorted.contains(where: { KinoSettings.shared.isInWatchlist($0.mediaKey) })
+                }
+            }
         }
-        return visibleMainMovies.filter { $0.category == category }
+        if category == MovieCategorizer.catWebSeries {
+            return groupedMainCatalog.filter { $0.isSeries }
+        }
+        return groupedMainCatalog.filter { !$0.isSeries && $0.category == category }
     }
 
     func refreshAll(force: Bool = false) async {
@@ -94,7 +118,6 @@ final class KinoRepository: ObservableObject {
             statusMessage = "Loaded \(merged.count) titles"
             isLoadingMain = false
 
-            // Resolve filenames & online posters progressively in background
             Task {
                 let missingNames = merged.filter { $0.rawFilename == nil || $0.title.hasPrefix("Movie #") }
                 if !missingNames.isEmpty {
@@ -167,6 +190,9 @@ final class KinoRepository: ObservableObject {
                                 merged[idx].title = MovieTitleFormatter.formatDisplayTitle(info.rawFilename)
                                 if info.sizeBytes > 0 { merged[idx].fileSizeBytes = info.sizeBytes }
                                 if let dl = info.downloadUrl { merged[idx].cachedDownloadUrl = dl }
+                                let se = MovieTitleFormatter.parseSeasonEpisode(info.rawFilename)
+                                merged[idx].seasonNum = se.0
+                                merged[idx].episodeNum = se.1
                             }
                         }
                         merged = applyCachedMeta(to: merged, existing: vault4KMovies)
@@ -203,8 +229,6 @@ final class KinoRepository: ObservableObject {
         vault4KMovies = []
         await refreshAll(force: true)
     }
-
-    // MARK: - Background Metadata Enrichment
 
     private func startBackgroundMetadataEnrichment() {
         enrichTask?.cancel()
@@ -270,8 +294,6 @@ final class KinoRepository: ObservableObject {
             return copy
         }
     }
-
-    // MARK: - Disk Persistence
 
     private func loadCachesFromDisk() {
         if let data = try? Data(contentsOf: metaCacheURL),

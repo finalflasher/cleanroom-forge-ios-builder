@@ -3,7 +3,6 @@ import SwiftUI
 @main
 struct KinoApp: App {
     init() {
-        // Initialize audio session & external display observers immediately on launch
         _ = PlaybackEngine.shared
         _ = CastManager.shared
     }
@@ -11,6 +10,11 @@ struct KinoApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .onOpenURL { url in
+                    if url.scheme == "kino", url.host == "player", PlaybackEngine.shared.currentMovie != nil {
+                        PlaybackEngine.shared.isPresented = true
+                    }
+                }
         }
     }
 }

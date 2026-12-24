@@ -2,8 +2,7 @@ import SwiftUI
 
 struct Vault4KView: View {
     @ObservedObject var repo = KinoRepository.shared
-    @ObservedObject var playback = PlaybackEngine.shared
-    @State private var selectedMovie: MovieItem?
+    @State private var selectedEntry: CatalogEntry?
 
     private let columns = [
         GridItem(.adaptive(minimum: 112, maximum: 150), spacing: 14)
@@ -13,10 +12,9 @@ struct Vault4KView: View {
         NavigationStack {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 20) {
-                    // 4K Vault Banner
                     ZStack(alignment: .bottomLeading) {
                         LinearGradient(
-                            colors: [Color(red: 0.14, green: 0.16, blue: 0.22), Color.black],
+                            colors: [Color(red: 0.14, green: 0.16, blue: 0.24), Color.black],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
@@ -48,7 +46,7 @@ struct Vault4KView: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
 
-                    if repo.isLoadingVault && repo.visibleVaultMovies.isEmpty {
+                    if repo.isLoadingVault && repo.groupedVaultCatalog.isEmpty {
                         VStack(spacing: 12) {
                             ProgressView().tint(.white)
                             Text("Syncing 4K Vault…")
@@ -57,7 +55,7 @@ struct Vault4KView: View {
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.top, 80)
-                    } else if repo.visibleVaultMovies.isEmpty {
+                    } else if repo.groupedVaultCatalog.isEmpty {
                         VStack(spacing: 12) {
                             Image(systemName: "4k.tv")
                                 .font(.largeTitle)
@@ -75,11 +73,11 @@ struct Vault4KView: View {
                         .padding(.top, 80)
                     } else {
                         LazyVGrid(columns: columns, spacing: 18) {
-                            ForEach(repo.visibleVaultMovies) { movie in
+                            ForEach(repo.groupedVaultCatalog) { entry in
                                 Button {
-                                    selectedMovie = movie
+                                    selectedEntry = entry
                                 } label: {
-                                    PosterCardView(movie: movie, width: 114)
+                                    CatalogCardView(entry: entry, width: 114)
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -87,15 +85,20 @@ struct Vault4KView: View {
                         .padding(.horizontal, 16)
                     }
                 }
-                .padding(.bottom, 100)
+                .padding(.bottom, 120)
             }
             .background(Color.black.ignoresSafeArea())
             .navigationTitle("4K Vault")
             .refreshable {
                 await repo.refreshVault4K(force: true)
             }
-            .sheet(item: $selectedMovie) { movie in
-                MovieDetailView(movie: movie)
+            .sheet(item: $selectedEntry) { entry in
+                switch entry {
+                case .movie(let m):
+                    MovieDetailView(movie: m)
+                case .series(let s):
+                    SeriesDetailView(series: s)
+                }
             }
         }
     }

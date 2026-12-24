@@ -60,51 +60,75 @@ struct KinoCachedImage: View {
     }
 }
 
-struct PosterCardView: View {
-    let movie: MovieItem
+struct CatalogCardView: View {
+    let entry: CatalogEntry
     var width: CGFloat = 126
     var showTitle: Bool = true
 
     private var height: CGFloat { width * 1.48 }
+    private var movie: MovieItem { entry.representative }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             ZStack(alignment: .topTrailing) {
+                // Subtle stacked-edge depth for grouped Series cards
+                if case .series = entry {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(.white.opacity(0.14))
+                        .frame(width: width - 12, height: height)
+                        .offset(y: -5)
+                }
+
                 KinoCachedImage(urlString: movie.displayPosterUrl)
                     .frame(width: width, height: height)
                     .clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(.white.opacity(0.14), lineWidth: 0.6)
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .strokeBorder(.white.opacity(0.16), lineWidth: 0.6)
                     )
                     .shadow(color: .black.opacity(0.45), radius: 8, y: 5)
 
-                if movie.is4K {
-                    Text("4K")
-                        .font(.system(size: 9, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2.5)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().strokeBorder(.white.opacity(0.28), lineWidth: 0.5))
-                        .padding(6)
+                VStack(alignment: .trailing, spacing: 4) {
+                    if case .series(let group) = entry {
+                        Text(group.shortBadgeText)
+                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 3)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .overlay(Capsule().strokeBorder(.white.opacity(0.32), lineWidth: 0.5))
+                    } else if movie.is4K {
+                        Text("4K")
+                            .font(.system(size: 9, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2.5)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .overlay(Capsule().strokeBorder(.white.opacity(0.28), lineWidth: 0.5))
+                    }
                 }
+                .padding(6)
             }
+            .padding(.top, entry.isSeries ? 5 : 0)
 
             if showTitle {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(movie.title)
+                    Text(entry.displayTitle)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                     HStack(spacing: 4) {
-                        if !movie.meta.year.isEmpty {
-                            Text(movie.meta.year)
-                        }
-                        if !movie.formattedDuration.isEmpty {
-                            if !movie.meta.year.isEmpty { Text("•") }
-                            Text(movie.formattedDuration)
+                        if case .series(let group) = entry {
+                            Text(group.badgeText)
+                        } else {
+                            if !movie.meta.year.isEmpty {
+                                Text(movie.meta.year)
+                            }
+                            if !movie.formattedDuration.isEmpty {
+                                if !movie.meta.year.isEmpty { Text("•") }
+                                Text(movie.formattedDuration)
+                            }
                         }
                     }
                     .font(.system(size: 11))
@@ -114,6 +138,16 @@ struct PosterCardView: View {
                 .frame(width: width, alignment: .leading)
             }
         }
+    }
+}
+
+struct PosterCardView: View {
+    let movie: MovieItem
+    var width: CGFloat = 126
+    var showTitle: Bool = true
+
+    var body: some View {
+        CatalogCardView(entry: .movie(movie), width: width, showTitle: showTitle)
     }
 }
 

@@ -34,8 +34,6 @@ final class PlaybackEngine: NSObject, ObservableObject {
     private var pipController: AVPictureInPictureController?
     private var artworkImage: UIImage?
 
-    // Silent keep-alive audio engine used ONLY while casting to Chromecast/DLNA so iOS never suspends
-    // the local HTTP proxy or CastV2 TCP socket when the user locks their iPhone or turns off the screen.
     private var keepAliveEngine: AVAudioEngine?
     private var keepAliveNode: AVAudioPlayerNode?
 
@@ -66,6 +64,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
                 self.isPlaying = (p.timeControlStatus == .playing)
                 self.isBuffering = (p.timeControlStatus == .waitingToPlayAtSpecifiedRate)
                 self.updateNowPlayingInfo()
+                self.syncLiveActivity(force: true)
             }
         }
 
@@ -74,6 +73,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
                 guard let self else { return }
                 self.isExternalDisplayActive = p.isExternalPlaybackActive || (self.externalWindow != nil)
                 CastManager.shared.refreshAirPlayAndExternalStatus()
+                self.syncLiveActivity(force: true)
             }
         }
 
@@ -98,6 +98,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
                     KinoSettings.shared.saveProgress(mediaKey: movie.mediaKey, positionSec: self.currentTime, durationSec: self.duration)
                 }
                 self.updateNowPlayingInfo()
+                self.syncLiveActivity(force: false)
             }
         }
     }
@@ -110,7 +111,6 @@ final class PlaybackEngine: NSObject, ObservableObject {
         artworkImage = nil
         configureAudioSession()
 
-        // Load poster artwork asynchronously for Lock Screen Now Playing
         if let url = URL(string: movie.displayPosterUrl) {
             Task.detached { [weak self] in
                 if let (data, _) = try? await URLSession.shared.data(from: url),
@@ -131,16 +131,17 @@ final class PlaybackEngine: NSObject, ObservableObject {
 
                 let resumeSec = KinoSettings.shared.progressMap[movie.mediaKey].flatMap { $0.isFinished ? nil : $0.positionSec } ?? 0
 
-                // If user is already casting to a Chromecast/DLNA TV, hand off directly to that TV!
                 if let castDev = CastManager.shared.activeCastDevice {
                     self.player.pause()
                     self.startBackgroundCastKeepAlive()
                     CastManager.shared.castMovie(to: castDev, stream: stream, movie: movie, startPositionSec: resumeSec)
                     self.updateNowPlayingInfo()
+                    self.startLiveActivity(for: movie, stream: stream)
                     return
                 }
 
                 self.startAVPlayer(stream: stream, resumeSec: resumeSec)
+                self.startLiveActivity(for: movie, stream: stream)
             } catch {
                 self.isResolving = false
                 self.errorMessage = error.localizedDescription
@@ -166,6 +167,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
                     self.player.rate = self.playbackRate
                     self.attachExternalDisplayIfConnected()
                     self.updateNowPlayingInfo()
+                    self.syncLiveActivity(force: true)
                 }
             }
         }
@@ -183,6 +185,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
         startBackgroundCastKeepAlive()
         CastManager.shared.castMovie(to: device, stream: stream, movie: movie, startPositionSec: pos)
         updateNowPlayingInfo()
+        syncLiveActivity(force: true)
     }
 
     func stopCastingAndResumeLocal() {
@@ -192,6 +195,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
         if let stream = currentStream {
             startAVPlayer(stream: stream, resumeSec: pos)
         }
+        syncLiveActivity(force: true)
     }
 
     func togglePlayPause() {
@@ -199,6 +203,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
             CastManager.shared.togglePlayPause()
             isPlaying = CastManager.shared.castIsPlaying
             updateNowPlayingInfo()
+            syncLiveActivity(force: true)
             return
         }
         if player.timeControlStatus == .playing {
@@ -207,6 +212,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
             player.rate = playbackRate
         }
         updateNowPlayingInfo()
+        syncLiveActivity(force: true)
     }
 
     func seek(by deltaSeconds: Double) {
@@ -219,11 +225,13 @@ final class PlaybackEngine: NSObject, ObservableObject {
         if CastManager.shared.activeCastDevice != nil {
             CastManager.shared.seek(to: clamped)
             updateNowPlayingInfo()
+            syncLiveActivity(force: true)
             return
         }
         let target = CMTime(seconds: clamped, preferredTimescale: 600)
         player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
         updateNowPlayingInfo()
+        syncLiveActivity(force: true)
     }
 
     func setRate(_ rate: Float) {
@@ -242,8 +250,44 @@ final class PlaybackEngine: NSObject, ObservableObject {
         detachExternalDisplayWindow()
         if CastManager.shared.activeCastDevice == nil {
             stopBackgroundCastKeepAlive()
+            LiveActivityManager.shared.end()
         }
         isPresented = false
+    }
+
+    // MARK: - Live Activity Sync
+
+    private func startLiveActivity(for movie: MovieItem, stream: ResolvedStream) {
+        let se = SeriesGrouper.effectiveSeasonEpisode(for: movie)
+        let sub = (se.season > 0 && se.episode > 0)
+            ? String(format: "S%02d · E%02d", se.season, se.episode)
+            : (movie.meta.year.isEmpty ? movie.category : "\(movie.category) · \(movie.meta.year)")
+        let qShort = movie.is4K ? "4K" : (stream.qualityLabel.contains("720") ? "720p" : "1080p")
+        LiveActivityManager.shared.start(
+            mediaKey: movie.mediaKey,
+            title: movie.title,
+            subtitle: sub,
+            qualityLabel: qShort,
+            destinationName: CastManager.shared.activeDestinationName,
+            isCasting: CastManager.shared.isAnyRemoteCasting || isExternalDisplayActive,
+            isPlaying: true,
+            currentTime: currentTime,
+            duration: duration
+        )
+    }
+
+    private func syncLiveActivity(force: Bool) {
+        guard let movie = currentMovie else { return }
+        let qShort = movie.is4K ? "4K" : ((currentStream?.qualityLabel.contains("720") == true) ? "720p" : "1080p")
+        LiveActivityManager.shared.update(
+            isPlaying: isPlaying,
+            isCasting: CastManager.shared.isAnyRemoteCasting || isExternalDisplayActive,
+            currentTime: currentTime,
+            duration: duration,
+            destinationName: CastManager.shared.activeDestinationName,
+            qualityLabel: qShort,
+            force: force
+        )
     }
 
     // MARK: - Phone AVPlayerLayer & PiP Attachment
@@ -288,7 +332,6 @@ final class PlaybackEngine: NSObject, ObservableObject {
             return
         }
 
-        // Attach to connected non-interactive external display scene if available
         let externalScene = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .first(where: { $0.session.role == .windowExternalDisplayNonInteractive })
@@ -363,12 +406,6 @@ final class PlaybackEngine: NSObject, ObservableObject {
     }
 
     private func handleEnteredBackground() {
-        // CRITICAL iOS LOCK-SCREEN FIX:
-        // When screen locks / app backgrounds, detaching ONLY the phone screen's AVPlayerLayer
-        // prevents iOS from auto-pausing AVPlayer! Meanwhile:
-        // - AirPlay 2 continues uninterrupted on TV
-        // - External HDMI/USB-C display keeps its own externalPlayerLayer attached & playing
-        // - Chromecast/DLNA stays alive via silent AVAudioEngine keep-alive
         guard KinoSettings.shared.lockScreenCastKeepAlive || player.isExternalPlaybackActive || externalWindow != nil || CastManager.shared.activeCastDevice != nil else {
             return
         }
@@ -383,6 +420,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
                 }
             }
         }
+        syncLiveActivity(force: true)
     }
 
     private func handleWillEnterForeground() {
@@ -391,6 +429,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
         }
         attachExternalDisplayIfConnected()
         CastManager.shared.refreshAirPlayAndExternalStatus()
+        syncLiveActivity(force: true)
     }
 
     private func startBackgroundCastKeepAlive() {
@@ -411,9 +450,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
             node.play()
             keepAliveEngine = engine
             keepAliveNode = node
-        } catch {
-            // Best effort
-        }
+        } catch {}
     }
 
     private func stopBackgroundCastKeepAlive() {

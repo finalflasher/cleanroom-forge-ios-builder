@@ -4,33 +4,33 @@ struct LibraryView: View {
     @ObservedObject var repo = KinoRepository.shared
     @State private var selectedCategory = MovieCategorizer.catAll
     @State private var sortMode: LibrarySortMode = .recent
-    @State private var selectedMovie: MovieItem?
+    @State private var selectedEntry: CatalogEntry?
 
     private let categories = [
         MovieCategorizer.catAll,
-        MovieCategorizer.catWatchlist,
+        MovieCategorizer.catWebSeries,
         MovieCategorizer.catBollywood,
         MovieCategorizer.catHollywood,
-        MovieCategorizer.catWebSeries,
         MovieCategorizer.catSouth,
-        MovieCategorizer.catAnimation
+        MovieCategorizer.catAnimation,
+        MovieCategorizer.catWatchlist
     ]
 
     private let columns = [
         GridItem(.adaptive(minimum: 110, maximum: 150), spacing: 14)
     ]
 
-    private var filteredMovies: [MovieItem] {
-        let base = repo.movies(forCategory: selectedCategory)
+    private var filteredEntries: [CatalogEntry] {
+        let base = repo.entries(forCategory: selectedCategory)
         switch sortMode {
         case .recent:
             return base
         case .az:
-            return base.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+            return base.sorted { $0.displayTitle.localizedCaseInsensitiveCompare($1.displayTitle) == .orderedAscending }
         case .year:
-            return base.sorted { ($0.meta.year) > ($1.meta.year) }
+            return base.sorted { $0.representative.meta.year > $1.representative.meta.year }
         case .duration:
-            return base.sorted { $0.durationMs > $1.durationMs }
+            return base.sorted { $0.representative.durationMs > $1.representative.durationMs }
         }
     }
 
@@ -38,7 +38,6 @@ struct LibraryView: View {
         NavigationStack {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
-                    // Apple Liquid Glass Category Filter Pills
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(categories, id: \.self) { cat in
@@ -67,7 +66,7 @@ struct LibraryView: View {
                         .padding(.top, 4)
                     }
 
-                    if filteredMovies.isEmpty {
+                    if filteredEntries.isEmpty {
                         VStack(spacing: 10) {
                             Image(systemName: "film.stack")
                                 .font(.largeTitle)
@@ -79,11 +78,11 @@ struct LibraryView: View {
                         .padding(.top, 100)
                     } else {
                         LazyVGrid(columns: columns, spacing: 18) {
-                            ForEach(filteredMovies) { movie in
+                            ForEach(filteredEntries) { entry in
                                 Button {
-                                    selectedMovie = movie
+                                    selectedEntry = entry
                                 } label: {
-                                    PosterCardView(movie: movie, width: 112)
+                                    CatalogCardView(entry: entry, width: 112)
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -91,7 +90,7 @@ struct LibraryView: View {
                         .padding(.horizontal, 16)
                     }
                 }
-                .padding(.bottom, 100)
+                .padding(.bottom, 120)
             }
             .background(Color.black.ignoresSafeArea())
             .navigationTitle("Library")
@@ -112,8 +111,13 @@ struct LibraryView: View {
             .refreshable {
                 await repo.refreshMainLibrary(force: true)
             }
-            .sheet(item: $selectedMovie) { movie in
-                MovieDetailView(movie: movie)
+            .sheet(item: $selectedEntry) { entry in
+                switch entry {
+                case .movie(let m):
+                    MovieDetailView(movie: m)
+                case .series(let s):
+                    SeriesDetailView(series: s)
+                }
             }
         }
     }
