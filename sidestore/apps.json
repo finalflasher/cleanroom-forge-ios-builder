@@ -904,13 +904,22 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/kino_icon.png?v=2",
       "tintColor": "#1C1C1E",
       "category": "entertainment",
-      "version": "1.0.0",
-      "versionDate": "2026-12-24T20:44:46Z",
-      "versionDescription": "Kino v1.0.0 (Build 1) \u2014 Apple TV native UI, Kino Main Library + 4K Vault, AirPlay 2 / Chromecast / DLNA / External Display casting, and Lock-Screen / Screen-Off continuous playback.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.0.0/Kino.ipa",
-      "size": 1103774,
+      "version": "1.1.0",
+      "versionDate": "2026-12-24T21:05:11Z",
+      "versionDescription": "Kino v1.1.0 (Build 2) \u2014 Floating Apple Liquid Glass Tab Bar & redesigned Settings (colorful iOS icons + crisp green toggles), nested Series -> Seasons -> Episodes grouping, and Dynamic Island + Lock Screen Liquid Glass Live Activity player.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.1.0/Kino.ipa",
+      "size": 1336285,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.1.0",
+          "buildVersion": "2",
+          "date": "2026-12-24T21:05:11Z",
+          "localizedDescription": "Kino v1.1.0 (Build 2) \u2014 Floating Apple Liquid Glass Tab Bar & redesigned Settings (colorful iOS icons + crisp green toggles), nested Series -> Seasons -> Episodes grouping, and Dynamic Island + Lock Screen Liquid Glass Live Activity player.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.1.0/Kino.ipa",
+          "size": 1336285,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "1.0.0",
           "buildVersion": "1",
