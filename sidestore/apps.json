@@ -901,20 +901,32 @@
       "developerName": "finalflasher",
       "subtitle": "Apple TV-Style Cinema & Cast App",
       "localizedDescription": "Native Apple TV-style cinema app for iPhone & iPad synced with your Kino Google Photos Main Library and isolated 4K Vault. Features zero-key IMDb/Wikipedia posters, AirPlay 2 + Chromecast + DLNA Smart TV + USB-C/HDMI External Display casting, and Lock-Screen / Screen-Off continuous playback.",
-      "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/kino_icon.png?v=1",
+      "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/kino_icon.png?v=2",
       "tintColor": "#1C1C1E",
       "category": "entertainment",
+      "version": "1.0.0",
+      "versionDate": "2026-12-24T20:44:46Z",
+      "versionDescription": "Kino v1.0.0 (Build 1) \u2014 Apple TV native UI, Kino Main Library + 4K Vault, AirPlay 2 / Chromecast / DLNA / External Display casting, and Lock-Screen / Screen-Off continuous playback.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.0.0/Kino.ipa",
+      "size": 1103774,
+      "minOSVersion": "17.0",
       "versions": [
         {
           "version": "1.0.0",
           "buildVersion": "1",
-          "date": "2026-12-24T20:39:05Z",
+          "date": "2026-12-24T20:44:46Z",
           "localizedDescription": "Kino v1.0.0 (Build 1) \u2014 Apple TV native UI, Kino Main Library + 4K Vault, AirPlay 2 / Chromecast / DLNA / External Display casting, and Lock-Screen / Screen-Off continuous playback.",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.0.0/Kino.ipa",
           "size": 1103774,
           "minOSVersion": "17.0"
         }
-      ]
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSLocalNetworkUsageDescription": "Kino searches your local Wi-Fi network to discover AirPlay, Chromecast, and DLNA Smart TVs so you can cast movies to your TV or external display."
+        }
+      }
     }
   ],
   "news": [
