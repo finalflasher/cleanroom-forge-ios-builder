@@ -473,7 +473,7 @@ final class AppSettings: ObservableObject {
     @AppStorage("spherehdr_stitch_engine") var engineRaw: String = StitchingEngine.huginLibpano.rawValue {
         willSet { objectWillChange.send() }
     }
-    @AppStorage("spherehdr_debug_multi_engine_compare") var debugMultiEngineCompare: Bool = true {
+    @AppStorage("spherehdr_debug_multi_engine_compare") var debugMultiEngineCompare: Bool = false {
         willSet { objectWillChange.send() }
     }
     @AppStorage("spherehdr_target_density") var targetDensityRaw: String = SphereTargetDensity.standard.rawValue {

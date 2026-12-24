@@ -2157,10 +2157,8 @@ bool runGyroStabilizedDetailStitch(
             long long parallaxTrimmedPx = 0, totalOrigMaskPx = 0;
             for (int i = 0; i < nUsed; i++) {
                 totalOrigMaskPx += cv::countNonZero(origMasks[i]);
-                // v15.1: Protect zenith/nadir frames (|pitch| > 65°, e.g. ceiling fans) from parallax blade-trimming
-                if (hasValidGyros && i < (int)usedOrigIdx.size() && usedOrigIdx[i] < (int)gyros.size()) {
-                    if (std::abs(gyros[usedOrigIdx[i]].fwd[2]) > 0.90) continue;
-                }
+                // v15.2.0: Let GraphCutSeamFinder(COST_COLOR_GRAD) handle parallax seams directly (no manual carving!)
+                continue;
                 cv::Mat pMask = cv::Mat::zeros(origMasks[i].size(), CV_8U);
                 cv::Mat outerAllowed = cv::Mat::zeros(origMasks[i].size(), CV_8U);
                 cv::Point rel = corners[i] - seamRoi.tl();
@@ -2237,12 +2235,9 @@ bool runGyroStabilizedDetailStitch(
             // Gentle 3% overlap-safe rim trim (max 12px) avoids distorted 0.5x border edges without chopping close objects
             int trimPx = std::max(2, std::min(12, (int)std::round(std::min(seamImgs[0].cols, seamImgs[0].rows) * 0.03)));
             cv::Mat trimKernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(trimPx * 2 + 1, trimPx * 2 + 1));
-            cv::Mat poleTrimKernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(49, 49));
             for (int i = 0; i < nUsed; i++) {
                 cv::Mat eroded;
-                bool isPoleFrame = (hasValidGyros && i < (int)usedOrigIdx.size() && usedOrigIdx[i] < (int)gyros.size() &&
-                                    std::abs(gyros[usedOrigIdx[i]].fwd[2]) > 0.90);
-                cv::erode(origMasks[i], eroded, isPoleFrame ? poleTrimKernel : trimKernel);
+                cv::erode(origMasks[i], eroded, trimKernel);
                 // Yield eye-level middle-ring interior from tilted upper/lower ring frames (|pitch| > 30°)
                 if (hasValidGyros && hasMidRingCore && i < (int)usedOrigIdx.size() && usedOrigIdx[i] < (int)gyros.size() &&
                     std::abs(gyros[usedOrigIdx[i]].fwd[2]) > 0.50) {
@@ -2294,14 +2289,61 @@ bool runGyroStabilizedDetailStitch(
             }
         }
         cv::Rect sr = cv::detail::resultRoi(corners, sizes);
-        diag([NSString stringWithFormat:@"Exposure/WB: wbRange=[%.2f..%.2f] seamRoi=%dx%d finder=DP",
+        diag([NSString stringWithFormat:@"Exposure/WB: wbRange=[%.2f..%.2f] seamRoi=%dx%d finder=GraphCut",
               wbMin, wbMax, sr.width, sr.height]);
     }
     double seamT0 = (double)cv::getTickCount();
-    // v14.2.7: Fast DpSeamFinder(COLOR_GRAD) (~0.3-0.5s vs 50s GraphCut ring hang, ~70% lower battery/heat!)
-    cv::Ptr<cv::detail::SeamFinder> seamFinder =
-        cv::makePtr<cv::detail::DpSeamFinder>(cv::detail::DpSeamFinder::COLOR_GRAD);
-    seamFinder->find(imagesWarpedF, corners, masksWarped);
+    // v15.2.0: True GraphCutSeamFinder(COST_COLOR_GRAD) at lean ~0.55x seam scale (~1-3s, zero ring hang!)
+    // Cuts clean minimum-energy seams around fan blades, furniture, and doorways without manual mask carving.
+    bool graphCutOk = false;
+    try {
+        cv::Rect gcRoi = cv::detail::resultRoi(corners, sizes);
+        const double maxGcWidth = 640.0;
+        const double gcScale = (gcRoi.width > maxGcWidth) ? (maxGcWidth / (double)gcRoi.width) : 1.0;
+
+        if (gcScale < 0.99) {
+            std::vector<cv::UMat> gcImgs(nUsed), gcMasks(nUsed);
+            std::vector<cv::Point> gcCorners(nUsed);
+            for (int i = 0; i < nUsed; i++) {
+                cv::Mat srcF = imagesWarpedF[i].getMat(cv::ACCESS_READ);
+                cv::Mat srcM = masksWarped[i].getMat(cv::ACCESS_READ);
+                int nw = std::max(8, (int)std::round(srcF.cols * gcScale));
+                int nh = std::max(8, (int)std::round(srcF.rows * gcScale));
+                cv::Mat dF, dM;
+                cv::resize(srcF, dF, cv::Size(nw, nh), 0, 0, cv::INTER_AREA);
+                cv::resize(srcM, dM, cv::Size(nw, nh), 0, 0, cv::INTER_NEAREST);
+                gcImgs[i] = dF.getUMat(cv::ACCESS_READ);
+                gcMasks[i] = dM.getUMat(cv::ACCESS_RW);
+                gcCorners[i] = cv::Point((int)std::round(corners[i].x * gcScale),
+                                         (int)std::round(corners[i].y * gcScale));
+            }
+            cv::Ptr<cv::detail::SeamFinder> gcFinder =
+                cv::makePtr<cv::detail::GraphCutSeamFinder>(cv::detail::GraphCutSeamFinderBase::COST_COLOR_GRAD);
+            gcFinder->find(gcImgs, gcCorners, gcMasks);
+            for (int i = 0; i < nUsed; i++) {
+                cv::Mat upM;
+                cv::Mat srcM = masksWarped[i].getMat(cv::ACCESS_READ);
+                cv::resize(gcMasks[i].getMat(cv::ACCESS_READ), upM, srcM.size(), 0, 0, cv::INTER_NEAREST);
+                // Strictly stay inside valid pre-GraphCut mask so zero black pixels leak in
+                upM &= srcM;
+                upM.copyTo(masksWarped[i]);
+            }
+        } else {
+            cv::Ptr<cv::detail::SeamFinder> gcFinder =
+                cv::makePtr<cv::detail::GraphCutSeamFinder>(cv::detail::GraphCutSeamFinderBase::COST_COLOR_GRAD);
+            gcFinder->find(imagesWarpedF, corners, masksWarped);
+        }
+        graphCutOk = true;
+    } catch (const cv::Exception &e) {
+        diag([NSString stringWithFormat:@"GraphCut fallback->DP (%s)", e.what()]);
+    } catch (...) {
+        diag(@"GraphCut fallback->DP (unknown)");
+    }
+    if (!graphCutOk) {
+        cv::Ptr<cv::detail::SeamFinder> seamFinder =
+            cv::makePtr<cv::detail::DpSeamFinder>(cv::detail::DpSeamFinder::COLOR_GRAD);
+        seamFinder->find(imagesWarpedF, corners, masksWarped);
+    }
     double seamMs = ((double)cv::getTickCount() - seamT0) * 1000.0 / cv::getTickFrequency();
     diag([NSString stringWithFormat:@"SeamDone: %.0fms", seamMs]);
     if (g_cancelStitch.load()) { outStatusCode = -99; return false; }

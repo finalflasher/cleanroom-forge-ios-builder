@@ -1,5 +1,5 @@
 {
-  "version": "15.1.2",
-  "build": "74",
-  "notes": "Orbis v15.1.2: Added True 360° Circular Wrap-Around Seam Heal (eliminates ±180° vertical brightness & alignment cut), added zenith/nadir rim trim to keep ceiling fans inside +45° ring, and streamlined Multi-Engine Compare (Debug) to Top-2 pro engines (Hugin Core + AI-Gyro)."
+  "version": "15.2.0",
+  "build": "75",
+  "notes": "Orbis v15.2.0: Switched to lean GraphCutSeamFinder(COST_COLOR_GRAD) with Hugin Core (libpano13) + WrapHeal360, removed manual ParallaxTrim/poleTrim mask carving hacks so ceiling fans stay intact, and turned Multi-Engine Compare (Debug) OFF by default."
 }
