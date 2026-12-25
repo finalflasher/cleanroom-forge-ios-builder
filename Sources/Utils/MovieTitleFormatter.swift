@@ -18,6 +18,7 @@ enum MovieTitleFormatter {
     private static let parenTagRegex = try! NSRegularExpression(pattern: "\\((?:[^\\d)][^)]*)\\)")
     private static let multiSpaceRegex = try! NSRegularExpression(pattern: "\\s+")
     private static let wordHyphenWordRegex = try! NSRegularExpression(pattern: "(?<=[A-Za-z0-9])-(?=[A-Z])")
+    private static let camelCaseRegex = try! NSRegularExpression(pattern: "(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 
     static func replaceRegex(_ regex: NSRegularExpression, in text: String, with template: String) -> String {
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
@@ -56,6 +57,7 @@ enum MovieTitleFormatter {
         } else {
             cleaned = replaceRegex(wordHyphenWordRegex, in: cleaned, with: " ")
         }
+        cleaned = replaceRegex(camelCaseRegex, in: cleaned, with: " ")
         cleaned = replaceRegex(squareBracketRegex, in: cleaned, with: " ")
         cleaned = replaceRegex(multiSpaceRegex, in: cleaned, with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -106,6 +108,7 @@ enum MovieTitleFormatter {
         var q = replaceRegex(videoExtRegex, in: displayTitle, with: "")
         q = q.replacingOccurrences(of: "_", with: " ")
         q = replaceRegex(wordHyphenWordRegex, in: q, with: " ")
+        q = replaceRegex(camelCaseRegex, in: q, with: " ")
         q = replaceRegex(squareBracketRegex, in: q, with: " ")
         q = replaceRegex(bracketYearRegex, in: q, with: " ")
         q = replaceRegex(seasonEpRegex, in: q, with: " ")

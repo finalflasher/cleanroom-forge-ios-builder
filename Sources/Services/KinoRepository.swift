@@ -226,15 +226,22 @@ final class KinoRepository: ObservableObject {
         await refreshMainLibrary(force: true)
         await refreshVault4K(force: true)
 
-        // Re-apply latest categorizer rules to cached metadata immediately
+        // Clear empty-poster cache entries & re-format CamelCase titles + re-apply latest categorizer rules
+        metaCache = metaCache.filter { !$0.value.posterUrl.isEmpty }
         var updatedMain = mainMovies
         for idx in updatedMain.indices {
+            if let raw = updatedMain[idx].rawFilename, !raw.isEmpty {
+                updatedMain[idx].title = MovieTitleFormatter.formatDisplayTitle(raw)
+            }
             updatedMain[idx].meta.category = MovieCategorizer.categoryFor(updatedMain[idx])
         }
         mainMovies = updatedMain
 
         var updatedVault = vault4KMovies
         for idx in updatedVault.indices {
+            if let raw = updatedVault[idx].rawFilename, !raw.isEmpty {
+                updatedVault[idx].title = MovieTitleFormatter.formatDisplayTitle(raw)
+            }
             updatedVault[idx].meta.category = MovieCategorizer.categoryFor(updatedVault[idx])
         }
         vault4KMovies = updatedVault

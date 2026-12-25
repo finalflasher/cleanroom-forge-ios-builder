@@ -232,6 +232,18 @@ actor MetadataClient {
             }
         }
 
+        // 11. YouTube Thumbnail Fallback (Blender Open Movies, YouTube short films & indie videos)
+        if let yt = await fetchFromYouTube(query: queryName, rawFilename: rawFilename, year: year, isSeries: isSeries) {
+            var merged = yt
+            if merged.overview.isEmpty, let w = wikiInfo {
+                merged.overview = w.overview
+            }
+            if merged.genres.isEmpty, let w = wikiInfo {
+                merged.genres = w.genresHint
+            }
+            return merged
+        }
+
         if let w = wikiInfo {
             let cat = MovieCategorizer.inferFromMetadata(
                 title: queryName,
@@ -840,5 +852,44 @@ actor MetadataClient {
             }
         }
         return found.joined(separator: ", ")
+    }
+
+    private func fetchFromYouTube(query: String, rawFilename: String?, year: String, isSeries: Bool) async -> EnrichedMeta? {
+        let searchTerm = year.isEmpty ? query : "\(query) \(year)"
+        guard let encoded = searchTerm.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "https://www.youtube.com/results?search_query=\(encoded)") else { return nil }
+
+        var req = URLRequest(url: url)
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1", forHTTPHeaderField: "User-Agent")
+        req.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
+
+        guard let (data, resp) = try? await session.data(for: req),
+              let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              let html = String(data: data, encoding: .utf8) else { return nil }
+
+        // Extract first YouTube videoId from ytInitialData JSON
+        guard let regex = try? NSRegularExpression(pattern: "\"videoId\":\"([A-Za-z0-9_-]{11})\""),
+              let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..<html.endIndex, in: html)),
+              let range = Range(match.range(at: 1), in: html) else { return nil }
+
+        let videoId = String(html[range])
+        let hqThumb = "https://i.ytimg.com/vi/\(videoId)/hqdefault.jpg"
+        let maxThumb = "https://i.ytimg.com/vi/\(videoId)/maxresdefault.jpg"
+        let cat = MovieCategorizer.inferFromMetadata(
+            title: query,
+            rawFilename: rawFilename,
+            overview: "",
+            genres: "",
+            cast: "",
+            isSeriesHint: isSeries
+        )
+        return EnrichedMeta(
+            posterUrl: hqThumb,
+            backdropUrl: maxThumb,
+            year: year,
+            overview: "",
+            genres: "",
+            category: cat
+        )
     }
 }
