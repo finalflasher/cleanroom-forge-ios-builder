@@ -1,6 +1,10 @@
 import Foundation
 import Combine
 
+extension Notification.Name {
+    static let kinoRequestCast = Notification.Name("kinoRequestCastMovie")
+}
+
 @MainActor
 final class KinoSettings: ObservableObject {
     static let shared = KinoSettings()
@@ -44,6 +48,18 @@ final class KinoSettings: ObservableObject {
 
     @Published var kidsPin: String {
         didSet { defaults.set(kidsPin.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "kino_kids_pin") }
+    }
+
+    @Published var showArchivesTab: Bool {
+        didSet { defaults.set(showArchivesTab, forKey: "kino_show_archives_tab") }
+    }
+
+    @Published var ambientGlowEnabled: Bool {
+        didSet { defaults.set(ambientGlowEnabled, forKey: "kino_ambient_glow_enabled") }
+    }
+
+    @Published var recentSearches: [String] {
+        didSet { defaults.set(recentSearches, forKey: "kino_recent_searches") }
     }
 
     @Published var preferredQuality: StreamQualityPreference {
@@ -106,6 +122,9 @@ final class KinoSettings: ObservableObject {
         self.openSubtitlesApiKey = defaults.string(forKey: "kino_opensubtitles_api_key") ?? ""
         self.restrict18Plus = defaults.object(forKey: "kino_restrict_18_plus") as? Bool ?? true
         self.kidsPin = defaults.string(forKey: "kino_kids_pin") ?? ""
+        self.showArchivesTab = defaults.object(forKey: "kino_show_archives_tab") as? Bool ?? false
+        self.ambientGlowEnabled = defaults.object(forKey: "kino_ambient_glow_enabled") as? Bool ?? true
+        self.recentSearches = defaults.stringArray(forKey: "kino_recent_searches") ?? []
 
         let qRaw = defaults.string(forKey: "kino_preferred_quality") ?? StreamQualityPreference.smartAuto4K.rawValue
         self.preferredQuality = StreamQualityPreference(rawValue: qRaw) ?? .smartAuto4K
@@ -135,6 +154,18 @@ final class KinoSettings: ObservableObject {
            let decoded = try? JSONDecoder().decode([String: [SceneBookmark]].self, from: data) {
             self.bookmarksMap = decoded
         }
+    }
+
+    func addRecentSearch(_ term: String) {
+        let cleaned = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard cleaned.count >= 2 else { return }
+        var list = recentSearches.filter { $0.caseInsensitiveCompare(cleaned) != .orderedSame }
+        list.insert(cleaned, at: 0)
+        recentSearches = Array(list.prefix(5))
+    }
+
+    func clearRecentSearches() {
+        recentSearches = []
     }
 
     func toggleWatchlist(_ mediaKey: String) {

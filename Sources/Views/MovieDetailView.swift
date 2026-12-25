@@ -189,14 +189,6 @@ struct MovieDetailView: View {
                                                     .padding(.vertical, 4)
                                                     .frostedCapsule(strokeOpacity: 0.14)
 
-                                                ForEach(currentMovie.techTags, id: \.self) { tag in
-                                                    Text(tag)
-                                                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                                                        .foregroundStyle(.white)
-                                                        .padding(.horizontal, 8)
-                                                        .padding(.vertical, 4)
-                                                        .frostedCapsule(strokeOpacity: 0.14)
-                                                }
 
                                                 if downloads.isDownloaded(currentMovie.mediaKey) {
                                                     Label("Offline", systemImage: "arrow.down.circle.fill")
@@ -347,7 +339,7 @@ struct MovieDetailView: View {
                                                     Button {
                                                         launchPlayback(alt)
                                                     } label: {
-                                                        Label(alt.is4K ? "Play 4K Vault Copy" : "Play 1080p Copy", systemImage: alt.is4K ? "4k.tv.fill" : "film")
+                                                        Label(alt.is4K ? "Play Archive Copy" : "Play Standard Copy", systemImage: alt.is4K ? "archivebox" : "film")
                                                             .font(.caption.weight(.bold))
                                                             .foregroundStyle(.white)
                                                             .padding(.horizontal, 14)

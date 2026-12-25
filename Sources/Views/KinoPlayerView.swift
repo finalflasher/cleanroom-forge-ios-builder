@@ -59,6 +59,10 @@ struct KinoPlayerView: View {
     @State private var scrubValue: Double = 0
     @State private var zoomScale: CGFloat = 1.0
     @State private var lastZoomScale: CGFloat = 1.0
+    @State private var isPinchingZoom = false
+    @State private var scrubStartTime: Double = 0
+    @State private var lastScrubHapticMinute: Int = -1
+    private let selectionHaptic = UISelectionFeedbackGenerator()
 
     // Screen Lock
     @State private var isScreenLocked = false
@@ -105,6 +109,21 @@ struct KinoPlayerView: View {
             } else {
                 GeometryReader { geo in
                     ZStack {
+                        // Portrait Cinema Ambient Glow (subtle blurred poster color behind portrait bars)
+                        if settings.ambientGlowEnabled && geo.size.height > geo.size.width,
+                           let posterUrl = playback.currentMovie?.displayPosterUrl {
+                            KinoCachedImage(
+                                urlString: posterUrl,
+                                fallbackUrlString: playback.currentMovie?.displayBackdropUrl ?? ""
+                            )
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped()
+                            .blur(radius: 85)
+                            .opacity(0.28)
+                            .ignoresSafeArea()
+                            .allowsHitTesting(false)
+                        }
+
                         // Video Surface
                         KinoPlayerSurfaceView()
                             .scaleEffect(zoomScale)
@@ -132,10 +151,23 @@ struct KinoPlayerView: View {
                                     .onChanged { val in
                                         guard !isScreenLocked else { return }
                                         longPressTask?.cancel()
-                                        zoomScale = min(max(lastZoomScale * val, 1.0), 3.0)
+                                        isPinchingZoom = true
+                                        zoomScale = min(max(lastZoomScale * val, 1.0), 2.5)
                                     }
                                     .onEnded { _ in
-                                        lastZoomScale = zoomScale
+                                        if zoomScale < 1.06 {
+                                            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                                zoomScale = 1.0
+                                            }
+                                            lastZoomScale = 1.0
+                                        } else {
+                                            lastZoomScale = zoomScale
+                                        }
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) {
+                                            withAnimation(.easeOut(duration: 0.2)) {
+                                                isPinchingZoom = false
+                                            }
+                                        }
                                     }
                             )
                             .onTapGesture(count: 2) { loc in
@@ -201,6 +233,22 @@ struct KinoPlayerView: View {
                                     .padding(.bottom, showControls ? 168 : 34)
                             }
                             .allowsHitTesting(false)
+                        }
+
+                        // Live Pinch-to-Zoom Pill
+                        if isPinchingZoom {
+                            VStack {
+                                Text(String(format: "%.2f×", zoomScale))
+                                    .font(.system(size: 13, weight: .bold, design: .rounded).monospacedDigit())
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 7)
+                                    .frostedCapsule(strokeOpacity: 0.16)
+                                    .padding(.top, 56)
+                                Spacer()
+                            }
+                            .allowsHitTesting(false)
+                            .transition(.opacity.combined(with: .scale(scale: 0.92)))
                         }
 
                         // Long-Press 2x Speed Pill
@@ -642,14 +690,7 @@ struct KinoPlayerView: View {
                                 .minimumScaleFactor(0.85)
 
                             HStack(spacing: 6) {
-                                if let q = playback.currentStream?.qualityLabel {
-                                    Text(q)
-                                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                                        .foregroundStyle(.white.opacity(0.82))
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 2)
-                                        .background(Color.white.opacity(0.12), in: Capsule())
-                                }
+
                                 if let hdr = playback.hdrBadgeText {
                                     Text(hdr)
                                         .font(.system(size: 10, weight: .bold, design: .rounded))
@@ -724,6 +765,14 @@ struct KinoPlayerView: View {
                                 }
                             }
                             Section("Tools") {
+                                Button {
+                                    settings.ambientGlowEnabled.toggle()
+                                } label: {
+                                    Label(
+                                        settings.ambientGlowEnabled ? "Ambient Glow: On" : "Ambient Glow: Off",
+                                        systemImage: settings.ambientGlowEnabled ? "sparkles" : "sparkles.slash"
+                                    )
+                                }
                                 Button {
                                     settings.showStreamInfo.toggle()
                                     if settings.showStreamInfo { playback.refreshStreamInfoText() }
@@ -1102,10 +1151,32 @@ struct KinoPlayerView: View {
         let displayedTime = isScrubbing ? scrubValue : min(playback.currentTime, maxDur)
         let fraction = CGFloat(min(max(displayedTime / maxDur, 0), 1))
 
+        let scrubDelta = scrubValue - scrubStartTime
+        let deltaSign = scrubDelta >= 0 ? "+" : "-"
+
         return VStack(spacing: 8) {
             GeometryReader { geo in
                 let barHeight: CGFloat = isScrubbing ? 7 : 4.5
+                let thumbCenterX = max(58, min(geo.size.width - 58, geo.size.width * fraction))
+
                 ZStack(alignment: .leading) {
+                    if isScrubbing {
+                        HStack(spacing: 6) {
+                            Text(MovieTitleFormatter.formatTimeSeconds(scrubValue))
+                                .font(.system(size: 12, weight: .bold, design: .rounded).monospacedDigit())
+                                .foregroundStyle(.white)
+                            Text("\(deltaSign)\(MovieTitleFormatter.formatTimeSeconds(abs(scrubDelta)))")
+                                .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+                                .foregroundStyle(.white.opacity(0.68))
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5)
+                        .frostedCapsule(strokeOpacity: 0.16)
+                        .position(x: thumbCenterX, y: -18)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                    }
+
                     Capsule()
                         .fill(Color.white.opacity(0.24))
                         .frame(height: barHeight)
@@ -1127,9 +1198,19 @@ struct KinoPlayerView: View {
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { value in
+                            if !isScrubbing {
+                                scrubStartTime = playback.currentTime
+                                lastScrubHapticMinute = Int(playback.currentTime / 60.0)
+                                selectionHaptic.prepare()
+                            }
                             let ratio = min(max(value.location.x / max(geo.size.width, 1), 0), 1)
                             isScrubbing = true
                             scrubValue = Double(ratio) * maxDur
+                            let curMin = Int(scrubValue / 60.0)
+                            if curMin != lastScrubHapticMinute {
+                                lastScrubHapticMinute = curMin
+                                selectionHaptic.selectionChanged()
+                            }
                             hideControlsTask?.cancel()
                         }
                         .onEnded { value in

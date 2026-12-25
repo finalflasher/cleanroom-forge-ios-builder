@@ -62,8 +62,6 @@ struct KinoCachedImage: View {
                 return
             }
 
-            // Strictly low-priority background fetch + off-main-thread image decode for 120fps scrolling
-            // Automatically falls back to secondary URL if primary poster/backdrop 404s.
             let result: (String, UIImage)? = await Task.detached(priority: .background) {
                 for candidate in candidates {
                     guard let url = URL(string: candidate) else { continue }
@@ -95,14 +93,21 @@ struct CatalogCardView: View {
     var width: CGFloat = 124
     var showTitle: Bool = true
     @ObservedObject var settings = KinoSettings.shared
-    @ObservedObject var downloads = OfflineDownloadManager.shared
 
     private var height: CGFloat { width * 1.48 }
     private var movie: MovieItem { entry.representative }
 
+    private var playTarget: MovieItem {
+        if case .series(let s) = entry {
+            return s.allEpisodesSorted.first ?? movie
+        }
+        return movie
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            ZStack(alignment: .topTrailing) {
+            // Zero-clutter edge-to-edge Apple TV+ poster artwork (no 4K/HD/tech corner badges)
+            ZStack(alignment: .top) {
                 if case .series = entry {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .fill(Color.white.opacity(0.11))
@@ -122,39 +127,6 @@ struct CatalogCardView: View {
                         .strokeBorder(.white.opacity(0.10), lineWidth: 0.5)
                 )
                 .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
-
-                VStack(alignment: .trailing, spacing: 4) {
-                    if case .series(let group) = entry {
-                        Text(group.shortBadgeText)
-                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6.5)
-                            .padding(.vertical, 3)
-                            .frostedCapsule(strokeOpacity: 0.14)
-                    } else if movie.is4K {
-                        Text("4K")
-                            .font(.system(size: 9, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2.5)
-                            .frostedCapsule(strokeOpacity: 0.14)
-                    }
-
-                    if !entry.isSeries && downloads.isDownloaded(movie.mediaKey) {
-                        Image(systemName: "arrow.down.circle.fill")
-                            .font(.system(size: 13))
-                            .foregroundStyle(.cyan)
-                            .padding(3)
-                            .frostedCircle(strokeOpacity: 0.12)
-                    } else if !entry.isSeries && settings.isWatched(movie.mediaKey) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 13))
-                            .foregroundStyle(.green)
-                            .padding(3)
-                            .frostedCircle(strokeOpacity: 0.12)
-                    }
-                }
-                .padding(6)
             }
             .padding(.top, entry.isSeries ? 4 : 0)
 
@@ -190,16 +162,42 @@ struct CatalogCardView: View {
             }
         }
         .contextMenu {
+            Button {
+                PlaybackEngine.shared.play(movie: playTarget)
+            } label: {
+                Label("Play", systemImage: "play.fill")
+            }
+
+            Button {
+                settings.toggleWatchlist(movie.mediaKey)
+            } label: {
+                let saved = settings.isInWatchlist(movie.mediaKey)
+                Label(
+                    saved ? "Remove from Watchlist" : "Add to Watchlist",
+                    systemImage: saved ? "bookmark.slash" : "bookmark"
+                )
+            }
+
             if !entry.isSeries {
                 Button {
-                    settings.toggleWatchlist(movie.mediaKey)
+                    settings.toggleWatched(movie.mediaKey)
                 } label: {
+                    let watched = settings.isWatched(movie.mediaKey)
                     Label(
-                        settings.isInWatchlist(movie.mediaKey) ? "Remove from Watchlist" : "Add to Watchlist",
-                        systemImage: settings.isInWatchlist(movie.mediaKey) ? "bookmark.slash" : "bookmark"
+                        watched ? "Mark Unwatched" : "Mark Watched",
+                        systemImage: watched ? "checkmark.circle.fill" : "checkmark.circle"
                     )
                 }
             }
+
+            Button {
+                NotificationCenter.default.post(name: .kinoRequestCast, object: playTarget)
+            } label: {
+                Label("Cast to TV", systemImage: "tv.badge.wifi")
+            }
+
+            Divider()
+
             Button {
                 KinoRepository.shared.forceRefreshPoster(for: movie)
             } label: {

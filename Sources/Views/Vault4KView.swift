@@ -15,56 +15,33 @@ struct Vault4KView: View {
 
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 20) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 6) {
-                                Image(systemName: "4k.tv.fill")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.white.opacity(0.85))
-                                Text("ORIGINAL VAULT")
-                                    .font(.caption2.weight(.semibold))
-                                    .tracking(1.1)
-                                    .foregroundStyle(.white.opacity(0.58))
-                            }
-                            Text("4K Cinema Vault")
-                                .font(.title2.weight(.bold))
-                                .foregroundStyle(.white)
-                            Text("Isolated high-bitrate 4K library with direct Original stream & TV Cast.")
-                                .font(.caption)
-                                .foregroundStyle(.white.opacity(0.62))
-                        }
-                        .padding(18)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .frostedSurface(cornerRadius: 20, strokeOpacity: 0.10)
-                        .padding(.horizontal, 16)
-                        .padding(.top, 8)
-
                         if repo.isLoadingVault && repo.groupedVaultCatalog.isEmpty {
                             VStack(spacing: 12) {
                                 ProgressView().tint(.white)
-                                Text("Syncing 4K Vault…")
+                                Text("Syncing Archives…")
                                     .font(.subheadline)
                                     .foregroundStyle(.white.opacity(0.6))
                             }
                             .frame(maxWidth: .infinity)
-                            .padding(.top, 80)
+                            .padding(.top, 96)
                         } else if repo.groupedVaultCatalog.isEmpty {
                             VStack(spacing: 12) {
-                                Image(systemName: "4k.tv")
+                                Image(systemName: "archivebox")
                                     .font(.largeTitle)
                                     .foregroundStyle(.white.opacity(0.4))
-                                Text("4K Vault is empty")
+                                Text("Archives is empty")
                                     .foregroundStyle(.white.opacity(0.6))
-                                Button("Sync 4K Vault") {
+                                Button("Sync Archives") {
                                     Task { await repo.refreshVault4K(force: true) }
                                 }
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.black)
+                                .foregroundStyle(.white)
                                 .padding(.horizontal, 20)
                                 .padding(.vertical, 10)
-                                .background(.white, in: Capsule())
+                                .frostedCapsule(strokeOpacity: 0.14)
                             }
                             .frame(maxWidth: .infinity)
-                            .padding(.top, 80)
+                            .padding(.top, 96)
                         } else {
                             LazyVGrid(columns: columns, spacing: 18) {
                                 ForEach(repo.groupedVaultCatalog) { entry in
@@ -77,12 +54,13 @@ struct Vault4KView: View {
                                 }
                             }
                             .padding(.horizontal, 16)
+                            .padding(.top, 8)
                         }
                     }
                     .padding(.bottom, 148)
                 }
             }
-            .navigationTitle("4K Vault")
+            .navigationTitle("Archives")
             .toolbarBackground(.hidden, for: .navigationBar)
             .refreshable {
                 await repo.refreshVault4K(force: true)

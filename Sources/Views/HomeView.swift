@@ -12,13 +12,18 @@ enum HomeQuickFilter: String, CaseIterable, Identifiable {
     case all = "All"
     case movies = "Movies"
     case series = "Series"
-    case uhd4K = "4K"
     case bollywood = "Bollywood"
     case hollywood = "Hollywood"
     case anime = "Anime"
     case south = "South"
 
     var id: String { rawValue }
+}
+
+struct ShelfSheetItem: Identifiable {
+    let id = UUID()
+    let title: String
+    let entries: [CatalogEntry]
 }
 
 struct HomeView: View {
@@ -30,11 +35,13 @@ struct HomeView: View {
 
     @State private var selectedEntry: CatalogEntry?
     @State private var selectedFranchise: FranchiseGroup?
+    @State private var selectedShelf: ShelfSheetItem?
     @State private var showCastSheet = false
     @State private var heroIndex = 0
     @State private var searchText = ""
     @State private var activeFilter: HomeQuickFilter = .all
     @State private var hideFloatingHeader = false
+    @State private var pullDownOffset: CGFloat = 0
     @FocusState private var isSearchFocused: Bool
 
     private let impactHaptic = UIImpactFeedbackGenerator(style: .light)
@@ -71,8 +78,6 @@ struct HomeView: View {
             return repo.groupedMainCatalog.filter { !$0.isSeries }
         case .series:
             return repo.groupedMainCatalog.filter { $0.isSeries }
-        case .uhd4K:
-            return repo.groupedAllCatalog.filter { $0.representative.is4K }
         case .bollywood:
             return repo.groupedAllCatalog.filter { $0.category.localizedCaseInsensitiveContains("bollywood") }
         case .hollywood:
@@ -102,6 +107,9 @@ struct HomeView: View {
                         heroCarousel
                         VStack(spacing: 12) {
                             homeSearchBarRow
+                            if isSearchFocused && !settings.recentSearches.isEmpty {
+                                recentSearchesRow
+                            }
                             quickFilterBar
                         }
 
@@ -135,6 +143,7 @@ struct HomeView: View {
             }
             .coordinateSpace(name: "homeScroll")
             .onPreferenceChange(HomeScrollOffsetKey.self) { minY in
+                pullDownOffset = max(0, minY)
                 let shouldHide = searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && minY < -170
                 if shouldHide != hideFloatingHeader {
                     withAnimation(.easeInOut(duration: 0.22)) {
@@ -149,6 +158,7 @@ struct HomeView: View {
                       activeFilter == .all,
                       selectedEntry == nil,
                       selectedFranchise == nil,
+                      selectedShelf == nil,
                       !showCastSheet,
                       !playback.isPresented,
                       !hideFloatingHeader else { return }
@@ -220,6 +230,15 @@ struct HomeView: View {
                 }
                 .fontDesign(.rounded)
             }
+            .sheet(item: $selectedShelf) { shelf in
+                ShelfGridSheet(title: shelf.title, entries: shelf.entries) { entry in
+                    selectedShelf = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                        selectedEntry = entry
+                    }
+                }
+                .fontDesign(.rounded)
+            }
             .sheet(isPresented: $showCastSheet) {
                 CastSheetView()
                     .fontDesign(.rounded)
@@ -227,55 +246,86 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - Inline Matte Frosted Search Bar + 1-Tap Surprise Me
+    // MARK: - Clean Full-Width Matte Frosted Search Bar (No Surprise Me Button)
 
     private var homeSearchBarRow: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 9) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.55))
+        HStack(spacing: 9) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.55))
 
-                TextField("Search movies, series, cast, 4K…", text: $searchText)
-                    .font(.system(size: 14.5, weight: .medium, design: .rounded))
-                    .foregroundStyle(.white)
-                    .tint(.white)
-                    .submitLabel(.search)
-                    .autocorrectionDisabled()
-                    .focused($isSearchFocused)
+            TextField("Search movies, series, cast…", text: $searchText)
+                .font(.system(size: 14.5, weight: .medium, design: .rounded))
+                .foregroundStyle(.white)
+                .tint(.white)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+                .focused($isSearchFocused)
+                .onSubmit {
+                    settings.addRecentSearch(searchText)
+                }
 
-                if !searchText.isEmpty {
+            if !searchText.isEmpty {
+                Button {
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        searchText = ""
+                        isSearchFocused = false
+                    }
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 44)
+        .frostedCapsule(strokeOpacity: 0.12)
+        .padding(.horizontal, 18)
+    }
+
+    // MARK: - Recent Searches Chips
+
+    private var recentSearchesRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(settings.recentSearches, id: \.self) { term in
                     Button {
-                        withAnimation(.easeOut(duration: 0.18)) {
-                            searchText = ""
-                            isSearchFocused = false
-                        }
+                        searchText = term
+                        isSearchFocused = false
                     } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 15))
-                            .foregroundStyle(.white.opacity(0.55))
+                        HStack(spacing: 5) {
+                            Image(systemName: "clock.arrow.circlepath")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.55))
+                            Text(term)
+                                .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.85))
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6.5)
+                        .frostedCapsule(strokeOpacity: 0.10)
                     }
                     .buttonStyle(.plain)
                 }
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 44)
-            .frostedCapsule(strokeOpacity: 0.12)
 
-            // 1-Tap "Surprise Me" random unwatched movie picker
-            Button {
-                pickSurpriseMovie()
-            } label: {
-                Image(systemName: "die.face.5.fill")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
-                    .frostedCircle(strokeOpacity: 0.12)
+                Button {
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        settings.clearRecentSearches()
+                    }
+                } label: {
+                    Text("Clear")
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.45))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Surprise Me")
+            .padding(.horizontal, 18)
         }
-        .padding(.horizontal, 18)
+        .transition(.opacity.combined(with: .move(edge: .top)))
     }
 
     // MARK: - Compact Frosted Genre / Type Filter Pills
@@ -357,14 +407,6 @@ struct HomeView: View {
         }
     }
 
-    private func pickSurpriseMovie() {
-        let unwatched = repo.allVisibleMovies.filter { !settings.isWatched($0.mediaKey) && !$0.title.hasPrefix("Movie #") }
-        let pool = unwatched.isEmpty ? repo.allVisibleMovies : unwatched
-        guard let pick = pool.randomElement() else { return }
-        impactHaptic.impactOccurred()
-        selectedEntry = .movie(pick)
-    }
-
     @ViewBuilder
     private var inlineSearchResultsSection: some View {
         let results = searchResults
@@ -395,6 +437,7 @@ struct HomeView: View {
                 LazyVGrid(columns: gridColumns, spacing: 18) {
                     ForEach(results) { entry in
                         Button {
+                            settings.addRecentSearch(searchText)
                             isSearchFocused = false
                             selectedEntry = entry
                         } label: {
@@ -408,10 +451,13 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - Hero Carousel (Clean Breathing Gap Above Page Dots + 6.5s Auto-Slide)
+    // MARK: - Hero Carousel (Apple TV+ Stretch-Zoom on Pull-Down + Breathing Gap + 6.5s Auto-Slide)
 
     private var heroCarousel: some View {
         let heroes = repo.heroEntries
+        let baseHeight: CGFloat = 485
+        let stretchHeight = baseHeight + pullDownOffset
+
         return TabView(selection: $heroIndex) {
             ForEach(Array(heroes.enumerated()), id: \.element.id) { idx, entry in
                 let movie = entry.representative
@@ -420,9 +466,10 @@ struct HomeView: View {
                         urlString: movie.displayBackdropUrl,
                         fallbackUrlString: movie.displayPosterUrl
                     )
-                    .frame(height: 485)
+                    .frame(height: stretchHeight)
                     .frame(maxWidth: .infinity)
                     .clipped()
+                    .offset(y: -pullDownOffset)
 
                     LinearGradient(
                         stops: [
@@ -449,13 +496,6 @@ struct HomeView: View {
                                 Text("· \(movie.meta.year)")
                                     .font(.system(size: 11, weight: .medium, design: .rounded))
                                     .foregroundStyle(.white.opacity(0.75))
-                            }
-                            if movie.is4K {
-                                Text("4K")
-                                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .frostedCapsule(strokeOpacity: 0.14)
                             }
                         }
                         .foregroundStyle(.white)
@@ -506,17 +546,16 @@ struct HomeView: View {
                         }
                         .padding(.top, 4)
                     }
-                    // Generous 54pt bottom padding gives ~18pt crisp breathing gap above page indicator dots
                     .padding(.bottom, 54)
                 }
                 .tag(idx)
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .automatic))
-        .frame(height: 485)
+        .frame(height: baseHeight)
     }
 
-    // MARK: - Home Shelves
+    // MARK: - Home Shelves (with "See All" Full Grid Sheet)
 
     @ViewBuilder
     private var continueWatchingShelf: some View {
@@ -578,7 +617,7 @@ struct HomeView: View {
     private var recentlyWatchedShelf: some View {
         let watched = repo.recentlyWatchedMovies
         if !watched.isEmpty {
-            categoryShelf(title: "Recently Watched", entries: watched.prefix(16).map { .movie($0) })
+            categoryShelf(title: "Recently Watched", entries: watched.prefix(24).map { .movie($0) })
         }
     }
 
@@ -615,21 +654,30 @@ struct HomeView: View {
     }
 
     private var recentlyAddedShelf: some View {
-        categoryShelf(title: "Recently Added", entries: Array(repo.groupedMainCatalog.prefix(18)))
+        categoryShelf(title: "Recently Added", entries: Array(repo.groupedMainCatalog.prefix(30)))
     }
 
     private func categoryShelf(title: String, entries: [CatalogEntry]) -> some View {
         VStack(alignment: .leading, spacing: 11) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title)
-                    .font(.system(size: 19, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-                Spacer()
-                Text("\(entries.count)")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.4))
+            Button {
+                selectedShelf = ShelfSheetItem(title: title, entries: entries)
+            } label: {
+                HStack(alignment: .center, spacing: 6) {
+                    Text(title)
+                        .font(.system(size: 19, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.42))
+                    Spacer()
+                    Text("See All")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.45))
+                }
+                .padding(.horizontal, 18)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 18)
+            .buttonStyle(.plain)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 12) {
@@ -647,47 +695,222 @@ struct HomeView: View {
         }
     }
 
+    @ViewBuilder
     private var emptyOrLoadingView: some View {
-        VStack(spacing: 16) {
-            Spacer(minLength: 200)
-            if repo.isLoadingMain {
-                ProgressView()
-                    .tint(.white)
-                    .scaleEffect(1.2)
-                Text(repo.statusMessage.isEmpty ? "Loading Kino Library…" : repo.statusMessage)
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.7))
-            } else if let err = repo.errorMessage {
-                Image(systemName: "wifi.exclamationmark")
-                    .font(.largeTitle)
-                    .foregroundStyle(.yellow)
-                Text(err)
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.8))
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 32)
-                Button("Retry Sync") {
-                    Task { await repo.refreshAll(force: true) }
+        if repo.isLoadingMain {
+            HomeSkeletonLoadingView()
+        } else {
+            VStack(spacing: 16) {
+                Spacer(minLength: 200)
+                if let err = repo.errorMessage {
+                    Image(systemName: "wifi.exclamationmark")
+                        .font(.largeTitle)
+                        .foregroundStyle(.yellow)
+                    Text(err)
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.8))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 32)
+                    Button("Retry Sync") {
+                        Task { await repo.refreshAll(force: true) }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 10)
+                    .background(.white, in: Capsule())
+                } else {
+                    Text("No movies loaded yet.")
+                        .foregroundStyle(.secondary)
+                    Button("Sync Kino Library") {
+                        Task { await repo.refreshAll(force: true) }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 10)
+                    .background(.white, in: Capsule())
                 }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.black)
-                .padding(.horizontal, 22)
-                .padding(.vertical, 10)
-                .background(.white, in: Capsule())
-            } else {
-                Text("No movies loaded yet.")
-                    .foregroundStyle(.secondary)
-                Button("Sync Kino Library") {
-                    Task { await repo.refreshAll(force: true) }
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+}
+
+// MARK: - Apple TV+ Shimmer Skeleton Loading View
+
+struct HomeSkeletonLoadingView: View {
+    @State private var shimmerPhase: CGFloat = -1.0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            // Hero Skeleton
+            shimmerRect(cornerRadius: 0)
+                .frame(height: 460)
+                .frame(maxWidth: .infinity)
+
+            // Search Bar Skeleton
+            shimmerRect(cornerRadius: 22)
+                .frame(height: 44)
+                .padding(.horizontal, 18)
+
+            // Filter Pills Skeleton
+            HStack(spacing: 8) {
+                ForEach(0..<5, id: \.self) { _ in
+                    shimmerRect(cornerRadius: 16)
+                        .frame(width: 72, height: 32)
                 }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.black)
-                .padding(.horizontal, 22)
-                .padding(.vertical, 10)
-                .background(.white, in: Capsule())
+            }
+            .padding(.horizontal, 18)
+
+            // 2 Poster Shelf Skeletons
+            ForEach(0..<2, id: \.self) { _ in
+                VStack(alignment: .leading, spacing: 12) {
+                    shimmerRect(cornerRadius: 6)
+                        .frame(width: 140, height: 18)
+                        .padding(.horizontal, 18)
+
+                    HStack(spacing: 12) {
+                        ForEach(0..<4, id: \.self) { _ in
+                            VStack(alignment: .leading, spacing: 7) {
+                                shimmerRect(cornerRadius: 13)
+                                    .frame(width: 120, height: 178)
+                                shimmerRect(cornerRadius: 4)
+                                    .frame(width: 92, height: 12)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                }
             }
         }
-        .frame(maxWidth: .infinity)
+        .onAppear {
+            withAnimation(.linear(duration: 1.35).repeatForever(autoreverses: false)) {
+                shimmerPhase = 2.0
+            }
+        }
+    }
+
+    private func shimmerRect(cornerRadius: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .fill(Color.white.opacity(0.06))
+            .overlay(
+                GeometryReader { geo in
+                    LinearGradient(
+                        colors: [.clear, Color.white.opacity(0.08), .clear],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: geo.size.width * 0.65)
+                    .offset(x: shimmerPhase * geo.size.width)
+                }
+                .clipped()
+            )
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    }
+}
+
+// MARK: - "See All" Shelf Full Grid Sheet with Sort Controls
+
+enum ShelfSortMode: String, CaseIterable, Identifiable {
+    case defaultOrder = "Default"
+    case topRated = "Top Rated"
+    case newest = "Newest"
+    case titleAZ = "A–Z"
+
+    var id: String { rawValue }
+}
+
+struct ShelfGridSheet: View {
+    let title: String
+    let entries: [CatalogEntry]
+    let onSelect: (CatalogEntry) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var sortMode: ShelfSortMode = .defaultOrder
+
+    private let columns = [
+        GridItem(.adaptive(minimum: 110, maximum: 150), spacing: 14)
+    ]
+
+    private var sortedEntries: [CatalogEntry] {
+        switch sortMode {
+        case .defaultOrder:
+            return entries
+        case .topRated:
+            return entries.sorted { $0.representative.meta.rating > $1.representative.meta.rating }
+        case .newest:
+            return entries.sorted {
+                (Int($0.representative.meta.year) ?? 0) > (Int($1.representative.meta.year) ?? 0)
+            }
+        case .titleAZ:
+            return entries.sorted { $0.displayTitle.localizedCaseInsensitiveCompare($1.displayTitle) == .orderedAscending }
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                KinoAmbientBackdrop(accent: Color(red: 0.14, green: 0.16, blue: 0.26))
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(ShelfSortMode.allCases) { mode in
+                                    let active = sortMode == mode
+                                    Button {
+                                        withAnimation(.snappy(duration: 0.22)) {
+                                            sortMode = mode
+                                        }
+                                    } label: {
+                                        Text(mode.rawValue)
+                                            .font(.system(size: 13, weight: active ? .bold : .medium, design: .rounded))
+                                            .foregroundStyle(active ? .white : .white.opacity(0.65))
+                                            .padding(.horizontal, 14)
+                                            .padding(.vertical, 7.5)
+                                            .background(
+                                                ZStack {
+                                                    Capsule().fill(.ultraThinMaterial)
+                                                    Capsule().fill(Color.white.opacity(active ? 0.18 : 0.03))
+                                                }
+                                            )
+                                            .overlay(
+                                                Capsule()
+                                                    .strokeBorder(Color.white.opacity(active ? 0.28 : 0.09), lineWidth: active ? 0.75 : 0.5)
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                        }
+
+                        LazyVGrid(columns: columns, spacing: 18) {
+                            ForEach(sortedEntries) { entry in
+                                Button {
+                                    onSelect(entry)
+                                } label: {
+                                    CatalogCardView(entry: entry, width: 112)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 32)
+                    }
+                    .padding(.top, 8)
+                }
+            }
+            .navigationTitle(title)
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                        .fontWeight(.semibold)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
     }
 }
 

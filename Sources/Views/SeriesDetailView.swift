@@ -333,10 +333,7 @@ struct SeriesDetailView: View {
                         if !ep.formattedDuration.isEmpty {
                             Text(ep.formattedDuration)
                         }
-                        if ep.is4K {
-                            Text("· 4K")
-                                .foregroundStyle(.white.opacity(0.85))
-                        }
+
                         if prog?.isFinished == true {
                             Text("· Watched")
                                 .foregroundStyle(.green)

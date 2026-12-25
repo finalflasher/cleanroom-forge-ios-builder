@@ -19,15 +19,56 @@ struct SettingsView: View {
 
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 20) {
+                        // Appearance & Panels
+                        settingsGroup("PANELS & DISPLAY") {
+                            HStack(spacing: 12) {
+                                settingsIcon("archivebox")
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Show Archives Panel")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.white)
+                                    Text("Adds the Archives tab to the bottom bar")
+                                        .font(.caption)
+                                        .foregroundStyle(.white.opacity(0.55))
+                                }
+                                Spacer()
+                                Toggle("", isOn: $settings.showArchivesTab)
+                                    .labelsHidden()
+                                    .tint(.green)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+
+                            frostedDivider
+
+                            HStack(spacing: 12) {
+                                settingsIcon("sparkles")
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Portrait Cinema Ambient Glow")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.white)
+                                    Text("Soft ambient color behind portrait playback")
+                                        .font(.caption)
+                                        .foregroundStyle(.white.opacity(0.55))
+                                }
+                                Spacer()
+                                Toggle("", isOn: $settings.ambientGlowEnabled)
+                                    .labelsHidden()
+                                    .tint(.green)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                        }
+
                         // Playback & Audio
                         settingsGroup("PLAYBACK & AUDIO") {
                             HStack(spacing: 12) {
                                 settingsIcon("sparkles.tv")
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text("Stream Mode")
+                                    Text("Stream Quality")
                                         .font(.subheadline.weight(.medium))
                                         .foregroundStyle(.white)
-                                    Text("4K from start, DASH on seek/resume")
+                                    Text("Automatic quality & fast seek optimization")
                                         .font(.caption2)
                                         .foregroundStyle(.white.opacity(0.5))
                                 }
@@ -45,7 +86,6 @@ struct SettingsView: View {
 
                             frostedDivider
 
-                            // Default Audio Delay (-500ms to +1000ms in 50ms steps)
                             HStack(spacing: 12) {
                                 settingsIcon("waveform")
                                 VStack(alignment: .leading, spacing: 2) {
@@ -100,7 +140,7 @@ struct SettingsView: View {
                                 Spacer()
                                 Toggle("", isOn: $settings.nightModeEnabled)
                                     .labelsHidden()
-                                    .tint(.white.opacity(0.35))
+                                    .tint(.green)
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
@@ -174,7 +214,7 @@ struct SettingsView: View {
                                     Text("Restrict 18+ Content")
                                         .font(.subheadline.weight(.medium))
                                         .foregroundStyle(.white)
-                                    Text(settings.kidsPin.isEmpty ? "Hides adult titles across Home, 4K Vault & Search" : "Protected by 4-digit PIN lock")
+                                    Text(settings.kidsPin.isEmpty ? "Hides adult titles across Home, Archives & Search" : "Protected by 4-digit PIN lock")
                                         .font(.caption)
                                         .foregroundStyle(.white.opacity(0.55))
                                 }
@@ -255,7 +295,7 @@ struct SettingsView: View {
                         // Kino Google Photos Albums
                         settingsGroup("KINO GOOGLE PHOTOS ALBUMS") {
                             VStack(alignment: .leading, spacing: 6) {
-                                Label("Main 1080p/4K Library URL", systemImage: "photo.stack")
+                                Label("Main Library URL", systemImage: "photo.stack")
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(.white.opacity(0.62))
                                 TextField("https://photos.google.com/share/...", text: $settings.mainAlbumUrl)
@@ -271,7 +311,7 @@ struct SettingsView: View {
                             frostedDivider
 
                             VStack(alignment: .leading, spacing: 6) {
-                                Label("4K Vault Album URL", systemImage: "4k.tv")
+                                Label("Archives Album URL", systemImage: "archivebox")
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(.white.opacity(0.62))
                                 TextField("https://photos.google.com/share/...", text: $settings.vault4KAlbumUrl)
@@ -365,8 +405,8 @@ struct SettingsView: View {
                             frostedDivider
 
                             HStack(spacing: 12) {
-                                settingsIcon("4k.tv")
-                                Text("4K Vault")
+                                settingsIcon("archivebox")
+                                Text("Archives")
                                     .font(.subheadline.weight(.medium))
                                     .foregroundStyle(.white)
                                 Spacer()
@@ -431,7 +471,7 @@ struct SettingsView: View {
                         // Version Footer
                         HStack {
                             Spacer()
-                            Text("Kino · v1.5.0 (Build 6)")
+                            Text("Kino · v1.6.0 (Build 7)")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.white.opacity(0.36))
                             Spacer()
@@ -507,7 +547,6 @@ struct SettingsView: View {
         }
     }
 
-    // Minimalistic modern monochrome frosted SF Symbol badge
     private func settingsIcon(_ systemName: String, isDestructive: Bool = false) -> some View {
         Image(systemName: systemName)
             .font(.system(size: 13.5, weight: .medium))

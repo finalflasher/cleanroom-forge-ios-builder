@@ -312,7 +312,6 @@ final class PlaybackEngine: NSObject, ObservableObject {
             didFallbackToMP4 = true
         } else if basePref == .smartAuto4K && resumeSec > 30 {
             effectivePref = .auto1080p
-            showToast("Resuming in DASH Fast-Seek")
         } else {
             effectivePref = basePref
         }
@@ -368,7 +367,6 @@ final class PlaybackEngine: NSObject, ObservableObject {
                 if observed.status == .failed {
                     if stream.isOriginal && !self.didFallbackToMP4, let movie = self.currentMovie {
                         self.didFallbackToMP4 = true
-                        self.showToast("Switching to 1080p DASH…")
                         self.play(movie: movie, qualityOverride: .auto1080p, forceStartPosition: max(resumeSec, self.currentTime))
                         return
                     }
@@ -410,7 +408,6 @@ final class PlaybackEngine: NSObject, ObservableObject {
                           self.currentTime < 1.5,
                           !self.didFallbackToMP4 else { return }
                     self.didFallbackToMP4 = true
-                    self.showToast("Switching to 1080p DASH…")
                     self.play(movie: watchedMovie, qualityOverride: .auto1080p, forceStartPosition: max(resumeSec, self.currentTime))
                 }
             }
@@ -609,7 +606,6 @@ final class PlaybackEngine: NSObject, ObservableObject {
            jumpDistance > 60 {
             isSwitchingToDash = true
             currentTime = clamped
-            showToast("Switched to DASH Fast-Seek")
             Task {
                 do {
                     let dashStream = try await KinoRepository.shared.resolveStream(for: movie, qualityOverride: .auto1080p)
@@ -1187,7 +1183,13 @@ final class PlaybackEngine: NSObject, ObservableObject {
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(isTempFastForwarding ? 2.0 : playbackRate) : 0.0
         ]
         let dest = CastManager.shared.activeDestinationName
-        let subtitle = dest.isEmpty ? (currentStream?.qualityLabel ?? "Kino Cinema") : "Casting to \(dest)"
+        let cleanInfo: String = {
+            var parts: [String] = []
+            if !movie.meta.year.isEmpty { parts.append(movie.meta.year) }
+            if !movie.category.isEmpty { parts.append(movie.category) }
+            return parts.isEmpty ? "Kino" : parts.joined(separator: " · ")
+        }()
+        let subtitle = dest.isEmpty ? cleanInfo : "Casting to \(dest)"
         info[MPMediaItemPropertyArtist] = subtitle
         if duration > 1 {
             info[MPMediaItemPropertyPlaybackDuration] = duration
