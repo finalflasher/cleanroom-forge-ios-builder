@@ -22,7 +22,7 @@ struct SettingsView: View {
                         // Playback & Audio
                         settingsGroup("PLAYBACK & AUDIO") {
                             HStack(spacing: 12) {
-                                settingsIcon("sparkles.tv.fill", color: Color(red: 0.25, green: 0.52, blue: 0.96))
+                                settingsIcon("sparkles.tv")
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Stream Mode")
                                         .font(.subheadline.weight(.medium))
@@ -47,7 +47,7 @@ struct SettingsView: View {
 
                             // Default Audio Delay (-500ms to +1000ms in 50ms steps)
                             HStack(spacing: 12) {
-                                settingsIcon("waveform.path.ecg", color: .cyan)
+                                settingsIcon("waveform")
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Default Audio Delay")
                                         .font(.subheadline.weight(.medium))
@@ -66,7 +66,7 @@ struct SettingsView: View {
                                             .font(.caption.bold())
                                             .foregroundStyle(.white)
                                             .frame(width: 28, height: 28)
-                                            .background(Color.white.opacity(0.12), in: Circle())
+                                            .background(Color.white.opacity(0.10), in: Circle())
                                     }
                                     .buttonStyle(.plain)
 
@@ -77,7 +77,7 @@ struct SettingsView: View {
                                             .font(.caption.bold())
                                             .foregroundStyle(.white)
                                             .frame(width: 28, height: 28)
-                                            .background(Color.white.opacity(0.12), in: Circle())
+                                            .background(Color.white.opacity(0.10), in: Circle())
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -88,7 +88,7 @@ struct SettingsView: View {
                             frostedDivider
 
                             HStack(spacing: 12) {
-                                settingsIcon("moon.stars.fill", color: .orange)
+                                settingsIcon("moon.stars")
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Night Mode (Dialogue Boost)")
                                         .font(.subheadline.weight(.medium))
@@ -100,7 +100,7 @@ struct SettingsView: View {
                                 Spacer()
                                 Toggle("", isOn: $settings.nightModeEnabled)
                                     .labelsHidden()
-                                    .tint(.orange)
+                                    .tint(.white.opacity(0.35))
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
@@ -108,7 +108,7 @@ struct SettingsView: View {
                             frostedDivider
 
                             HStack(spacing: 12) {
-                                settingsIcon("forward.end.fill", color: .teal)
+                                settingsIcon("forward.end")
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Auto-Next Episode")
                                         .font(.subheadline.weight(.medium))
@@ -128,7 +128,7 @@ struct SettingsView: View {
                             frostedDivider
 
                             HStack(spacing: 12) {
-                                settingsIcon("lock.shield.fill", color: Color(red: 0.22, green: 0.72, blue: 0.44))
+                                settingsIcon("lock.shield")
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Lock-Screen / Screen-Off Playback")
                                         .font(.subheadline.weight(.medium))
@@ -148,7 +148,7 @@ struct SettingsView: View {
                             frostedDivider
 
                             HStack(spacing: 12) {
-                                settingsIcon("pip.fill", color: Color(red: 0.38, green: 0.42, blue: 0.92))
+                                settingsIcon("pip")
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Auto Picture-in-Picture")
                                         .font(.subheadline.weight(.medium))
@@ -169,7 +169,7 @@ struct SettingsView: View {
                         // Content & Safety (with 4-digit 18+ PIN Lock)
                         settingsGroup("CONTENT & SAFETY") {
                             HStack(spacing: 12) {
-                                settingsIcon("hand.raised.fill", color: Color(red: 0.88, green: 0.28, blue: 0.28))
+                                settingsIcon("hand.raised")
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Restrict 18+ Content")
                                         .font(.subheadline.weight(.medium))
@@ -205,7 +205,7 @@ struct SettingsView: View {
                                 showPinSetupAlert = true
                             } label: {
                                 HStack(spacing: 12) {
-                                    settingsIcon("lock.fill", color: .indigo)
+                                    settingsIcon("lock")
                                     Text(settings.kidsPin.isEmpty ? "Set 4-Digit 18+ PIN Lock" : "Change / Remove 18+ PIN Lock")
                                         .font(.subheadline.weight(.medium))
                                         .foregroundStyle(.white)
@@ -222,7 +222,7 @@ struct SettingsView: View {
                         // Offline Downloads Storage
                         settingsGroup("OFFLINE DOWNLOADS") {
                             HStack(spacing: 12) {
-                                settingsIcon("arrow.down.circle.fill", color: .cyan)
+                                settingsIcon("arrow.down.circle")
                                 Text("Downloaded Titles")
                                     .font(.subheadline.weight(.medium))
                                     .foregroundStyle(.white)
@@ -240,10 +240,10 @@ struct SettingsView: View {
                                     showDeleteDownloadsConfirm = true
                                 } label: {
                                     HStack(spacing: 12) {
-                                        settingsIcon("trash.fill", color: .red)
+                                        settingsIcon("trash", isDestructive: true)
                                         Text("Delete All Offline Downloads")
                                             .font(.subheadline.weight(.semibold))
-                                            .foregroundStyle(.red)
+                                            .foregroundStyle(.red.opacity(0.92))
                                         Spacer()
                                     }
                                     .padding(.horizontal, 14)
@@ -255,7 +255,7 @@ struct SettingsView: View {
                         // Kino Google Photos Albums
                         settingsGroup("KINO GOOGLE PHOTOS ALBUMS") {
                             VStack(alignment: .leading, spacing: 6) {
-                                Label("Main 1080p/4K Library URL", systemImage: "photo.stack.fill")
+                                Label("Main 1080p/4K Library URL", systemImage: "photo.stack")
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(.white.opacity(0.62))
                                 TextField("https://photos.google.com/share/...", text: $settings.mainAlbumUrl)
@@ -271,7 +271,7 @@ struct SettingsView: View {
                             frostedDivider
 
                             VStack(alignment: .leading, spacing: 6) {
-                                Label("4K Vault Album URL", systemImage: "4k.tv.fill")
+                                Label("4K Vault Album URL", systemImage: "4k.tv")
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(.white.opacity(0.62))
                                 TextField("https://photos.google.com/share/...", text: $settings.vault4KAlbumUrl)
@@ -290,10 +290,10 @@ struct SettingsView: View {
                                 settings.resetDefaultAlbums()
                             } label: {
                                 HStack(spacing: 12) {
-                                    settingsIcon("arrow.uturn.backward", color: .orange)
+                                    settingsIcon("arrow.uturn.backward")
                                     Text("Restore Default Kino Albums")
                                         .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.orange)
+                                        .foregroundStyle(.white.opacity(0.88))
                                     Spacer()
                                 }
                                 .padding(.horizontal, 14)
@@ -350,7 +350,7 @@ struct SettingsView: View {
                         // Library Status & Actions
                         settingsGroup("LIBRARY & SYNC") {
                             HStack(spacing: 12) {
-                                settingsIcon("film.stack.fill", color: .purple)
+                                settingsIcon("film.stack")
                                 Text("Main Library")
                                     .font(.subheadline.weight(.medium))
                                     .foregroundStyle(.white)
@@ -365,7 +365,7 @@ struct SettingsView: View {
                             frostedDivider
 
                             HStack(spacing: 12) {
-                                settingsIcon("4k.tv.fill", color: .cyan)
+                                settingsIcon("4k.tv")
                                 Text("4K Vault")
                                     .font(.subheadline.weight(.medium))
                                     .foregroundStyle(.white)
@@ -380,7 +380,7 @@ struct SettingsView: View {
                             frostedDivider
 
                             HStack(spacing: 12) {
-                                settingsIcon("checkmark.circle.fill", color: .green)
+                                settingsIcon("checkmark.circle")
                                 Text("Watched History")
                                     .font(.subheadline.weight(.medium))
                                     .foregroundStyle(.white)
@@ -398,10 +398,10 @@ struct SettingsView: View {
                                 Task { await repo.refreshAll(force: true) }
                             } label: {
                                 HStack(spacing: 12) {
-                                    settingsIcon("arrow.clockwise", color: .blue)
+                                    settingsIcon("arrow.clockwise")
                                     Text("Sync All Albums Now")
                                         .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(.blue)
+                                        .foregroundStyle(.white)
                                     Spacer()
                                     if repo.isLoadingMain || repo.isLoadingVault {
                                         ProgressView().tint(.white)
@@ -417,10 +417,10 @@ struct SettingsView: View {
                                 showResetConfirm = true
                             } label: {
                                 HStack(spacing: 12) {
-                                    settingsIcon("trash.fill", color: .red)
+                                    settingsIcon("trash", isDestructive: true)
                                     Text("Clear Poster Cache & Resync")
                                         .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(.red)
+                                        .foregroundStyle(.red.opacity(0.92))
                                     Spacer()
                                 }
                                 .padding(.horizontal, 14)
@@ -431,7 +431,7 @@ struct SettingsView: View {
                         // Version Footer
                         HStack {
                             Spacer()
-                            Text("Kino · v1.4.0 (Build 5)")
+                            Text("Kino · v1.5.0 (Build 6)")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.white.opacity(0.36))
                             Spacer()
@@ -507,12 +507,20 @@ struct SettingsView: View {
         }
     }
 
-    private func settingsIcon(_ systemName: String, color: Color) -> some View {
+    // Minimalistic modern monochrome frosted SF Symbol badge
+    private func settingsIcon(_ systemName: String, isDestructive: Bool = false) -> some View {
         Image(systemName: systemName)
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(.white)
+            .font(.system(size: 13.5, weight: .medium))
+            .foregroundStyle(isDestructive ? Color.red.opacity(0.88) : Color.white.opacity(0.86))
             .frame(width: 28, height: 28)
-            .background(color.opacity(0.85), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isDestructive ? Color.red.opacity(0.11) : Color.white.opacity(0.07))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(isDestructive ? Color.red.opacity(0.20) : Color.white.opacity(0.10), lineWidth: 0.5)
+            )
     }
 
     private var frostedDivider: some View {

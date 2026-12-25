@@ -1,6 +1,26 @@
 import SwiftUI
 import UIKit
 
+private struct HomeScrollOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
+enum HomeQuickFilter: String, CaseIterable, Identifiable {
+    case all = "All"
+    case movies = "Movies"
+    case series = "Series"
+    case uhd4K = "4K"
+    case bollywood = "Bollywood"
+    case hollywood = "Hollywood"
+    case anime = "Anime"
+    case south = "South"
+
+    var id: String { rawValue }
+}
+
 struct HomeView: View {
     @ObservedObject var repo = KinoRepository.shared
     @ObservedObject var settings = KinoSettings.shared
@@ -13,11 +33,15 @@ struct HomeView: View {
     @State private var showCastSheet = false
     @State private var heroIndex = 0
     @State private var searchText = ""
+    @State private var activeFilter: HomeQuickFilter = .all
+    @State private var hideFloatingHeader = false
     @FocusState private var isSearchFocused: Bool
 
     private let impactHaptic = UIImpactFeedbackGenerator(style: .light)
+    private let selectionHaptic = UISelectionFeedbackGenerator()
+    private let heroTimer = Timer.publish(every: 6.5, on: .main, in: .common).autoconnect()
 
-    private let searchColumns = [
+    private let gridColumns = [
         GridItem(.adaptive(minimum: 108, maximum: 148), spacing: 14)
     ]
 
@@ -39,10 +63,35 @@ struct HomeView: View {
         }
     }
 
+    private var filteredEntries: [CatalogEntry] {
+        switch activeFilter {
+        case .all:
+            return repo.groupedMainCatalog
+        case .movies:
+            return repo.groupedMainCatalog.filter { !$0.isSeries }
+        case .series:
+            return repo.groupedMainCatalog.filter { $0.isSeries }
+        case .uhd4K:
+            return repo.groupedAllCatalog.filter { $0.representative.is4K }
+        case .bollywood:
+            return repo.groupedAllCatalog.filter { $0.category.localizedCaseInsensitiveContains("bollywood") }
+        case .hollywood:
+            return repo.groupedAllCatalog.filter { $0.category.localizedCaseInsensitiveContains("hollywood") }
+        case .anime:
+            return repo.groupedAllCatalog.filter {
+                $0.category.localizedCaseInsensitiveContains("anime") ||
+                $0.representative.meta.genres.localizedCaseInsensitiveContains("anime") ||
+                $0.representative.meta.genres.localizedCaseInsensitiveContains("animation")
+            }
+        case .south:
+            return repo.groupedAllCatalog.filter { $0.category.localizedCaseInsensitiveContains("south") }
+        }
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 22) {
                     if repo.groupedMainCatalog.isEmpty {
                         emptyOrLoadingView
                     } else if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -51,22 +100,61 @@ struct HomeView: View {
                         inlineSearchResultsSection
                     } else {
                         heroCarousel
-                        homeSearchBarRow
-                        continueWatchingShelf
-                        watchlistShelf
-                        offlineDownloadsShelf
-                        recentlyAddedShelf
-                        franchiseCollectionsShelf
-                        ForEach(MovieCategorizer.subCategories, id: \.self) { cat in
-                            let items = repo.entries(forCategory: cat)
-                            if !items.isEmpty {
-                                categoryShelf(title: cat, entries: items)
-                            }
+                        VStack(spacing: 12) {
+                            homeSearchBarRow
+                            quickFilterBar
                         }
-                        recentlyWatchedShelf
+
+                        if activeFilter != .all {
+                            filteredGridSection
+                        } else {
+                            continueWatchingShelf
+                            watchlistShelf
+                            offlineDownloadsShelf
+                            recentlyAddedShelf
+                            franchiseCollectionsShelf
+                            ForEach(MovieCategorizer.subCategories, id: \.self) { cat in
+                                let items = repo.entries(forCategory: cat)
+                                if !items.isEmpty {
+                                    categoryShelf(title: cat, entries: items)
+                                }
+                            }
+                            recentlyWatchedShelf
+                        }
                     }
                 }
+                .background(
+                    GeometryReader { geo in
+                        Color.clear.preference(
+                            key: HomeScrollOffsetKey.self,
+                            value: geo.frame(in: .named("homeScroll")).minY
+                        )
+                    }
+                )
                 .padding(.bottom, 148)
+            }
+            .coordinateSpace(name: "homeScroll")
+            .onPreferenceChange(HomeScrollOffsetKey.self) { minY in
+                let shouldHide = searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && minY < -170
+                if shouldHide != hideFloatingHeader {
+                    withAnimation(.easeInOut(duration: 0.22)) {
+                        hideFloatingHeader = shouldHide
+                    }
+                }
+            }
+            .onReceive(heroTimer) { _ in
+                let heroes = repo.heroEntries
+                guard heroes.count > 1,
+                      searchText.isEmpty,
+                      activeFilter == .all,
+                      selectedEntry == nil,
+                      selectedFranchise == nil,
+                      !showCastSheet,
+                      !playback.isPresented,
+                      !hideFloatingHeader else { return }
+                withAnimation(.easeInOut(duration: 0.55)) {
+                    heroIndex = (heroIndex + 1) % heroes.count
+                }
             }
             .background(Color(red: 0.03, green: 0.035, blue: 0.05).ignoresSafeArea())
             .ignoresSafeArea(edges: .top)
@@ -86,6 +174,8 @@ struct HomeView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .frostedCapsule(strokeOpacity: 0.10)
+                    .opacity(hideFloatingHeader ? 0 : 1)
+                    .allowsHitTesting(!hideFloatingHeader)
                 }
 
                 ToolbarItem(placement: .topBarTrailing) {
@@ -106,6 +196,8 @@ struct HomeView: View {
                         .padding(.vertical, 6)
                         .frostedCapsule(strokeOpacity: 0.10)
                     }
+                    .opacity(hideFloatingHeader ? 0 : 1)
+                    .allowsHitTesting(!hideFloatingHeader)
                 }
             }
             .toolbarBackground(.hidden, for: .navigationBar)
@@ -186,6 +278,85 @@ struct HomeView: View {
         .padding(.horizontal, 18)
     }
 
+    // MARK: - Compact Frosted Genre / Type Filter Pills
+
+    private var quickFilterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(HomeQuickFilter.allCases) { filter in
+                    let isSelected = activeFilter == filter
+                    Button {
+                        guard activeFilter != filter else { return }
+                        selectionHaptic.selectionChanged()
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                            activeFilter = filter
+                        }
+                    } label: {
+                        Text(filter.rawValue)
+                            .font(.system(size: 13, weight: isSelected ? .bold : .medium, design: .rounded))
+                            .foregroundStyle(isSelected ? .white : .white.opacity(0.68))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 7.5)
+                            .background(
+                                ZStack {
+                                    Capsule().fill(.ultraThinMaterial)
+                                    Capsule().fill(Color.white.opacity(isSelected ? 0.18 : 0.03))
+                                }
+                            )
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(Color.white.opacity(isSelected ? 0.28 : 0.09), lineWidth: isSelected ? 0.75 : 0.5)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 18)
+        }
+    }
+
+    @ViewBuilder
+    private var filteredGridSection: some View {
+        let items = filteredEntries
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text(activeFilter.rawValue)
+                    .font(.system(size: 19, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                Spacer()
+                Text("\(items.count)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.45))
+            }
+            .padding(.horizontal, 18)
+
+            if items.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "film.stack")
+                        .font(.system(size: 30))
+                        .foregroundStyle(.white.opacity(0.32))
+                    Text("No titles in \(activeFilter.rawValue)")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.58))
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 36)
+            } else {
+                LazyVGrid(columns: gridColumns, spacing: 18) {
+                    ForEach(items) { entry in
+                        Button {
+                            selectedEntry = entry
+                        } label: {
+                            CatalogCardView(entry: entry, width: 112)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+
     private func pickSurpriseMovie() {
         let unwatched = repo.allVisibleMovies.filter { !settings.isWatched($0.mediaKey) && !$0.title.hasPrefix("Movie #") }
         let pool = unwatched.isEmpty ? repo.allVisibleMovies : unwatched
@@ -221,7 +392,7 @@ struct HomeView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 48)
             } else {
-                LazyVGrid(columns: searchColumns, spacing: 18) {
+                LazyVGrid(columns: gridColumns, spacing: 18) {
                     ForEach(results) { entry in
                         Button {
                             isSearchFocused = false
@@ -237,7 +408,7 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - Hero Carousel
+    // MARK: - Hero Carousel (Clean Breathing Gap Above Page Dots + 6.5s Auto-Slide)
 
     private var heroCarousel: some View {
         let heroes = repo.heroEntries
@@ -249,7 +420,7 @@ struct HomeView: View {
                         urlString: movie.displayBackdropUrl,
                         fallbackUrlString: movie.displayPosterUrl
                     )
-                    .frame(height: 465)
+                    .frame(height: 485)
                     .frame(maxWidth: .infinity)
                     .clipped()
 
@@ -335,13 +506,14 @@ struct HomeView: View {
                         }
                         .padding(.top, 4)
                     }
-                    .padding(.bottom, 30)
+                    // Generous 54pt bottom padding gives ~18pt crisp breathing gap above page indicator dots
+                    .padding(.bottom, 54)
                 }
                 .tag(idx)
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .automatic))
-        .frame(height: 465)
+        .frame(height: 485)
     }
 
     // MARK: - Home Shelves

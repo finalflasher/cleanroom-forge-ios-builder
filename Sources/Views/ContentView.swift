@@ -59,7 +59,7 @@ struct ContentView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            // Keep all 3 tabs alive in memory so switching tabs never destroys/rebuilds ScrollViews!
+            // Keep all 3 tabs alive in memory so switching tabs never destroys/rebuilds ScrollViews
             ZStack {
                 HomeView()
                     .opacity(activeTab == .home ? 1 : 0)
@@ -84,7 +84,7 @@ struct ContentView: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
-                // 120fps Butter-Smooth Matte Frosted Glass 3-Tab Capsule (Strictly Concentric 5pt Inset)
+                // 120fps Matte Frosted Glass 3-Tab Capsule (Strictly Concentric 5pt Uniform Inset on All 4 Edges)
                 frostedSwipeableTabBar
             }
             .padding(.bottom, 6)
@@ -92,19 +92,15 @@ struct ContentView: View {
         }
         .preferredColorScheme(.dark)
         .fontDesign(.rounded)
-        .fullScreenCover(isPresented: $playback.isPresented) {
-            KinoPlayerView()
-                .fontDesign(.rounded)
-        }
         .task {
             await repo.refreshAll(force: repo.mainMovies.isEmpty)
         }
     }
 
     private func youtubeMiniPlayerBar(movie: MovieItem) -> some View {
+        // Strictly concentric geometry: Outer R = 16pt, Padding = 8pt -> Inner thumbnail R = 8pt
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                // Live 16:9 AVPlayerLayer preview (or poster when casting remotely)
                 ZStack {
                     if castManager.isAnyRemoteCasting {
                         KinoCachedImage(
@@ -117,9 +113,9 @@ struct ContentView: View {
                 }
                 .frame(width: 78, height: 44)
                 .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(.white.opacity(0.12), lineWidth: 0.5)
                 )
 
@@ -172,15 +168,14 @@ struct ContentView: View {
                     }
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .bold))
+                        .font(.system(size: 12.5, weight: .bold))
                         .foregroundStyle(.white.opacity(0.75))
                         .frame(width: 30, height: 30)
                         .background(Color.white.opacity(0.09), in: Circle())
                 }
                 .buttonStyle(.plain)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(8)
 
             // Thin progress bar along bottom edge
             GeometryReader { geo in
@@ -207,7 +202,7 @@ struct ContentView: View {
         let tabs = KinoTab.allCases
         let count = CGFloat(tabs.count)
         let visualSelectedTab = hoveredTabDuringDrag ?? activeTab
-        let inset: CGFloat = 5 // Strictly uniform 5pt inset on top, bottom, left, and right (concentric capsule)
+        let inset: CGFloat = 5 // Exact 5pt uniform inset on top, bottom, left, and right
 
         return GeometryReader { geo in
             let innerWidth = max(1, geo.size.width - inset * 2)
@@ -216,7 +211,7 @@ struct ContentView: View {
             let clampedPos = min(max(currentPos, 0), count - 1)
 
             ZStack(alignment: .leading) {
-                // Concentric inner frosted pill: R_inner = R_outer - 5pt, uniform 5pt margin on all 4 edges
+                // Concentric inner frosted pill: R_outer = 29pt, R_inner = 24pt (R_outer - 5pt)
                 Capsule()
                     .fill(Color.white.opacity(isDraggingTabBar ? 0.18 : 0.13))
                     .overlay(
@@ -257,6 +252,8 @@ struct ContentView: View {
                 }
                 .padding(.horizontal, inset)
             }
+            // Lock ZStack to full GeometryReader height (58pt) so top & bottom inset stays strictly 5pt
+            .frame(width: geo.size.width, height: geo.size.height)
             .frostedCapsule(strokeOpacity: 0.12)
             .shadow(color: .black.opacity(0.45), radius: 18, y: 8)
             .contentShape(Capsule())

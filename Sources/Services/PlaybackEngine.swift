@@ -68,6 +68,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
     private var autoPiPCancellable: AnyCancellable?
     private var sleepTimerTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
+    private var stallWatchdogTask: Task<Void, Never>?
     private weak var phonePlayerLayer: AVPlayerLayer?
     private weak var miniPlayerLayer: AVPlayerLayer?
     private var externalWindow: UIWindow?
@@ -110,6 +111,8 @@ final class PlaybackEngine: NSObject, ObservableObject {
         autoPiPCancellable = KinoSettings.shared.$autoPiP.sink { [weak self] enabled in
             self?.pipController?.canStartPictureInPictureAutomaticallyFromInline = enabled
         }
+        // Kino v1.5.0: End any stale Live Activity so only native iOS Lock Screen media controls show
+        LiveActivityManager.shared.end()
     }
 
     func configureAudioSession() {
@@ -130,6 +133,10 @@ final class PlaybackEngine: NSObject, ObservableObject {
                 guard let self else { return }
                 self.isPlaying = (p.timeControlStatus == .playing)
                 self.isBuffering = (p.timeControlStatus == .waitingToPlayAtSpecifiedRate)
+                if self.isPlaying {
+                    self.stallWatchdogTask?.cancel()
+                    self.stallWatchdogTask = nil
+                }
                 self.updateNowPlayingInfo()
                 self.syncLiveActivity(force: true)
             }
@@ -196,9 +203,23 @@ final class PlaybackEngine: NSObject, ObservableObject {
         }
     }
 
+    private func isNonNativeContainer(_ movie: MovieItem) -> Bool {
+        let low = (movie.rawFilename ?? "").lowercased()
+        return low.hasSuffix(".mkv") || low.hasSuffix(".avi") || low.hasSuffix(".webm") || low.hasSuffix(".flv") || low.hasSuffix(".wmv")
+    }
+
     func play(movie: MovieItem, qualityOverride: StreamQualityPreference? = nil, forceStartPosition: Double? = nil) {
+        stallWatchdogTask?.cancel()
+        stallWatchdogTask = nil
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+
         currentMovie = movie
         currentSeriesGroup = KinoRepository.shared.seriesGroup(containing: movie)
+        currentTime = 0
+        duration = 0
+        isPlaying = false
+        isBuffering = true
         isMinimized = false
         isPresented = true
         isResolving = true
@@ -281,11 +302,15 @@ final class PlaybackEngine: NSObject, ObservableObject {
             return
         }
 
-        // Smart Auto-4K -> DASH Resume Rule:
-        // Start from 0:00 in Original 4K (=dv); if resuming mid-movie (> 30s), start directly in Fast-Seek DASH 1080p!
+        // Smart Auto-4K -> DASH Resume & Non-Native Container Rule:
+        // 1) Non-native iOS containers (.mkv, .avi, .webm, .flv, .wmv) stall on AVPlayer in Original mode -> start directly in 1080p DASH/MP4 (<1s start).
+        // 2) If resuming mid-movie (> 30s), start directly in Fast-Seek DASH 1080p.
         let basePref = qualityOverride ?? KinoSettings.shared.preferredQuality
         let effectivePref: StreamQualityPreference
-        if basePref == .smartAuto4K && resumeSec > 30 {
+        if basePref == .smartAuto4K && isNonNativeContainer(movie) {
+            effectivePref = .auto1080p
+            didFallbackToMP4 = true
+        } else if basePref == .smartAuto4K && resumeSec > 30 {
             effectivePref = .auto1080p
             showToast("Resuming in DASH Fast-Seek")
         } else {
@@ -369,6 +394,27 @@ final class PlaybackEngine: NSObject, ObservableObject {
         player.play()
         attachExternalDisplayIfConnected()
         updateNowPlayingInfo()
+
+        // 6-second stall watchdog: if an Original stream fails to start playing (e.g., unsupported codec/container), auto-fallback to 1080p DASH
+        stallWatchdogTask?.cancel()
+        if stream.isOriginal && !stream.isOfflineLocal && !didFallbackToMP4, let watchedMovie = currentMovie {
+            let watchedURL = stream.url
+            stallWatchdogTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    guard let self,
+                          self.currentMovie?.id == watchedMovie.id,
+                          self.currentStream?.url == watchedURL,
+                          !self.isPlaying,
+                          self.currentTime < 1.5,
+                          !self.didFallbackToMP4 else { return }
+                    self.didFallbackToMP4 = true
+                    self.showToast("Switching to 1080p DASH…")
+                    self.play(movie: watchedMovie, qualityOverride: .auto1080p, forceStartPosition: max(resumeSec, self.currentTime))
+                }
+            }
+        }
     }
 
     // MARK: - Live HDR Detection, Dual-Audio Track Switcher & Stream Health
@@ -802,6 +848,8 @@ final class PlaybackEngine: NSObject, ObservableObject {
     }
 
     func closePlayer() {
+        stallWatchdogTask?.cancel()
+        stallWatchdogTask = nil
         KinoOrientationHelper.resetToDefault()
         sleepTimerTask?.cancel()
         sleepTimerOption = .off
@@ -833,40 +881,14 @@ final class PlaybackEngine: NSObject, ObservableObject {
         updateNowPlayingInfo()
     }
 
-    // MARK: - Live Activity Sync
+    // MARK: - Live Activity Sync (Disabled in v1.5.0 to avoid duplicate Lock Screen card below native media player)
 
     private func startLiveActivity(for movie: MovieItem, stream: ResolvedStream) {
-        let se = SeriesGrouper.effectiveSeasonEpisode(for: movie)
-        let sub = (se.season > 0 && se.episode > 0)
-            ? String(format: "S%02d · E%02d", se.season, se.episode)
-            : (movie.meta.year.isEmpty ? movie.category : "\(movie.category) · \(movie.meta.year)")
-        let qShort = stream.isOfflineLocal ? "Offline" : (stream.isOriginal ? "4K" : (stream.qualityLabel.contains("720") ? "720p" : "DASH"))
-        LiveActivityManager.shared.start(
-            mediaKey: movie.mediaKey,
-            title: movie.title,
-            subtitle: sub,
-            qualityLabel: qShort,
-            destinationName: CastManager.shared.activeDestinationName,
-            isCasting: CastManager.shared.isAnyRemoteCasting || isExternalDisplayActive,
-            isPlaying: true,
-            currentTime: currentTime,
-            duration: duration
-        )
+        LiveActivityManager.shared.end()
     }
 
     private func syncLiveActivity(force: Bool) {
-        guard currentMovie != nil else { return }
-        let qShort = (currentStream?.isOfflineLocal == true) ? "Offline"
-            : ((currentStream?.isOriginal == true) ? "4K" : ((currentStream?.qualityLabel.contains("720") == true) ? "720p" : "DASH"))
-        LiveActivityManager.shared.update(
-            isPlaying: isPlaying,
-            isCasting: CastManager.shared.isAnyRemoteCasting || isExternalDisplayActive,
-            currentTime: currentTime,
-            duration: duration,
-            destinationName: CastManager.shared.activeDestinationName,
-            qualityLabel: qShort,
-            force: force
-        )
+        // Native iOS Lock Screen media controls (MPNowPlayingInfoCenter) handle playback controls cleanly.
     }
 
     // MARK: - Phone AVPlayerLayer & Native Auto-PiP Attachment

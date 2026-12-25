@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Combine
 
 final class KinoAppDelegate: NSObject, UIApplicationDelegate {
     static var orientationLock: UIInterfaceOrientationMask = .allButUpsideDown
@@ -32,7 +33,9 @@ enum KinoOrientationHelper {
         KinoAppDelegate.orientationLock = .allButUpsideDown
         if let scene = activeWindowScene {
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
-            scene.windows.first?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            for win in scene.windows {
+                win.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            }
         }
     }
 
@@ -44,20 +47,99 @@ enum KinoOrientationHelper {
     private static func setOrientation(_ mask: UIInterfaceOrientationMask) {
         KinoAppDelegate.orientationLock = mask
         guard let scene = activeWindowScene else { return }
-        scene.windows.first?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        for win in scene.windows {
+            win.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        }
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
             // Allow natural rotation again after geometry update settles
             KinoAppDelegate.orientationLock = .allButUpsideDown
-            scene.windows.first?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            for win in scene.windows {
+                win.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            }
         }
     }
 
-    private static var activeWindowScene: UIWindowScene? {
+    static var activeWindowScene: UIWindowScene? {
         UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .first(where: { $0.activationState == .foregroundActive })
             ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+    }
+}
+
+/// Presents `KinoPlayerView` in a dedicated top-level `UIWindow` above any active SwiftUI `.sheet`,
+/// eliminating the brief Home-screen flash when tapping Play from Movie or Series detail sheets.
+@MainActor
+final class KinoPlayerWindowManager {
+    static let shared = KinoPlayerWindowManager()
+
+    private var playerWindow: UIWindow?
+    private var cancellable: AnyCancellable?
+
+    private init() {
+        cancellable = PlaybackEngine.shared.$isPresented
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] presented in
+                if presented {
+                    self?.showPlayerWindow()
+                } else {
+                    self?.hidePlayerWindow()
+                }
+            }
+    }
+
+    private func showPlayerWindow() {
+        guard let scene = KinoOrientationHelper.activeWindowScene else { return }
+
+        if let existing = playerWindow {
+            existing.isHidden = false
+            existing.makeKeyAndVisible()
+            UIView.animate(withDuration: 0.20, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+                existing.alpha = 1.0
+            }
+            return
+        }
+
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .normal + 1
+        window.backgroundColor = .black
+
+        let hosting = UIHostingController(
+            rootView: KinoPlayerView()
+                .fontDesign(.rounded)
+                .preferredColorScheme(.dark)
+        )
+        hosting.view.backgroundColor = .black
+        window.rootViewController = hosting
+        window.alpha = 0.0
+        window.isHidden = false
+        window.makeKeyAndVisible()
+        self.playerWindow = window
+
+        UIView.animate(withDuration: 0.20, delay: 0, options: [.curveEaseOut]) {
+            window.alpha = 1.0
+        }
+    }
+
+    private func hidePlayerWindow() {
+        guard let window = playerWindow else { return }
+        let scene = window.windowScene ?? KinoOrientationHelper.activeWindowScene
+
+        UIView.animate(withDuration: 0.20, delay: 0, options: [.curveEaseIn, .beginFromCurrentState]) {
+            window.alpha = 0.0
+        } completion: { [weak self] _ in
+            Task { @MainActor in
+                guard let self, !PlaybackEngine.shared.isPresented else { return }
+                window.isHidden = true
+                window.rootViewController = nil
+                self.playerWindow = nil
+                if let mainWindow = scene?.windows.first(where: { $0 !== window && !$0.isHidden }) {
+                    mainWindow.makeKeyAndVisible()
+                }
+            }
+        }
     }
 }
 
@@ -69,6 +151,7 @@ struct KinoApp: App {
         Self.configureUnifiedRoundedTypography()
         _ = PlaybackEngine.shared
         _ = CastManager.shared
+        _ = KinoPlayerWindowManager.shared
     }
 
     private static func configureUnifiedRoundedTypography() {
