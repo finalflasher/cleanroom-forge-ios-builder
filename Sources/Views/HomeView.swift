@@ -423,16 +423,18 @@ struct HomeView: View {
             }
             .toolbarBackground(.hidden, for: .navigationBar)
             .fullScreenCover(item: $selectedEntry) { entry in
-                switch entry {
-                case .movie(let m):
-                    MovieDetailView(movie: m)
-                        .fontDesign(.rounded)
-                case .series(let s):
-                    SeriesDetailView(series: s)
-                        .fontDesign(.rounded)
+                Group {
+                    switch entry {
+                    case .movie(let m):
+                        MovieDetailView(movie: m)
+                    case .series(let s):
+                        SeriesDetailView(series: s)
+                    }
                 }
+                .fontDesign(.rounded)
+                .kinoBlurBleedDismiss(showGrabber: true)
             }
-            .sheet(item: $selectedFranchise) { franchise in
+            .fullScreenCover(item: $selectedFranchise) { franchise in
                 FranchiseDetailSheet(franchise: franchise) { movie in
                     selectedFranchise = nil
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
@@ -440,8 +442,9 @@ struct HomeView: View {
                     }
                 }
                 .fontDesign(.rounded)
+                .kinoBlurBleedDismiss(showGrabber: true)
             }
-            .sheet(item: $selectedShelf) { shelf in
+            .fullScreenCover(item: $selectedShelf) { shelf in
                 ShelfGridSheet(title: shelf.title, entries: shelf.entries) { entry in
                     selectedShelf = nil
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
@@ -449,6 +452,7 @@ struct HomeView: View {
                     }
                 }
                 .fontDesign(.rounded)
+                .kinoBlurBleedDismiss(showGrabber: true)
             }
             .sheet(isPresented: $showCastSheet) {
                 CastSheetView()
@@ -457,10 +461,12 @@ struct HomeView: View {
             .fullScreenCover(isPresented: $showSettingsSheet) {
                 SettingsView()
                     .fontDesign(.rounded)
+                    .kinoBlurBleedDismiss(showGrabber: true)
             }
             .fullScreenCover(isPresented: $showArchivesSheet) {
                 Vault4KView()
                     .fontDesign(.rounded)
+                    .kinoBlurBleedDismiss(showGrabber: true)
             }
             }
             }

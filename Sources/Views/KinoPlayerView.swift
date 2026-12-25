@@ -1449,16 +1449,18 @@ struct KinoPlayerView: View {
             .scaleEffect(max(0.86, 1.0 - (dragDownOffset / 1200.0)))
             .offset(y: dragDownOffset)
             .ignoresSafeArea()
-            .gesture(
-                DragGesture(minimumDistance: 16, coordinateSpace: .global)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 14, coordinateSpace: .global)
                     .onChanged { value in
-                        guard !showCastMoreMenu else { return }
-                        if value.translation.height > 0 && abs(value.translation.height) > abs(value.translation.width) {
+                        guard !showCastMoreMenu, !isScrubbing else { return }
+                        // Allow swipe-down anywhere above the bottom volume slider & footer (top 72% of screen)
+                        guard value.startLocation.y < UIScreen.main.bounds.height * 0.72 else { return }
+                        if value.translation.height > 0 && abs(value.translation.height) > abs(value.translation.width) * 1.2 {
                             dragDownOffset = value.translation.height
                         }
                     }
                     .onEnded { value in
-                        guard !showCastMoreMenu else { return }
+                        guard !showCastMoreMenu, dragDownOffset > 0 else { return }
                         if dragDownOffset > 72 || value.predictedEndTranslation.height > 140 {
                             impactHaptic.impactOccurred()
                             let offscreenY = UIScreen.main.bounds.height + 60
@@ -1541,28 +1543,30 @@ struct KinoPlayerView: View {
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("VIDEO FIT")
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                        .tracking(0.8)
-                        .foregroundStyle(.white.opacity(0.48))
+                if playback.isExternalDisplayActive {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("VIDEO FIT")
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .tracking(0.8)
+                            .foregroundStyle(.white.opacity(0.48))
 
-                    HStack(spacing: 6) {
-                        ForEach(VideoAspectMode.allCases) { mode in
-                            let active = playback.aspectMode == mode
-                            Button {
-                                impactHaptic.impactOccurred()
-                                playback.aspectMode = mode
-                                playback.updateLayerGravity()
-                            } label: {
-                                Text(mode == .cropToFit ? "Crop" : mode.rawValue)
-                                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-                                    .foregroundStyle(active ? .black : .white.opacity(0.88))
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 8)
-                                    .background(Capsule().fill(active ? Color.white : Color.white.opacity(0.09)))
+                        HStack(spacing: 6) {
+                            ForEach(VideoAspectMode.allCases) { mode in
+                                let active = playback.aspectMode == mode
+                                Button {
+                                    impactHaptic.impactOccurred()
+                                    playback.aspectMode = mode
+                                    playback.updateLayerGravity()
+                                } label: {
+                                    Text(mode == .cropToFit ? "Crop" : mode.rawValue)
+                                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(active ? .black : .white.opacity(0.88))
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 8)
+                                        .background(Capsule().fill(active ? Color.white : Color.white.opacity(0.09)))
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }

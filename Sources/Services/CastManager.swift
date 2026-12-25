@@ -22,7 +22,15 @@ final class CastManager: ObservableObject {
     @Published var castVolume: Float = 0.8
 
     private var bonjourBrowser: NWBrowser?
+    private var airplayBrowser: NWBrowser?
     private var castV2Conn: NWConnection?
+    private var airplayCastVolConn: NWConnection?
+    private var airplayCastVolHost: String?
+    private var airplayCastVolReady: Bool = false
+    private var discoveredAirPlayTvs: [String: String] = [:]
+    private var samsungWsTask: URLSessionWebSocketTask?
+    private var samsungWsHost: String?
+    private var lastAirPlayVolumeStepLevel: Float = -1
     private nonisolated let netQueue = DispatchQueue(label: "com.finalflasher.kino.cast", qos: .userInitiated)
     private var castRequestId: Int = 1
     private var castTransportId: String = ""
@@ -99,8 +107,21 @@ final class CastManager: ObservableObject {
 
         if wasAirPlay != isAirPlayActive {
             PlaybackEngine.shared.handleAirPlayRouteChanged(isAirPlayActive: isAirPlayActive)
-            if isAirPlayActive && !discoveredDevices.contains(where: { $0.renderingControlURL != nil }) {
-                triggerSsdpScanIfNeeded(force: false)
+            if isAirPlayActive {
+                lastAirPlayVolumeStepLevel = AVAudioSession.sharedInstance().outputVolume
+                startChromecastBonjourDiscovery()
+                startAirPlayBonjourDiscovery()
+                if !discoveredDevices.contains(where: { $0.renderingControlURL != nil }) {
+                    triggerSsdpScanIfNeeded(force: false)
+                }
+            } else {
+                airplayCastVolConn?.cancel()
+                airplayCastVolConn = nil
+                airplayCastVolHost = nil
+                airplayCastVolReady = false
+                samsungWsTask?.cancel(with: .normalClosure, reason: nil)
+                samsungWsTask = nil
+                samsungWsHost = nil
             }
         }
     }
@@ -119,6 +140,8 @@ final class CastManager: ObservableObject {
     func stopDiscovery() {
         bonjourBrowser?.cancel()
         bonjourBrowser = nil
+        airplayBrowser?.cancel()
+        airplayBrowser = nil
         isScanning = false
     }
 
@@ -142,6 +165,42 @@ final class CastManager: ObservableObject {
         }
         browser.start(queue: netQueue)
         bonjourBrowser = browser
+    }
+
+    private func startAirPlayBonjourDiscovery() {
+        airplayBrowser?.cancel()
+        let descriptor = NWBrowser.Descriptor.bonjourWithTXTRecord(type: "_airplay._tcp", domain: "local.")
+        let params = NWParameters()
+        params.includePeerToPeer = true
+        let browser = NWBrowser(for: descriptor, using: params)
+        browser.browseResultsChangedHandler = { [weak self] results, _ in
+            for result in results {
+                guard case let .service(name, type, domain, _) = result.endpoint else { continue }
+                self?.resolveAirPlayHost(name: name, type: type, domain: domain)
+            }
+        }
+        browser.start(queue: netQueue)
+        airplayBrowser = browser
+    }
+
+    private nonisolated func resolveAirPlayHost(name: String, type: String, domain: String) {
+        let endpoint = NWEndpoint.service(name: name, type: type, domain: domain, interface: nil)
+        let conn = NWConnection(to: endpoint, using: .tcp)
+        conn.stateUpdateHandler = { [weak self] state in
+            if case .ready = state {
+                if let remote = conn.currentPath?.remoteEndpoint,
+                   case let .hostPort(host, _) = remote {
+                    let hostStr = Self.cleanHostString(host)
+                    Task { @MainActor in
+                        self?.discoveredAirPlayTvs[name] = hostStr
+                    }
+                }
+                conn.cancel()
+            } else if case .failed = state {
+                conn.cancel()
+            }
+        }
+        conn.start(queue: netQueue)
     }
 
     private nonisolated func resolveBonjourService(name: String, type: String, domain: String, friendlyName: String, modelName: String) {
@@ -410,18 +469,140 @@ final class CastManager: ObservableObject {
     /// AVPlayer stream volume and the LAN Smart TV's UPnP RenderingControl:1 hardware volume.
     func setAirPlayAndTvVolume(_ level: Float) {
         let clamped = min(max(level, 0), 1)
+        let prevLevel = lastAirPlayVolumeStepLevel >= 0 ? lastAirPlayVolumeStepLevel : castVolume
+        let delta = clamped - prevLevel
+        lastAirPlayVolumeStepLevel = clamped
+
         if abs(castVolume - clamped) > 0.004 {
             castVolume = clamped
         }
         PlaybackEngine.shared.player.volume = clamped
 
+        // 1) Sony BRAVIA / Android TV (Bonjour _googlecast._tcp -> direct CastV2 SET_VOLUME on port 8009, SideStore-safe)
+        if let ccTv = matchedChromecastTvForAirPlayVolume() {
+            sendAirPlayCastVolume(host: ccTv.host, port: ccTv.port, level: clamped)
+        }
+
+        // 2) Samsung Tizen Smart TV (Bonjour _airplay._tcp -> Tizen WebSocket KEY_VOLUP / KEY_VOLDOWN, SideStore-safe)
+        if abs(delta) > 0.005, let samsungHost = matchedSamsungAirPlayHost() {
+            let key = delta > 0 ? "KEY_VOLUP" : "KEY_VOLDOWN"
+            sendSamsungTizenVolumeKey(host: samsungHost, key: key)
+        }
+
+        // 3) Optional UPnP RenderingControl fallback if discovered
         if let tv = matchedLanTvForVolume() {
             pendingAirPlayVolumeAfterScan = nil
             sendThrottledDlnaVolume(device: tv, level: clamped)
         } else {
-            // Remember latest desired volume and trigger deduplicated off-main-thread SSDP scan
             pendingAirPlayVolumeAfterScan = clamped
             triggerSsdpScanIfNeeded(force: false)
+        }
+    }
+
+    private func matchedChromecastTvForAirPlayVolume() -> DiscoveredCastDevice? {
+        let chromecasts = discoveredDevices.filter { $0.kind == .chromecast }
+        guard !chromecasts.isEmpty else { return nil }
+        let apLower = airPlayDeviceName.lowercased()
+        if !apLower.isEmpty && apLower != "airplay" {
+            if let exact = chromecasts.first(where: {
+                let n = $0.name.lowercased()
+                return n.contains(apLower) || apLower.contains(n)
+            }) {
+                return exact
+            }
+        }
+        // Only fallback to Chromecast TV if no Samsung TV matched AirPlay name
+        if apLower.contains("samsung") || apLower.contains("au7600") { return nil }
+        return chromecasts.first(where: {
+            let n = ($0.name + " " + $0.modelName).lowercased()
+            return n.contains("bravia") || n.contains("sony") || n.contains("tv")
+        }) ?? chromecasts.first
+    }
+
+    private func matchedSamsungAirPlayHost() -> String? {
+        guard !discoveredAirPlayTvs.isEmpty else { return nil }
+        let apLower = airPlayDeviceName.lowercased()
+        if !apLower.isEmpty && apLower != "airplay" {
+            if let match = discoveredAirPlayTvs.first(where: {
+                let n = $0.key.lowercased()
+                return (n.contains(apLower) || apLower.contains(n)) && (n.contains("samsung") || n.contains("au7600") || n.contains("tv"))
+            }) {
+                return match.value
+            }
+        }
+        return discoveredAirPlayTvs.first(where: {
+            let n = $0.key.lowercased()
+            return n.contains("samsung") || n.contains("au7600") || n.contains("tizen")
+        })?.value
+    }
+
+    private func sendAirPlayCastVolume(host: String, port: Int, level: Float) {
+        let sendNow: (NWConnection) -> Void = { [weak self] conn in
+            guard let self else { return }
+            let dict: [String: Any] = [
+                "type": "SET_VOLUME",
+                "volume": ["level": Double(level)],
+                "requestId": self.nextReqId()
+            ]
+            guard let jsonData = try? JSONSerialization.data(withJSONObject: dict),
+                  let jsonStr = String(data: jsonData, encoding: .utf8) else { return }
+            let payload = Self.encodeCastMessage(source: "sender-0", dest: "receiver-0", ns: "urn:x-cast:com.google.cast.receiver", payloadUtf8: jsonStr)
+            var frame = Data(capacity: 4 + payload.count)
+            var len = UInt32(payload.count).bigEndian
+            withUnsafeBytes(of: &len) { frame.append(contentsOf: $0) }
+            frame.append(payload)
+            conn.send(content: frame, completion: .contentProcessed { _ in })
+        }
+
+        if let existing = airplayCastVolConn, airplayCastVolHost == host, airplayCastVolReady {
+            sendNow(existing)
+            return
+        }
+
+        airplayCastVolConn?.cancel()
+        airplayCastVolHost = host
+        airplayCastVolReady = false
+        let tlsOpts = NWProtocolTLS.Options()
+        sec_protocol_options_set_verify_block(tlsOpts.securityProtocolOptions, { _, _, complete in complete(true) }, netQueue)
+        let conn = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: UInt16(port)) ?? 8009, using: NWParameters(tls: tlsOpts))
+        airplayCastVolConn = conn
+        conn.stateUpdateHandler = { [weak self] state in
+            Task { @MainActor in
+                guard let self, self.airplayCastVolConn === conn else { return }
+                if case .ready = state {
+                    self.airplayCastVolReady = true
+                    if let cData = try? JSONSerialization.data(withJSONObject: ["type": "CONNECT"]),
+                       let cStr = String(data: cData, encoding: .utf8) {
+                        let p = Self.encodeCastMessage(source: "sender-0", dest: "receiver-0", ns: "urn:x-cast:com.google.cast.tp.connection", payloadUtf8: cStr)
+                        var f = Data(capacity: 4 + p.count)
+                        var l = UInt32(p.count).bigEndian
+                        withUnsafeBytes(of: &l) { f.append(contentsOf: $0) }
+                        f.append(p)
+                        conn.send(content: f, completion: .contentProcessed { _ in })
+                    }
+                    sendNow(conn)
+                } else if case .failed = state {
+                    self.airplayCastVolReady = false
+                }
+            }
+        }
+        conn.start(queue: netQueue)
+    }
+
+    private func sendSamsungTizenVolumeKey(host: String, key: String) {
+        let cmd = "{\"method\":\"ms.remote.control\",\"params\":{\"Cmd\":\"Click\",\"DataOfCmd\":\"\(key)\",\"Option\":\"false\",\"TypeOfRemote\":\"SendRemoteKey\"}}"
+        if let ws = samsungWsTask, samsungWsHost == host, ws.state == .running {
+            ws.send(.string(cmd)) { _ in }
+            return
+        }
+        samsungWsTask?.cancel(with: .normalClosure, reason: nil)
+        guard let url = URL(string: "ws://\(host):8001/api/v2/channels/samsung.remote.control?name=Q2luZW1vbg==") else { return }
+        let ws = URLSession.shared.webSocketTask(with: url)
+        samsungWsTask = ws
+        samsungWsHost = host
+        ws.resume()
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.25) {
+            ws.send(.string(cmd)) { _ in }
         }
     }
 

@@ -95,3 +95,101 @@ extension View {
         modifier(FrostedCircleModifier(strokeOpacity: strokeOpacity))
     }
 }
+
+// MARK: - Unified App-Wide Blur-Bleed Swipe-Down Dismiss (Apple-Native Edge Bleed + Background Unblur)
+
+struct KinoBlurBleedDismissModifier: ViewModifier {
+    var showGrabber: Bool = true
+    @Environment(\.dismiss) private var dismiss
+    @State private var dragOffset: CGFloat = 0
+    @State private var isDraggingDown: Bool = false
+    private let impactHaptic = UIImpactFeedbackGenerator(style: .light)
+
+    func body(content: Content) -> some View {
+        let progress = min(max(dragOffset / 260.0, 0), 1)
+        let activeDrag = dragOffset > 1
+        let bleedOpacity = activeDrag ? max(0.0, 1.0 - Double(progress) * 0.72) : 1.0
+        let contentBlur: CGFloat = activeDrag ? progress * 7.5 : 0.0
+        let featherInset: CGFloat = activeDrag ? min(26.0, 8.0 + progress * 18.0) : 0.0
+        let featherBlur: CGFloat = activeDrag ? min(28.0, 10.0 + progress * 18.0) : 0.0
+
+        ZStack {
+            // Live frosted blur behind the modal that smoothly unblurs into the previous page as you swipe down
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                Color.black.opacity(0.42)
+            }
+            .opacity(max(0.0, 1.0 - Double(progress)))
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+
+            content
+                .overlay(alignment: .top) {
+                    if showGrabber {
+                        Capsule()
+                            .fill(Color.white.opacity(0.28))
+                            .frame(width: 38, height: 4.5)
+                            .padding(.top, 10)
+                            .opacity(max(0.0, 1.0 - Double(progress) * 2.5))
+                            .allowsHitTesting(false)
+                    }
+                }
+                .blur(radius: contentBlur)
+                .mask {
+                    if activeDrag {
+                        RoundedRectangle(cornerRadius: 42, style: .continuous)
+                            .inset(by: featherInset)
+                            .blur(radius: featherBlur)
+                    } else {
+                        Rectangle()
+                    }
+                }
+                .opacity(bleedOpacity)
+                .scaleEffect(max(0.88, 1.0 - (dragOffset / 1250.0)))
+                .offset(y: dragOffset)
+        }
+        .presentationBackground(.clear)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 14, coordinateSpace: .global)
+                .onChanged { value in
+                    if !isDraggingDown {
+                        guard value.startLocation.y < 230,
+                              value.translation.height > 0,
+                              abs(value.translation.height) > abs(value.translation.width) * 1.25 else {
+                            return
+                        }
+                        isDraggingDown = true
+                    }
+                    dragOffset = max(0, value.translation.height)
+                }
+                .onEnded { value in
+                    guard isDraggingDown else { return }
+                    isDraggingDown = false
+                    if dragOffset > 72 || value.predictedEndTranslation.height > 140 {
+                        impactHaptic.impactOccurred()
+                        let offscreenY = UIScreen.main.bounds.height + 60
+                        withAnimation(.easeIn(duration: 0.16)) {
+                            dragOffset = offscreenY
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+                            var tx = Transaction()
+                            tx.disablesAnimations = true
+                            withTransaction(tx) {
+                                dismiss()
+                            }
+                        }
+                    } else {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                            dragOffset = 0
+                        }
+                    }
+                }
+        )
+    }
+}
+
+extension View {
+    func kinoBlurBleedDismiss(showGrabber: Bool = true) -> some View {
+        modifier(KinoBlurBleedDismissModifier(showGrabber: showGrabber))
+    }
+}

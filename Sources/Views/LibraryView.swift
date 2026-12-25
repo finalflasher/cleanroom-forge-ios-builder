@@ -124,14 +124,16 @@ struct LibraryView: View {
                 await repo.refreshMainLibrary(force: true)
             }
             .fullScreenCover(item: $selectedEntry) { entry in
-                switch entry {
-                case .movie(let m):
-                    MovieDetailView(movie: m)
-                        .fontDesign(.rounded)
-                case .series(let s):
-                    SeriesDetailView(series: s)
-                        .fontDesign(.rounded)
+                Group {
+                    switch entry {
+                    case .movie(let m):
+                        MovieDetailView(movie: m)
+                    case .series(let s):
+                        SeriesDetailView(series: s)
+                    }
                 }
+                .fontDesign(.rounded)
+                .kinoBlurBleedDismiss(showGrabber: true)
             }
         }
     }
