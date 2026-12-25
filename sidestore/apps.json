@@ -904,13 +904,21 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/cinemon_icon.png?v=8",
       "tintColor": "#1C1C1E",
       "category": "entertainment",
-      "version": "1.11.6",
+      "version": "1.11.7",
       "versionDate": "2026-12-25",
-      "versionDescription": "App-wide Apple-style blur-bleed swipe-down dismiss with background unblur reveal across Cast Remote, Settings, Archives, Movie/Series Detail, Franchise & Shelf pages; SideStore-safe Bonjour TV volume bridge (Sony BRAVIA CastV2 + Samsung Tizen WebSocket); and hides non-working Fit/Crop/Stretch buttons during wireless AirPlay/Chromecast.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.6/Kino.ipa",
-      "size": 3056278,
+      "versionDescription": "Locked-120fps SoftBleedEdgeMask (eliminates top blur-mode lag & restore snap), true edge-to-edge full-screen Movie/Series Detail & Settings (zero top black cut behind Dynamic Island), poster-area swipe-down blur-bleed dismiss, and fixed Home pull-to-refresh spinning indicator + hero stretch.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.7/Kino.ipa",
+      "size": 3050841,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.11.7",
+          "date": "2026-12-25",
+          "localizedDescription": "Locked-120fps SoftBleedEdgeMask (eliminates top blur-mode lag & restore snap), true edge-to-edge full-screen Movie/Series Detail & Settings (zero top black cut behind Dynamic Island), poster-area swipe-down blur-bleed dismiss, and fixed Home pull-to-refresh spinning indicator + hero stretch.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.7/Kino.ipa",
+          "size": 3050841,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "1.11.6",
           "date": "2026-12-25",
@@ -1003,15 +1011,6 @@
           "localizedDescription": "Cinemon v1.7.0 (Build 8): Rebranded to Cinemon with a flat minimal Apple-style icon, removed bottom sliding tab bar (Cast top-left, Settings top-right, Archives shortcut when enabled), rebuilt matte frosted player options menu (no landscape clipping, no scroll reset, pauses auto-hide), clean quality labels, fixed Portrait Cinema Ambient Glow, fixed South misclassification on multi-audio Hollywood movies, and added clean Available Versions & Audio Languages on detail pages.",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.7.0/Kino.ipa",
           "size": 2891554,
-          "minOSVersion": "17.0"
-        },
-        {
-          "version": "1.6.0",
-          "buildVersion": "7",
-          "date": "2026-12-25T06:58:19Z",
-          "localizedDescription": "v1.6.0 (Build 7): Removed Surprise Me & all DASH/4K badge clutter; renamed 4K panel to Archives (OFF by default, toggleable in Settings); zero-clutter Apple TV+ posters with Play/Watchlist/Watched/Cast long-press menu; Hero pull-down stretch-zoom; Shimmer skeleton loading; See All full grid sheets with sort controls; Recent Searches chips; swipe-to-dismiss Mini Player; floating frosted scrubber time+delta pill; 1.0x-2.5x pinch-to-zoom pill; Portrait Cinema Ambient Glow; and redesigned TV Cast Remote with Back/Close buttons + Audio Sync, Video Ratio/Crop, Subtitles & Speed tools.",
-          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.6.0/Kino.ipa",
-          "size": 2021086,
           "minOSVersion": "17.0"
         }
       ],
