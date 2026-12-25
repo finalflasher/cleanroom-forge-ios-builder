@@ -982,18 +982,24 @@ struct KinoPlayerView: View {
     // MARK: - Cast Remote Mode UI (Redesigned Apple TV+ Matte Frosted Glass Remote)
 
     private var castRemoteView: some View {
-        ZStack {
-            Color(red: 0.03, green: 0.035, blue: 0.05).ignoresSafeArea()
+        GeometryReader { proxy in
+            let pageWidth = max(proxy.size.width, 320)
 
-            if let poster = playback.currentMovie?.displayPosterUrl ?? playback.currentMovie?.displayBackdropUrl {
-                KinoCachedImage(urlString: poster)
-                    .ignoresSafeArea()
-                    .blur(radius: 64)
-                    .opacity(0.36)
-                    .overlay(Color.black.opacity(0.48).ignoresSafeArea())
-            }
+            ZStack {
+                Color(red: 0.03, green: 0.035, blue: 0.05).ignoresSafeArea()
 
-            VStack(spacing: 0) {
+                if let poster = playback.currentMovie?.displayPosterUrl ?? playback.currentMovie?.displayBackdropUrl {
+                    KinoCachedImage(urlString: poster)
+                        .frame(width: pageWidth, height: proxy.size.height + 120)
+                        .clipped()
+                        .blur(radius: 64)
+                        .opacity(0.36)
+                        .overlay(Color.black.opacity(0.48))
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                }
+
+                VStack(spacing: 0) {
                 // Top Bar: Clear Back button (returns to Home while TV keeps playing) + TV Pill + Close button
                 HStack(spacing: 10) {
                     Button {
@@ -1053,10 +1059,10 @@ struct KinoPlayerView: View {
                 .padding(.bottom, 8)
 
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 20) {
+                    VStack(spacing: 16) {
                         if let movie = playback.currentMovie {
                             KinoCachedImage(urlString: movie.displayPosterUrl, fallbackUrlString: movie.thumbnailUrl)
-                                .frame(width: 174, height: 256)
+                                .frame(width: 156, height: 230)
                                 .clipped()
                                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                                 .overlay(
@@ -1315,9 +1321,13 @@ struct KinoPlayerView: View {
                             .buttonStyle(.plain)
                         }
 
-                        Spacer(minLength: 28)
+                        Spacer(minLength: 24)
                     }
+                    .frame(width: pageWidth)
                 }
+                .frame(width: pageWidth)
+            }
+            .frame(width: pageWidth, height: proxy.size.height)
             }
         }
     }

@@ -57,7 +57,7 @@ struct HomeView: View {
     private var searchResults: [CatalogEntry] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return [] }
-        return repo.groupedAllCatalog.filter { entry in
+        let matched = repo.groupedAllCatalog.filter { entry in
             if entry.displayTitle.lowercased().contains(q) { return true }
             if entry.category.lowercased().contains(q) { return true }
             let rep = entry.representative
@@ -70,6 +70,24 @@ struct HomeView: View {
             }
             return false
         }
+        // Deduplicate multiple library/archive copies of the same title (accessible via Available Versions in Detail)
+        var seen = Set<String>()
+        var unique: [CatalogEntry] = []
+        let prioritized = matched.sorted { lhs, rhs in
+            let lMain = lhs.representative.albumId == KinoSettings.albumIdMain
+            let rMain = rhs.representative.albumId == KinoSettings.albumIdMain
+            if lMain != rMain { return lMain }
+            if lhs.isSeries != rhs.isSeries { return lhs.isSeries }
+            return false
+        }
+        for entry in prioritized {
+            let normTitle = MovieTitleFormatter.searchQueryName(entry.displayTitle).lowercased()
+            let key = "\(entry.isSeries ? "s" : "m")_\(normTitle)_\(entry.representative.meta.year)"
+            if seen.insert(key).inserted {
+                unique.append(entry)
+            }
+        }
+        return unique
     }
 
     private var filteredEntries: [CatalogEntry] {
@@ -97,42 +115,52 @@ struct HomeView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 22) {
-                    if repo.groupedMainCatalog.isEmpty {
-                        emptyOrLoadingView
-                    } else if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        homeSearchBarRow
-                            .padding(.top, 96)
-                        inlineSearchResultsSection
-                    } else {
-                        heroCarousel
-                        VStack(spacing: 12) {
-                            homeSearchBarRow
-                            if isSearchFocused && !settings.recentSearches.isEmpty {
-                                recentSearchesRow
-                            }
-                            quickFilterBar
-                        }
+            GeometryReader { homeGeo in
+                let screenWidth = max(homeGeo.size.width, 320)
+                let isSearching = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
-                        if activeFilter != .all {
-                            filteredGridSection
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 22) {
+                        if repo.groupedMainCatalog.isEmpty {
+                            emptyOrLoadingView
                         } else {
-                            continueWatchingShelf
-                            watchlistShelf
-                            offlineDownloadsShelf
-                            recentlyAddedShelf
-                            franchiseCollectionsShelf
-                            ForEach(MovieCategorizer.subCategories, id: \.self) { cat in
-                                let items = repo.entries(forCategory: cat)
-                                if !items.isEmpty {
-                                    categoryShelf(title: cat, entries: items)
+                            if !isSearching {
+                                heroCarousel(screenWidth: screenWidth)
+                            }
+
+                            // Single persistent search bar instance so keyboard never dismisses after first letter
+                            VStack(spacing: 12) {
+                                homeSearchBarRow
+                                    .padding(.top, isSearching ? 96 : 0)
+                                if !isSearching && isSearchFocused && !settings.recentSearches.isEmpty {
+                                    recentSearchesRow
+                                }
+                                if !isSearching {
+                                    quickFilterBar
                                 }
                             }
-                            recentlyWatchedShelf
+
+                            if isSearching {
+                                inlineSearchResultsSection
+                            } else if activeFilter != .all {
+                                filteredGridSection
+                            } else {
+                                continueWatchingShelf
+                                watchlistShelf
+                                offlineDownloadsShelf
+                                recentlyAddedShelf
+                                franchiseCollectionsShelf
+                                ForEach(MovieCategorizer.subCategories, id: \.self) { cat in
+                                    let items = repo.entries(forCategory: cat)
+                                    if !items.isEmpty {
+                                        categoryShelf(title: cat, entries: items)
+                                    }
+                                }
+                                recentlyWatchedShelf
+                            }
                         }
                     }
-                }
+                    .frame(width: screenWidth, alignment: .leading)
                 .background(
                     GeometryReader { geo in
                         Color.clear.preference(
@@ -270,6 +298,7 @@ struct HomeView: View {
             .sheet(isPresented: $showArchivesSheet) {
                 Vault4KView()
                     .fontDesign(.rounded)
+            }
             }
         }
     }
@@ -481,7 +510,7 @@ struct HomeView: View {
 
     // MARK: - Hero Carousel (Apple TV+ Stretch-Zoom on Pull-Down + Breathing Gap + 6.5s Auto-Slide)
 
-    private var heroCarousel: some View {
+    private func heroCarousel(screenWidth: CGFloat) -> some View {
         let heroes = repo.heroEntries
         let baseHeight: CGFloat = 485
         let stretchHeight = baseHeight + pullDownOffset
@@ -494,8 +523,7 @@ struct HomeView: View {
                         urlString: movie.displayBackdropUrl,
                         fallbackUrlString: movie.displayPosterUrl
                     )
-                    .frame(height: stretchHeight)
-                    .frame(maxWidth: .infinity)
+                    .frame(width: screenWidth, height: stretchHeight)
                     .clipped()
                     .offset(y: -pullDownOffset)
 
@@ -574,8 +602,11 @@ struct HomeView: View {
                         }
                         .padding(.top, 4)
                     }
+                    .frame(width: screenWidth)
                     .padding(.bottom, 54)
                 }
+                .frame(width: screenWidth, height: baseHeight)
+                .clipped()
                 .tag(idx)
             }
         }

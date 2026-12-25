@@ -472,7 +472,7 @@ struct SettingsView: View {
                         // Version Footer
                         HStack {
                             Spacer()
-                            Text("Cinemon · v1.7.0 (Build 8)")
+                            Text("Cinemon · v1.8.0 (Build 9)")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.white.opacity(0.36))
                             Spacer()

@@ -77,6 +77,8 @@ final class PlaybackEngine: NSObject, ObservableObject {
     private var artworkImage: UIImage?
     private var didFallbackToMP4 = false
     private var isSwitchingToDash = false
+    private var pendingInitialSeekSec: Double? = nil
+    private var activeItemToken = UUID()
 
     private var keepAliveEngine: AVAudioEngine?
     private var keepAliveNode: AVAudioPlayerNode?
@@ -162,8 +164,10 @@ final class PlaybackEngine: NSObject, ObservableObject {
                     }
                     self.isPlaying = CastManager.shared.castIsPlaying
                 } else {
-                    let secs = time.seconds
-                    if secs.isFinite && secs >= 0 { self.currentTime = secs }
+                    if self.pendingInitialSeekSec == nil && !self.isSwitchingToDash {
+                        let secs = time.seconds
+                        if secs.isFinite && secs >= 0 { self.currentTime = secs }
+                    }
                     if let d = self.player.currentItem?.duration.seconds, d.isFinite && d > 0 {
                         self.duration = d
                     }
@@ -344,6 +348,15 @@ final class PlaybackEngine: NSObject, ObservableObject {
         stopBackgroundCastKeepAlive()
         configureAudioSession()
 
+        let itemToken = UUID()
+        activeItemToken = itemToken
+        let wantsSeek = resumeSec > 5
+        pendingInitialSeekSec = wantsSeek ? resumeSec : nil
+        if wantsSeek {
+            currentTime = resumeSec
+            isBuffering = true
+        }
+
         let asset: AVURLAsset
         if stream.isOfflineLocal {
             asset = AVURLAsset(url: stream.url)
@@ -361,19 +374,46 @@ final class PlaybackEngine: NSObject, ObservableObject {
             }
         }
 
-        statusObserver = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
+        var didHandleReady = false
+        statusObserver = item.observe(\.status, options: [.initial, .new]) { [weak self] observed, _ in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.activeItemToken == itemToken else { return }
                 if observed.status == .failed {
+                    let targetPos = self.pendingInitialSeekSec ?? max(resumeSec, self.currentTime)
+                    self.pendingInitialSeekSec = nil
                     if stream.isOriginal && !self.didFallbackToMP4, let movie = self.currentMovie {
                         self.didFallbackToMP4 = true
-                        self.play(movie: movie, qualityOverride: .auto1080p, forceStartPosition: max(resumeSec, self.currentTime))
+                        self.play(movie: movie, qualityOverride: .auto1080p, forceStartPosition: targetPos)
                         return
                     }
                     self.errorMessage = observed.error?.localizedDescription ?? "Video playback failed."
-                } else if observed.status == .readyToPlay {
-                    if resumeSec > 5 {
-                        _ = await self.player.seek(to: CMTime(seconds: resumeSec, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                } else if observed.status == .readyToPlay && !didHandleReady {
+                    didHandleReady = true
+                    if let targetSec = self.pendingInitialSeekSec, targetSec > 5 {
+                        // Wait briefly for seekableTimeRanges to populate on remote MP4/DASH streams
+                        for _ in 0..<8 {
+                            guard self.activeItemToken == itemToken else { return }
+                            if !observed.seekableTimeRanges.isEmpty { break }
+                            try? await Task.sleep(nanoseconds: 120_000_000)
+                        }
+                        guard self.activeItemToken == itemToken else { return }
+                        let latestTarget = self.pendingInitialSeekSec ?? targetSec
+                        let itemDur = observed.duration.seconds
+                        let clampedTarget = (itemDur.isFinite && itemDur > 10) ? min(latestTarget, max(0, itemDur - 2)) : latestTarget
+                        let seekCM = CMTime(seconds: clampedTarget, preferredTimescale: 600)
+                        let tol = CMTime(seconds: 1.5, preferredTimescale: 600)
+                        let ok = await self.player.seek(to: seekCM, toleranceBefore: tol, toleranceAfter: tol)
+                        guard self.activeItemToken == itemToken else { return }
+                        let landed = self.player.currentTime().seconds
+                        if !ok || !landed.isFinite || abs(landed - clampedTarget) > 15 {
+                            try? await Task.sleep(nanoseconds: 320_000_000)
+                            guard self.activeItemToken == itemToken else { return }
+                            _ = await self.player.seek(to: seekCM, toleranceBefore: tol, toleranceAfter: tol)
+                        }
+                        guard self.activeItemToken == itemToken else { return }
+                        let finalPos = self.player.currentTime().seconds
+                        self.currentTime = (finalPos.isFinite && finalPos > 1) ? finalPos : clampedTarget
+                        self.pendingInitialSeekSec = nil
                     }
                     self.player.rate = self.isTempFastForwarding ? 2.0 : self.playbackRate
                     self.pipController?.canStartPictureInPictureAutomaticallyFromInline = KinoSettings.shared.autoPiP
@@ -388,8 +428,13 @@ final class PlaybackEngine: NSObject, ObservableObject {
             }
         }
 
-        player.replaceCurrentItem(with: item)
-        player.play()
+        if wantsSeek {
+            player.pause()
+            player.replaceCurrentItem(with: item)
+        } else {
+            player.replaceCurrentItem(with: item)
+            player.play()
+        }
         attachExternalDisplayIfConnected()
         updateNowPlayingInfo()
 
@@ -596,26 +641,36 @@ final class PlaybackEngine: NSObject, ObservableObject {
 
         // Kino Smart Auto-4K -> DASH Seek Switch:
         // If playing Original 4K (=dv) and user seeks far (> 60s), switch seamlessly to DASH 1080p for instant <1s seeking!
+        if isSwitchingToDash {
+            pendingInitialSeekSec = clamped
+            currentTime = clamped
+            return
+        }
+
         if CastManager.shared.activeCastDevice == nil,
            let stream = currentStream,
            let movie = currentMovie,
            stream.isOriginal,
            !stream.isOfflineLocal,
-           !isSwitchingToDash,
            KinoSettings.shared.preferredQuality == .smartAuto4K,
            jumpDistance > 60 {
             isSwitchingToDash = true
+            pendingInitialSeekSec = clamped
             currentTime = clamped
+            player.pause()
             Task {
                 do {
                     let dashStream = try await KinoRepository.shared.resolveStream(for: movie, qualityOverride: .auto1080p)
+                    let finalTarget = self.pendingInitialSeekSec ?? clamped
                     self.currentStream = dashStream
                     self.isSwitchingToDash = false
-                    self.startAVPlayer(stream: dashStream, resumeSec: clamped)
+                    self.startAVPlayer(stream: dashStream, resumeSec: finalTarget)
                 } catch {
                     self.isSwitchingToDash = false
+                    self.pendingInitialSeekSec = nil
                     let target = CMTime(seconds: clamped, preferredTimescale: 600)
-                    _ = await self.player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+                    _ = await self.player.seek(to: target, toleranceBefore: CMTime(seconds: 1.5, preferredTimescale: 600), toleranceAfter: CMTime(seconds: 1.5, preferredTimescale: 600))
+                    self.player.rate = self.playbackRate
                 }
             }
             return
