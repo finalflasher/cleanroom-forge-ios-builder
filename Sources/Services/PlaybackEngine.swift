@@ -922,7 +922,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
         case .stretch: gravity = .resize
         }
         phonePlayerLayer?.videoGravity = gravity
-        externalPlayerLayer?.videoGravity = .resizeAspect
+        externalPlayerLayer?.videoGravity = gravity
     }
 
     func startPiP() {
@@ -967,6 +967,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
         window.isHidden = false
         externalWindow = window
         externalPlayerLayer = layer
+        updateLayerGravity()
         isExternalDisplayActive = true
     }
 
