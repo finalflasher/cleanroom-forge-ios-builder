@@ -904,13 +904,22 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/kino_icon.png?v=2",
       "tintColor": "#1C1C1E",
       "category": "entertainment",
-      "version": "1.5.0",
-      "versionDate": "2026-12-25T05:08:17Z",
-      "versionDescription": "v1.5.0 (Build 6): Fixed Movie & Series Detail horizontal clipping; replaced raw filename & file size with clean Year, Duration, Rating, Genres & Cast; matte Frosted Glass buttons over blurred poster backdrop; Apple concentric 5pt 3-tab capsule & Mini Player; generous hero Play/Dots gap & 6.5s auto-slide; auto-hiding top Kino/Cast header on scroll; Home quick filter pills; More Like This shelf; Resume \u00b7 Xm left + Start Over; minimalist monochrome frosted Settings icons; zero Home-screen flash player window; instant .mkv DASH playback + 6s stall fallback; clean Lock Screen without duplicate notification.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.5.0/Kino.ipa",
-      "size": 1918257,
+      "version": "1.6.0",
+      "versionDate": "2026-12-25T06:58:19Z",
+      "versionDescription": "v1.6.0 (Build 7): Removed Surprise Me & all DASH/4K badge clutter; renamed 4K panel to Archives (OFF by default, toggleable in Settings); zero-clutter Apple TV+ posters with Play/Watchlist/Watched/Cast long-press menu; Hero pull-down stretch-zoom; Shimmer skeleton loading; See All full grid sheets with sort controls; Recent Searches chips; swipe-to-dismiss Mini Player; floating frosted scrubber time+delta pill; 1.0x-2.5x pinch-to-zoom pill; Portrait Cinema Ambient Glow; and redesigned TV Cast Remote with Back/Close buttons + Audio Sync, Video Ratio/Crop, Subtitles & Speed tools.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.6.0/Kino.ipa",
+      "size": 2021086,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.6.0",
+          "buildVersion": "7",
+          "date": "2026-12-25T06:58:19Z",
+          "localizedDescription": "v1.6.0 (Build 7): Removed Surprise Me & all DASH/4K badge clutter; renamed 4K panel to Archives (OFF by default, toggleable in Settings); zero-clutter Apple TV+ posters with Play/Watchlist/Watched/Cast long-press menu; Hero pull-down stretch-zoom; Shimmer skeleton loading; See All full grid sheets with sort controls; Recent Searches chips; swipe-to-dismiss Mini Player; floating frosted scrubber time+delta pill; 1.0x-2.5x pinch-to-zoom pill; Portrait Cinema Ambient Glow; and redesigned TV Cast Remote with Back/Close buttons + Audio Sync, Video Ratio/Crop, Subtitles & Speed tools.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.6.0/Kino.ipa",
+          "size": 2021086,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "1.5.0",
           "buildVersion": "6",
