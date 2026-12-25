@@ -15,6 +15,7 @@ struct KinoPlayerSurfaceView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: PlayerContainerView, context: Context) {
+        PlaybackEngine.shared.registerPhonePlayerLayer(uiView.playerLayer)
         PlaybackEngine.shared.updateLayerGravity()
     }
 }
@@ -69,26 +70,28 @@ struct KinoPlayerView: View {
                 }
             }
         }
+        .fontDesign(.rounded)
         .statusBarHidden(!showControls && !isCastingMode)
         .persistentSystemOverlays(.hidden)
         .sheet(isPresented: $showCastSheet) {
             CastSheetView()
+                .fontDesign(.rounded)
         }
         .onAppear {
             scheduleHideControls()
         }
     }
 
-    // MARK: - Local Cinema Overlay Controls (Apple TV Liquid Glass Style)
+    // MARK: - Local Cinema Overlay Controls (Matte Frosted Glass)
 
     private var localOverlayControls: some View {
         ZStack {
             LinearGradient(
                 stops: [
-                    .init(color: .black.opacity(0.65), location: 0.0),
+                    .init(color: .black.opacity(0.62), location: 0.0),
                     .init(color: .clear, location: 0.28),
                     .init(color: .clear, location: 0.72),
-                    .init(color: .black.opacity(0.78), location: 1.0)
+                    .init(color: .black.opacity(0.75), location: 1.0)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -98,15 +101,15 @@ struct KinoPlayerView: View {
 
             VStack {
                 // Top Bar
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     Button {
                         playback.closePlayer()
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 15, weight: .bold))
+                            .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(.white)
                             .frame(width: 38, height: 38)
-                            .background(.ultraThinMaterial, in: Circle())
+                            .frostedCircle(strokeOpacity: 0.12)
                     }
 
                     VStack(alignment: .leading, spacing: 2) {
@@ -117,40 +120,37 @@ struct KinoPlayerView: View {
                         if let q = playback.currentStream?.qualityLabel {
                             Text(q)
                                 .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.white.opacity(0.7))
+                                .foregroundStyle(.white.opacity(0.68))
                         }
                     }
 
                     Spacer()
 
-                    // Native AirPlay 2 Picker
                     AirPlayPickerView(tintColor: .white, activeTintColor: .systemBlue)
                         .frame(width: 36, height: 36)
-                        .background(.ultraThinMaterial, in: Circle())
+                        .frostedCircle(strokeOpacity: 0.12)
 
-                    // Unified Cast to TV Sheet (Chromecast + DLNA + HDMI)
                     Button {
                         showCastSheet = true
                     } label: {
                         Image(systemName: "tv.badge.wifi")
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(.white)
                             .frame(width: 38, height: 38)
-                            .background(.ultraThinMaterial, in: Circle())
+                            .frostedCircle(strokeOpacity: 0.12)
                     }
 
-                    // Picture-in-Picture
                     Button {
                         playback.startPiP()
                     } label: {
                         Image(systemName: "pip.enter")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(playback.isPiPPossible ? .white : .white.opacity(0.45))
                             .frame(width: 38, height: 38)
-                            .background(.ultraThinMaterial, in: Circle())
+                            .frostedCircle(strokeOpacity: 0.12)
                     }
+                    .disabled(!playback.isPiPPossible)
 
-                    // Aspect, Quality & Speed Menu
                     Menu {
                         Section("Video Fit") {
                             ForEach(VideoAspectMode.allCases) { mode in
@@ -184,10 +184,10 @@ struct KinoPlayerView: View {
                         }
                     } label: {
                         Image(systemName: "ellipsis")
-                            .font(.system(size: 15, weight: .bold))
+                            .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(.white)
                             .frame(width: 38, height: 38)
-                            .background(.ultraThinMaterial, in: Circle())
+                            .frostedCircle(strokeOpacity: 0.12)
                     }
                 }
                 .padding(.horizontal, 18)
@@ -195,44 +195,50 @@ struct KinoPlayerView: View {
 
                 Spacer()
 
-                // Center Playback Controls or Status
                 if playback.isResolving {
                     VStack(spacing: 12) {
                         ProgressView()
                             .tint(.white)
-                            .scaleEffect(1.3)
-                        Text("Resolving stream…")
+                            .scaleEffect(1.25)
+                        Text("Loading stream…")
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(.white.opacity(0.85))
                     }
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 18)
+                    .frostedSurface(cornerRadius: 18, strokeOpacity: 0.10)
                 } else if let err = playback.errorMessage {
                     VStack(spacing: 12) {
                         Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.largeTitle)
+                            .font(.title)
                             .foregroundStyle(.yellow)
                         Text(err)
                             .font(.subheadline)
                             .foregroundStyle(.white)
                             .multilineTextAlignment(.center)
-                            .padding(.horizontal, 30)
                         Button("Retry") {
                             if let m = playback.currentMovie { playback.play(movie: m) }
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.white)
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.black)
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 9)
+                        .background(.white, in: Capsule())
                     }
+                    .padding(22)
+                    .frostedSurface(cornerRadius: 20, strokeOpacity: 0.10)
+                    .padding(.horizontal, 28)
                 } else {
-                    HStack(spacing: 42) {
+                    HStack(spacing: 40) {
                         Button {
                             playback.seek(by: -10)
                             scheduleHideControls()
                         } label: {
                             Image(systemName: "gobackward.10")
-                                .font(.system(size: 28, weight: .semibold))
+                                .font(.system(size: 26, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .frame(width: 56, height: 56)
-                                .background(.ultraThinMaterial, in: Circle())
+                                .frostedCircle(strokeOpacity: 0.12)
                         }
 
                         Button {
@@ -244,13 +250,12 @@ struct KinoPlayerView: View {
                                     ProgressView().tint(.white)
                                 } else {
                                     Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
-                                        .font(.system(size: 32, weight: .bold))
+                                        .font(.system(size: 30, weight: .bold))
                                         .foregroundStyle(.white)
                                 }
                             }
                             .frame(width: 72, height: 72)
-                            .background(.ultraThinMaterial, in: Circle())
-                            .overlay(Circle().strokeBorder(.white.opacity(0.25), lineWidth: 0.8))
+                            .frostedCircle(strokeOpacity: 0.14)
                         }
 
                         Button {
@@ -258,17 +263,16 @@ struct KinoPlayerView: View {
                             scheduleHideControls()
                         } label: {
                             Image(systemName: "goforward.10")
-                                .font(.system(size: 28, weight: .semibold))
+                                .font(.system(size: 26, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .frame(width: 56, height: 56)
-                                .background(.ultraThinMaterial, in: Circle())
+                                .frostedCircle(strokeOpacity: 0.12)
                         }
                     }
                 }
 
                 Spacer()
 
-                // Bottom Scrub Bar
                 scrubberBar
                     .padding(.horizontal, 20)
                     .padding(.bottom, 22)
@@ -276,15 +280,15 @@ struct KinoPlayerView: View {
         }
     }
 
-    // MARK: - Apple TV Remote & Lock-Screen Cast Mode UI
+    // MARK: - Apple TV Remote & Lock-Screen Cast Mode UI (Matte Frosted Glass)
 
     private var castRemoteView: some View {
         ZStack {
             if let poster = playback.currentMovie?.displayBackdropUrl {
                 KinoCachedImage(urlString: poster)
                     .ignoresSafeArea()
-                    .blur(radius: 42)
-                    .overlay(Color.black.opacity(0.62).ignoresSafeArea())
+                    .blur(radius: 44)
+                    .overlay(Color.black.opacity(0.64).ignoresSafeArea())
             }
 
             VStack(spacing: 22) {
@@ -293,10 +297,10 @@ struct KinoPlayerView: View {
                         playback.closePlayer()
                     } label: {
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 16, weight: .bold))
+                            .font(.system(size: 15, weight: .bold))
                             .foregroundStyle(.white)
                             .frame(width: 38, height: 38)
-                            .background(.ultraThinMaterial, in: Circle())
+                            .frostedCircle(strokeOpacity: 0.12)
                     }
 
                     Spacer()
@@ -313,15 +317,14 @@ struct KinoPlayerView: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 7)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().strokeBorder(.white.opacity(0.2), lineWidth: 0.6))
+                        .frostedCapsule(strokeOpacity: 0.12)
                     }
 
                     Spacer()
 
                     AirPlayPickerView(tintColor: .white, activeTintColor: .systemBlue)
                         .frame(width: 38, height: 38)
-                        .background(.ultraThinMaterial, in: Circle())
+                        .frostedCircle(strokeOpacity: 0.12)
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 16)
@@ -330,11 +333,11 @@ struct KinoPlayerView: View {
 
                 if let movie = playback.currentMovie {
                     KinoCachedImage(urlString: movie.displayPosterUrl)
-                        .frame(width: 190, height: 280)
+                        .frame(width: 186, height: 274)
                         .clipped()
                         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.22), lineWidth: 0.8))
-                        .shadow(color: .black.opacity(0.6), radius: 22, y: 12)
+                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.14), lineWidth: 0.6))
+                        .shadow(color: .black.opacity(0.55), radius: 22, y: 12)
 
                     VStack(spacing: 6) {
                         Text(movie.title)
@@ -346,13 +349,13 @@ struct KinoPlayerView: View {
                         HStack(spacing: 6) {
                             Image(systemName: "lock.shield.fill")
                                 .foregroundStyle(.green)
-                            Text("Lock-Screen Safe • Playback continues with screen off")
+                            Text("Lock-Screen Safe · Keeps playing with screen off")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.white.opacity(0.82))
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 5)
-                        .background(.ultraThinMaterial, in: Capsule())
+                        .frostedCapsule(strokeOpacity: 0.10)
                     }
                     .padding(.horizontal, 24)
                 }
@@ -363,26 +366,26 @@ struct KinoPlayerView: View {
                 HStack(spacing: 40) {
                     Button { playback.seek(by: -10) } label: {
                         Image(systemName: "gobackward.10")
-                            .font(.system(size: 26, weight: .semibold))
+                            .font(.system(size: 25, weight: .semibold))
                             .foregroundStyle(.white)
                             .frame(width: 54, height: 54)
-                            .background(.ultraThinMaterial, in: Circle())
+                            .frostedCircle(strokeOpacity: 0.12)
                     }
 
                     Button { playback.togglePlayPause() } label: {
                         Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 32, weight: .bold))
+                            .font(.system(size: 30, weight: .bold))
                             .foregroundStyle(.black)
-                            .frame(width: 72, height: 72)
+                            .frame(width: 70, height: 70)
                             .background(.white, in: Circle())
                     }
 
                     Button { playback.seek(by: 10) } label: {
                         Image(systemName: "goforward.10")
-                            .font(.system(size: 26, weight: .semibold))
+                            .font(.system(size: 25, weight: .semibold))
                             .foregroundStyle(.white)
                             .frame(width: 54, height: 54)
-                            .background(.ultraThinMaterial, in: Circle())
+                            .frostedCircle(strokeOpacity: 0.12)
                     }
                 }
 
@@ -412,7 +415,7 @@ struct KinoPlayerView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 18)
                     .padding(.vertical, 10)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .frostedCapsule(strokeOpacity: 0.12)
                 }
 
                 Spacer()

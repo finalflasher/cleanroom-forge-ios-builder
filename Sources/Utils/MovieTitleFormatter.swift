@@ -17,6 +17,7 @@ enum MovieTitleFormatter {
     private static let squareBracketRegex = try! NSRegularExpression(pattern: "\\[[^\\]]*\\]")
     private static let parenTagRegex = try! NSRegularExpression(pattern: "\\((?:[^\\d)][^)]*)\\)")
     private static let multiSpaceRegex = try! NSRegularExpression(pattern: "\\s+")
+    private static let wordHyphenWordRegex = try! NSRegularExpression(pattern: "(?<=[A-Za-z0-9])-(?=[A-Z])")
 
     static func replaceRegex(_ regex: NSRegularExpression, in text: String, with template: String) -> String {
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
@@ -48,6 +49,12 @@ enum MovieTitleFormatter {
         var cleaned = noExt.replacingOccurrences(of: "_", with: " ")
         if !cleaned.contains(" ") || cleaned.filter({ $0 == "." }).count >= 3 {
             cleaned = cleaned.replacingOccurrences(of: ".", with: " ")
+        }
+        // Clean hyphen-joined titles like "Avengers-Doomsday" -> "Avengers: Doomsday" or spaces
+        if !cleaned.contains(" ") && cleaned.contains("-") {
+            cleaned = cleaned.replacingOccurrences(of: "-", with: " ")
+        } else {
+            cleaned = replaceRegex(wordHyphenWordRegex, in: cleaned, with: " ")
         }
         cleaned = replaceRegex(squareBracketRegex, in: cleaned, with: " ")
         cleaned = replaceRegex(multiSpaceRegex, in: cleaned, with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -98,6 +105,7 @@ enum MovieTitleFormatter {
     static func searchQueryName(_ displayTitle: String) -> String {
         var q = replaceRegex(videoExtRegex, in: displayTitle, with: "")
         q = q.replacingOccurrences(of: "_", with: " ")
+        q = replaceRegex(wordHyphenWordRegex, in: q, with: " ")
         q = replaceRegex(squareBracketRegex, in: q, with: " ")
         q = replaceRegex(bracketYearRegex, in: q, with: " ")
         q = replaceRegex(seasonEpRegex, in: q, with: " ")

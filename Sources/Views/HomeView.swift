@@ -30,7 +30,7 @@ struct HomeView: View {
                 }
                 .padding(.bottom, 120)
             }
-            .background(Color.black.ignoresSafeArea())
+            .background(Color(red: 0.03, green: 0.035, blue: 0.05).ignoresSafeArea())
             .ignoresSafeArea(edges: .top)
             .refreshable {
                 await repo.refreshAll(force: true)
@@ -39,15 +39,14 @@ struct HomeView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     HStack(spacing: 6) {
                         Image(systemName: "play.tv.fill")
-                            .font(.system(size: 15, weight: .bold))
+                            .font(.system(size: 14, weight: .semibold))
                         Text("Kino")
-                            .font(.system(size: 19, weight: .bold))
+                            .font(.system(size: 17, weight: .bold, design: .rounded))
                     }
                     .foregroundStyle(.white)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(Capsule().strokeBorder(.white.opacity(0.16), lineWidth: 0.6))
+                    .frostedCapsule(strokeOpacity: 0.10)
                 }
 
                 ToolbarItem(placement: .topBarTrailing) {
@@ -56,17 +55,17 @@ struct HomeView: View {
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: castManager.isAnyRemoteCasting ? "tv.fill" : "tv.badge.wifi")
+                                .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(castManager.isAnyRemoteCasting ? .green : .white)
                             if castManager.isAnyRemoteCasting {
                                 Text("Casting")
-                                    .font(.caption.weight(.bold))
+                                    .font(.caption.weight(.semibold))
                                     .foregroundStyle(.green)
                             }
                         }
                         .padding(.horizontal, 11)
                         .padding(.vertical, 6)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().strokeBorder(.white.opacity(0.16), lineWidth: 0.6))
+                        .frostedCapsule(strokeOpacity: 0.10)
                     }
                 }
             }
@@ -75,12 +74,15 @@ struct HomeView: View {
                 switch entry {
                 case .movie(let m):
                     MovieDetailView(movie: m)
+                        .fontDesign(.rounded)
                 case .series(let s):
                     SeriesDetailView(series: s)
+                        .fontDesign(.rounded)
                 }
             }
             .sheet(isPresented: $showCastSheet) {
                 CastSheetView()
+                    .fontDesign(.rounded)
             }
         }
     }
@@ -92,48 +94,48 @@ struct HomeView: View {
                 let movie = entry.representative
                 ZStack(alignment: .bottom) {
                     KinoCachedImage(urlString: movie.displayBackdropUrl)
-                        .frame(height: 500)
+                        .frame(height: 485)
                         .frame(maxWidth: .infinity)
                         .clipped()
 
                     LinearGradient(
                         stops: [
-                            .init(color: .black.opacity(0.35), location: 0.0),
+                            .init(color: .black.opacity(0.32), location: 0.0),
                             .init(color: .clear, location: 0.25),
-                            .init(color: .black.opacity(0.55), location: 0.65),
-                            .init(color: .black, location: 1.0)
+                            .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.55), location: 0.65),
+                            .init(color: Color(red: 0.03, green: 0.035, blue: 0.05), location: 1.0)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
                     )
 
-                    VStack(spacing: 12) {
+                    VStack(spacing: 10) {
                         HStack(spacing: 6) {
                             Text(entry.category.uppercased())
-                                .font(.system(size: 10, weight: .bold))
-                                .tracking(1.0)
-                                .foregroundStyle(.white.opacity(0.85))
+                                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                .tracking(1.1)
+                                .foregroundStyle(.white.opacity(0.82))
                             if case .series(let s) = entry {
-                                Text("• \(s.badgeText)")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.8))
+                                Text("· \(s.badgeText)")
+                                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                                    .foregroundStyle(.white.opacity(0.75))
                             } else if !movie.meta.year.isEmpty {
-                                Text("• \(movie.meta.year)")
-                                    .font(.system(size: 11, weight: .semibold))
+                                Text("· \(movie.meta.year)")
+                                    .font(.system(size: 11, weight: .medium, design: .rounded))
                                     .foregroundStyle(.white.opacity(0.75))
                             }
                             if movie.is4K {
                                 Text("4K")
-                                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
-                                    .background(.white.opacity(0.22), in: RoundedRectangle(cornerRadius: 4))
+                                    .frostedCapsule(strokeOpacity: 0.14)
                             }
                         }
                         .foregroundStyle(.white)
 
                         Text(entry.displayTitle)
-                            .font(.system(size: 30, weight: .bold))
+                            .font(.system(size: 28, weight: .bold, design: .rounded))
                             .foregroundStyle(.white)
                             .multilineTextAlignment(.center)
                             .lineLimit(2)
@@ -141,11 +143,11 @@ struct HomeView: View {
 
                         if !movie.meta.overview.isEmpty {
                             Text(movie.meta.overview)
-                                .font(.subheadline)
-                                .foregroundStyle(.white.opacity(0.76))
+                                .font(.footnote)
+                                .foregroundStyle(.white.opacity(0.72))
                                 .multilineTextAlignment(.center)
                                 .lineLimit(2)
-                                .padding(.horizontal, 28)
+                                .padding(.horizontal, 30)
                         }
 
                         HStack(spacing: 10) {
@@ -157,10 +159,10 @@ struct HomeView: View {
                                 }
                             } label: {
                                 Label("Play", systemImage: "play.fill")
-                                    .font(.subheadline.weight(.bold))
+                                    .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(.black)
                                     .padding(.horizontal, 26)
-                                    .frame(height: 44)
+                                    .frame(height: 42)
                                     .background(.white, in: Capsule())
                             }
 
@@ -171,9 +173,8 @@ struct HomeView: View {
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 18)
-                                    .frame(height: 44)
-                                    .background(.ultraThinMaterial, in: Capsule())
-                                    .overlay(Capsule().strokeBorder(.white.opacity(0.22), lineWidth: 0.6))
+                                    .frame(height: 42)
+                                    .frostedCapsule(strokeOpacity: 0.12)
                             }
                         }
                         .padding(.top, 4)
@@ -184,7 +185,7 @@ struct HomeView: View {
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .automatic))
-        .frame(height: 500)
+        .frame(height: 485)
     }
 
     @ViewBuilder
@@ -193,7 +194,7 @@ struct HomeView: View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Up Next")
-                    .font(.title3.bold())
+                    .font(.system(size: 19, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 18)
 
@@ -229,15 +230,15 @@ struct HomeView: View {
     }
 
     private func categoryShelf(title: String, entries: [CatalogEntry]) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(alignment: .firstTextBaseline) {
                 Text(title)
-                    .font(.title3.bold())
+                    .font(.system(size: 19, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
                 Spacer()
                 Text("\(entries.count)")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.45))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.4))
             }
             .padding(.horizontal, 18)
 
@@ -263,10 +264,10 @@ struct HomeView: View {
             if repo.isLoadingMain {
                 ProgressView()
                     .tint(.white)
-                    .scaleEffect(1.3)
+                    .scaleEffect(1.2)
                 Text(repo.statusMessage.isEmpty ? "Loading Kino Library…" : repo.statusMessage)
                     .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.75))
+                    .foregroundStyle(.white.opacity(0.7))
             } else if let err = repo.errorMessage {
                 Image(systemName: "wifi.exclamationmark")
                     .font(.largeTitle)
@@ -279,18 +280,22 @@ struct HomeView: View {
                 Button("Retry Sync") {
                     Task { await repo.refreshAll(force: true) }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.white)
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.black)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 10)
+                .background(.white, in: Capsule())
             } else {
                 Text("No movies loaded yet.")
                     .foregroundStyle(.secondary)
                 Button("Sync Kino Library") {
                     Task { await repo.refreshAll(force: true) }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.white)
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.black)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 10)
+                .background(.white, in: Capsule())
             }
         }
         .frame(maxWidth: .infinity)

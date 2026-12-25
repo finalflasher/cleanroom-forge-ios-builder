@@ -22,7 +22,7 @@ final class KinoRepository: ObservableObject {
     }
     private var mainCacheURL: URL { cacheDir.appendingPathComponent("kino_main_library_v1.json") }
     private var vaultCacheURL: URL { cacheDir.appendingPathComponent("kino_vault_4k_v1.json") }
-    private var metaCacheURL: URL { cacheDir.appendingPathComponent("kino_enriched_meta_v1.json") }
+    private var metaCacheURL: URL { cacheDir.appendingPathComponent("kino_enriched_meta_v2.json") }
 
     private init() {
         loadCachesFromDisk()
@@ -42,7 +42,6 @@ final class KinoRepository: ObservableObject {
         visibleMainMovies + visibleVaultMovies
     }
 
-    // Grouped Catalog (Clubs Series -> Seasons -> Episodes!)
     var groupedMainCatalog: [CatalogEntry] {
         SeriesGrouper.groupCatalog(visibleMainMovies)
     }
@@ -94,6 +93,8 @@ final class KinoRepository: ObservableObject {
     func refreshAll(force: Bool = false) async {
         await refreshMainLibrary(force: force)
         await refreshVault4K(force: force)
+        // Always check for missing posters on launch
+        startBackgroundMetadataEnrichment()
     }
 
     func refreshMainLibrary(force: Bool = false) async {
@@ -234,8 +235,11 @@ final class KinoRepository: ObservableObject {
         enrichTask?.cancel()
         enrichTask = Task {
             let tmdbKey = KinoSettings.shared.tmdbApiKey
-            let targets = (mainMovies + vault4KMovies).filter {
-                metaCache[$0.mediaKey] == nil && !$0.title.hasPrefix("Movie #")
+            // Re-enrich any movie missing cache OR missing a real posterUrl
+            let targets = (mainMovies + vault4KMovies).filter { m in
+                guard !m.title.hasPrefix("Movie #") else { return false }
+                guard let cached = metaCache[m.mediaKey] else { return true }
+                return cached.posterUrl.isEmpty
             }
             guard !targets.isEmpty else { return }
 
@@ -250,7 +254,7 @@ final class KinoRepository: ObservableObject {
                     metaCache[movie.mediaKey] = meta
                     applyMetaToLists(mediaKey: movie.mediaKey, meta: meta)
                     updatedCount += 1
-                    if updatedCount % 5 == 0 {
+                    if updatedCount % 4 == 0 {
                         saveMetaCache()
                         saveMovies(mainMovies, to: mainCacheURL)
                         saveMovies(vault4KMovies, to: vaultCacheURL)
@@ -281,7 +285,7 @@ final class KinoRepository: ObservableObject {
             if let old = existingByKey[item.mediaKey] {
                 if copy.rawFilename == nil, let oldFn = old.rawFilename {
                     copy.rawFilename = oldFn
-                    copy.title = old.title
+                    copy.title = MovieTitleFormatter.formatDisplayTitle(oldFn)
                     copy.seasonNum = old.seasonNum
                     copy.episodeNum = old.episodeNum
                 }

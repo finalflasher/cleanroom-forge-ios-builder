@@ -22,17 +22,21 @@ final class PlaybackEngine: NSObject, ObservableObject {
     @Published var errorMessage: String? = nil
     @Published var isExternalDisplayActive = false
     @Published var isPiPActive = false
+    @Published var isPiPPossible = false
 
     let player = AVPlayer()
     private var timeObserver: Any?
     private var statusObserver: NSKeyValueObservation?
     private var externalPlaybackObserver: NSKeyValueObservation?
     private var timeControlObserver: NSKeyValueObservation?
+    private var pipPossibleObserver: NSKeyValueObservation?
+    private var autoPiPCancellable: AnyCancellable?
     private weak var phonePlayerLayer: AVPlayerLayer?
     private var externalWindow: UIWindow?
     private var externalPlayerLayer: AVPlayerLayer?
     private var pipController: AVPictureInPictureController?
     private var artworkImage: UIImage?
+    private var didFallbackToMP4 = false
 
     private var keepAliveEngine: AVAudioEngine?
     private var keepAliveNode: AVAudioPlayerNode?
@@ -43,6 +47,9 @@ final class PlaybackEngine: NSObject, ObservableObject {
         configurePlayerDefaults()
         configureRemoteCommands()
         observeLifecycleAndScreens()
+        autoPiPCancellable = KinoSettings.shared.$autoPiP.sink { [weak self] enabled in
+            self?.pipController?.canStartPictureInPictureAutomaticallyFromInline = enabled
+        }
     }
 
     func configureAudioSession() {
@@ -109,6 +116,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
         isResolving = true
         errorMessage = nil
         artworkImage = nil
+        didFallbackToMP4 = (qualityOverride == .auto1080p || qualityOverride == .hd720p)
         configureAudioSession()
 
         if let url = URL(string: movie.displayPosterUrl) {
@@ -151,6 +159,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
 
     private func startAVPlayer(stream: ResolvedStream, resumeSec: Double) {
         stopBackgroundCastKeepAlive()
+        configureAudioSession()
         let asset = AVURLAsset(url: stream.url, options: ["AVURLAssetHTTPHeaderFieldsKey": stream.headers])
         let item = AVPlayerItem(asset: asset)
         item.preferredForwardBufferDuration = 12.0
@@ -159,12 +168,19 @@ final class PlaybackEngine: NSObject, ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 if observed.status == .failed {
+                    // If an Original (=dv) MKV file isn't supported natively by AVPlayer, transparently fall back to 1080p MP4!
+                    if stream.isOriginal && !self.didFallbackToMP4, let movie = self.currentMovie {
+                        self.didFallbackToMP4 = true
+                        self.play(movie: movie, qualityOverride: .auto1080p)
+                        return
+                    }
                     self.errorMessage = observed.error?.localizedDescription ?? "Video playback failed."
                 } else if observed.status == .readyToPlay {
                     if resumeSec > 5 {
                         await self.player.seek(to: CMTime(seconds: resumeSec, preferredTimescale: 600))
                     }
                     self.player.rate = self.playbackRate
+                    self.pipController?.canStartPictureInPictureAutomaticallyFromInline = KinoSettings.shared.autoPiP
                     self.attachExternalDisplayIfConnected()
                     self.updateNowPlayingInfo()
                     self.syncLiveActivity(force: true)
@@ -209,6 +225,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
         if player.timeControlStatus == .playing {
             player.pause()
         } else {
+            configureAudioSession()
             player.rate = playbackRate
         }
         updateNowPlayingInfo()
@@ -244,6 +261,9 @@ final class PlaybackEngine: NSObject, ObservableObject {
     func closePlayer() {
         if let movie = currentMovie, duration > 15 {
             KinoSettings.shared.saveProgress(mediaKey: movie.mediaKey, positionSec: currentTime, durationSec: duration)
+        }
+        if isPiPActive {
+            pipController?.stopPictureInPicture()
         }
         player.pause()
         player.replaceCurrentItem(with: nil)
@@ -290,16 +310,29 @@ final class PlaybackEngine: NSObject, ObservableObject {
         )
     }
 
-    // MARK: - Phone AVPlayerLayer & PiP Attachment
+    // MARK: - Phone AVPlayerLayer & Native Auto-PiP Attachment
 
     func registerPhonePlayerLayer(_ layer: AVPlayerLayer) {
+        if phonePlayerLayer === layer, pipController != nil {
+            layer.player = player
+            updateLayerGravity()
+            pipController?.canStartPictureInPictureAutomaticallyFromInline = KinoSettings.shared.autoPiP
+            return
+        }
         phonePlayerLayer = layer
         layer.player = player
         updateLayerGravity()
+        configureAudioSession()
+
         if AVPictureInPictureController.isPictureInPictureSupported() {
             let pip = AVPictureInPictureController(playerLayer: layer)
             pip?.delegate = self
             pip?.canStartPictureInPictureAutomaticallyFromInline = KinoSettings.shared.autoPiP
+            pipPossibleObserver = pip?.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak self] controller, _ in
+                Task { @MainActor in
+                    self?.isPiPPossible = controller.isPictureInPicturePossible
+                }
+            }
             pipController = pip
         }
     }
@@ -316,7 +349,9 @@ final class PlaybackEngine: NSObject, ObservableObject {
     }
 
     func startPiP() {
-        pipController?.startPictureInPicture()
+        guard let pip = pipController, pip.isPictureInPicturePossible else { return }
+        configureAudioSession()
+        pip.startPictureInPicture()
     }
 
     // MARK: - Dedicated External Display (USB-C / HDMI / AirPlay Screen)
@@ -367,7 +402,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
         isExternalDisplayActive = player.isExternalPlaybackActive
     }
 
-    // MARK: - Lock-Screen & Screen-Off Continuous Playback Guard
+    // MARK: - Lock-Screen, Screen-Off & Auto-PiP Lifecycle
 
     private func observeLifecycleAndScreens() {
         NotificationCenter.default.addObserver(
@@ -406,20 +441,37 @@ final class PlaybackEngine: NSObject, ObservableObject {
     }
 
     private func handleEnteredBackground() {
-        guard KinoSettings.shared.lockScreenCastKeepAlive || player.isExternalPlaybackActive || externalWindow != nil || CastManager.shared.activeCastDevice != nil else {
-            return
-        }
-        if !isPiPActive {
-            phonePlayerLayer?.player = nil
-        }
-        if isPlaying && CastManager.shared.activeCastDevice == nil {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-                guard let self else { return }
-                if self.player.timeControlStatus != .playing {
-                    self.player.rate = self.playbackRate
+        let isRemoteOrExternal = player.isExternalPlaybackActive || externalWindow != nil || CastManager.shared.activeCastDevice != nil
+
+        // CRITICAL: Never detach phonePlayerLayer when Auto-PiP is active/enabled for local playback,
+        // because iOS needs the attached AVPlayerLayer to transition smoothly into Picture-in-Picture!
+        if isRemoteOrExternal {
+            if !isPiPActive {
+                phonePlayerLayer?.player = nil
+            }
+            if isPlaying && CastManager.shared.activeCastDevice == nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                    guard let self else { return }
+                    if self.player.timeControlStatus != .playing {
+                        self.player.rate = self.playbackRate
+                    }
+                }
+            }
+        } else if !KinoSettings.shared.autoPiP && KinoSettings.shared.lockScreenCastKeepAlive {
+            // Audio-only background continuation when Auto-PiP is turned off
+            if !isPiPActive {
+                phonePlayerLayer?.player = nil
+            }
+            if isPlaying {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                    guard let self else { return }
+                    if self.player.timeControlStatus != .playing {
+                        self.player.rate = self.playbackRate
+                    }
                 }
             }
         }
+
         syncLiveActivity(force: true)
     }
 
@@ -539,7 +591,18 @@ extension PlaybackEngine: AVPictureInPictureControllerDelegate {
     nonisolated func pictureInPictureControllerWillStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         Task { @MainActor in self.isPiPActive = true }
     }
+
     nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         Task { @MainActor in self.isPiPActive = false }
+    }
+
+    nonisolated func pictureInPictureController(
+        _ pictureInPictureController: AVPictureInPictureController,
+        restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
+    ) {
+        Task { @MainActor in
+            self.isPresented = true
+            completionHandler(true)
+        }
     }
 }

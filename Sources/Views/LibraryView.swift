@@ -36,64 +36,72 @@ struct LibraryView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 16) {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(categories, id: \.self) { cat in
-                                let active = selectedCategory == cat
-                                Button {
-                                    withAnimation(.snappy(duration: 0.2)) {
-                                        selectedCategory = cat
-                                    }
-                                } label: {
-                                    Text(cat)
-                                        .font(.subheadline.weight(active ? .bold : .medium))
-                                        .foregroundStyle(active ? .black : .white.opacity(0.85))
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 8)
-                                        .background(
-                                            active ? AnyShapeStyle(.white) : AnyShapeStyle(.ultraThinMaterial),
-                                            in: Capsule()
-                                        )
-                                        .overlay(
-                                            Capsule().strokeBorder(.white.opacity(active ? 0 : 0.14), lineWidth: 0.6)
-                                        )
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 4)
-                    }
+            ZStack {
+                KinoAmbientBackdrop(accent: Color(red: 0.14, green: 0.16, blue: 0.24))
 
-                    if filteredEntries.isEmpty {
-                        VStack(spacing: 10) {
-                            Image(systemName: "film.stack")
-                                .font(.largeTitle)
-                                .foregroundStyle(.secondary)
-                            Text("No titles in \(selectedCategory)")
-                                .foregroundStyle(.secondary)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 100)
-                    } else {
-                        LazyVGrid(columns: columns, spacing: 18) {
-                            ForEach(filteredEntries) { entry in
-                                Button {
-                                    selectedEntry = entry
-                                } label: {
-                                    CatalogCardView(entry: entry, width: 112)
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(categories, id: \.self) { cat in
+                                    let active = selectedCategory == cat
+                                    Button {
+                                        withAnimation(.snappy(duration: 0.2)) {
+                                            selectedCategory = cat
+                                        }
+                                    } label: {
+                                        Text(cat)
+                                            .font(.subheadline.weight(active ? .semibold : .medium))
+                                            .foregroundStyle(active ? .black : .white.opacity(0.82))
+                                            .padding(.horizontal, 14)
+                                            .padding(.vertical, 8)
+                                            .background {
+                                                if active {
+                                                    Capsule().fill(.white)
+                                                } else {
+                                                    Capsule().fill(.ultraThinMaterial)
+                                                }
+                                            }
+                                            .overlay(
+                                                Capsule().strokeBorder(.white.opacity(active ? 0 : 0.10), lineWidth: 0.5)
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
                                 }
-                                .buttonStyle(.plain)
                             }
+                            .padding(.horizontal, 16)
+                            .padding(.top, 4)
                         }
-                        .padding(.horizontal, 16)
+
+                        if filteredEntries.isEmpty {
+                            VStack(spacing: 10) {
+                                Image(systemName: "film.stack")
+                                    .font(.largeTitle)
+                                    .foregroundStyle(.white.opacity(0.4))
+                                Text("No titles in \(selectedCategory)")
+                                    .foregroundStyle(.white.opacity(0.6))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 100)
+                        } else {
+                            LazyVGrid(columns: columns, spacing: 18) {
+                                ForEach(filteredEntries) { entry in
+                                    Button {
+                                        selectedEntry = entry
+                                    } label: {
+                                        CatalogCardView(entry: entry, width: 112)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                        }
                     }
+                    .padding(.bottom, 120)
                 }
-                .padding(.bottom, 120)
             }
-            .background(Color.black.ignoresSafeArea())
             .navigationTitle("Library")
+            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -103,8 +111,11 @@ struct LibraryView: View {
                             }
                         }
                     } label: {
-                        Image(systemName: "arrow.up.arrow.down.circle")
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(.white)
+                            .frame(width: 32, height: 32)
+                            .frostedCircle(strokeOpacity: 0.10)
                     }
                 }
             }
@@ -115,8 +126,10 @@ struct LibraryView: View {
                 switch entry {
                 case .movie(let m):
                     MovieDetailView(movie: m)
+                        .fontDesign(.rounded)
                 case .series(let s):
                     SeriesDetailView(series: s)
+                        .fontDesign(.rounded)
                 }
             }
         }

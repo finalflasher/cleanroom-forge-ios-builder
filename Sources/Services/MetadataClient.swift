@@ -1,19 +1,19 @@
 import Foundation
 
 actor MetadataClient {
-    private static let wikiUA = "KinoIOS/1.0 (iOS; https://github.com/finalflasher/cleanroom-forge-ios-builder)"
+    private static let wikiUA = "KinoIOS/1.2 (iOS; https://github.com/finalflasher/cleanroom-forge-ios-builder)"
     private static let stopWords: Set<String> = ["the", "a", "an", "of", "and", "in", "on", "to", "for", "part", "vol", "chapter"]
-    private static let validImdbQids: Set<String> = ["movie", "feature", "tvseries", "tvminiseries", "tvmovie", "tvspecial", "short"]
+    private static let validImdbQids: Set<String> = ["movie", "feature", "tvseries", "tvminiseries", "tvmovie", "tvspecial", "short", "video"]
     private static let wikiFilmSignals = [
         "film", "movie", "television series", "tv series", "web series", "miniseries",
         "animated", "anime", "sitcom", "documentary", "motion picture", "drama series",
-        "directed by", "starring", "box office", "streaming series"
+        "directed by", "starring", "box office", "streaming series", "hindi", "bollywood", "upcoming"
     ]
 
     private let session: URLSession = {
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 10
-        cfg.timeoutIntervalForResource = 15
+        cfg.timeoutIntervalForResource = 16
         return URLSession(configuration: cfg)
     }()
 
@@ -38,13 +38,14 @@ actor MetadataClient {
         // 1. Optional TMDB (if user supplied API key)
         if !tmdbApiKey.isEmpty {
             for alias in aliases {
-                if let tmdb = await fetchFromTmdb(query: alias, rawFilename: rawFilename, year: year, isSeries: isSeries, apiKey: tmdbApiKey) {
+                if let tmdb = await fetchFromTmdb(query: alias, rawFilename: rawFilename, year: year, isSeries: isSeries, apiKey: tmdbApiKey),
+                   !tmdb.posterUrl.isEmpty {
                     return tmdb
                 }
             }
         }
 
-        // 2. Primary Zero-Key Poster + Cast: IMDb Suggestion API
+        // 2. Primary Zero-Key Poster + Cast: IMDb Suggestion API across smart aliases
         var imdbMeta: EnrichedMeta? = nil
         for alias in aliases {
             if let hit = await fetchFromImdb(query: alias, rawFilename: rawFilename, year: year, isSeries: isSeries), !hit.posterUrl.isEmpty {
@@ -53,7 +54,7 @@ actor MetadataClient {
             }
         }
 
-        // 3. Online Categorization + Plot Overview + Wikidata QID: Wikipedia Action Search
+        // 3. Wikipedia Action Search (Overview + Infobox Poster + Wikidata QID)
         var wikiInfo: WikiInfo? = nil
         for alias in aliases {
             if let hit = await fetchFromWikipedia(query: alias, year: year, isSeries: isSeries) {
@@ -62,12 +63,31 @@ actor MetadataClient {
             }
         }
 
-        // 3b. Wikidata -> IMDb P345 Bridge
-        if (imdbMeta == nil || imdbMeta?.posterUrl.isEmpty == true), let qId = wikiInfo?.wikibaseId, !qId.isEmpty {
-            if let imdbId = await fetchImdbIdFromWikidata(qId: qId),
+        // 3b. Wikidata Direct Search (finds upcoming/Indian films even when Wikipedia article is short)
+        var resolvedQId = wikiInfo?.wikibaseId ?? ""
+        if resolvedQId.isEmpty && (imdbMeta == nil || imdbMeta?.posterUrl.isEmpty == true) {
+            for alias in aliases.prefix(3) {
+                if let qId = await searchWikidataEntity(query: alias, year: year, isSeries: isSeries) {
+                    resolvedQId = qId
+                    break
+                }
+            }
+        }
+
+        // 3c. Wikidata -> IMDb P345 Bridge + Wikimedia P18 Image Fallback
+        if (imdbMeta == nil || imdbMeta?.posterUrl.isEmpty == true), !resolvedQId.isEmpty {
+            let (imdbId, commonsImage) = await fetchWikidataClaims(qId: resolvedQId)
+            if let imdbId,
                let bridged = await fetchFromImdbById(imdbId: imdbId, query: queryName, rawFilename: rawFilename, year: year, isSeries: isSeries),
                !bridged.posterUrl.isEmpty {
                 imdbMeta = bridged
+            } else if let commonsImage, !commonsImage.isEmpty {
+                if wikiInfo == nil {
+                    wikiInfo = WikiInfo(posterUrl: commonsImage, backdropUrl: commonsImage, year: year, wikibaseId: resolvedQId)
+                } else if wikiInfo?.posterUrl.isEmpty == true {
+                    wikiInfo?.posterUrl = commonsImage
+                    wikiInfo?.backdropUrl = commonsImage
+                }
             }
         }
 
@@ -91,10 +111,10 @@ actor MetadataClient {
             return imdb
         }
 
-        // 4. Series Backup: TVMaze
+        // 4. Series Backup: TVMaze (also checks shows if not tagged S01E01)
         if isSeries {
             for alias in aliases {
-                if var tv = await fetchFromTvMaze(query: alias, year: year) {
+                if var tv = await fetchFromTvMaze(query: alias, year: year), !tv.posterUrl.isEmpty {
                     if tv.overview.isEmpty { tv.overview = wikiInfo?.overview ?? "" }
                     tv.category = MovieCategorizer.catWebSeries
                     return tv
@@ -102,7 +122,7 @@ actor MetadataClient {
             }
         }
 
-        // 5. Wikipedia verified poster
+        // 5. Wikipedia / Wikimedia Verified Poster
         if let w = wikiInfo, !w.posterUrl.isEmpty {
             let cat = MovieCategorizer.inferFromMetadata(
                 title: queryName,
@@ -122,11 +142,11 @@ actor MetadataClient {
             )
         }
 
-        // 6. Backup: Apple iTunes (IN then US)
-        if let primary = aliases.first {
-            var itunes = await fetchFromItunes(query: primary, year: year, country: "IN")
+        // 6. Apple iTunes Movies & TV (India IN -> US) across all aliases
+        for alias in aliases {
+            var itunes = await fetchFromItunes(query: alias, year: year, country: "IN", media: isSeries ? "tvShow" : "movie")
             if itunes == nil {
-                itunes = await fetchFromItunes(query: primary, year: year, country: "US")
+                itunes = await fetchFromItunes(query: alias, year: year, country: "US", media: isSeries ? "tvShow" : "movie")
             }
             if var hit = itunes, !hit.posterUrl.isEmpty {
                 let ov = wikiInfo?.overview.isEmpty == false ? wikiInfo!.overview : hit.overview
@@ -140,6 +160,48 @@ actor MetadataClient {
                     isSeriesHint: isSeries
                 )
                 return hit
+            }
+        }
+
+        // 7. Anime / Animated Backup: Jikan (MyAnimeList)
+        for alias in aliases.prefix(2) {
+            if var mal = await fetchFromJikan(query: alias, year: year), !mal.posterUrl.isEmpty {
+                if mal.overview.isEmpty { mal.overview = wikiInfo?.overview ?? "" }
+                return mal
+            }
+        }
+
+        // 8. Bollywood / Indian Soundtrack Poster Fallback (Apple iTunes IN Original Motion Picture Soundtrack)
+        if !isSeries {
+            for alias in aliases.prefix(3) {
+                if let ostArt = await fetchBollywoodSoundtrackArt(query: alias, year: year) {
+                    let cat = MovieCategorizer.inferFromMetadata(
+                        title: queryName,
+                        rawFilename: rawFilename,
+                        overview: "\(wikiInfo?.description ?? "") \(wikiInfo?.overview ?? "")",
+                        genres: wikiInfo?.genresHint ?? "",
+                        cast: "",
+                        isSeriesHint: false
+                    )
+                    return EnrichedMeta(
+                        posterUrl: ostArt,
+                        backdropUrl: ostArt,
+                        year: wikiInfo?.year.isEmpty == false ? wikiInfo!.year : year,
+                        overview: wikiInfo?.overview ?? "",
+                        genres: wikiInfo?.genresHint ?? "",
+                        category: cat
+                    )
+                }
+            }
+        }
+
+        // 9. Relaxed IMDb pass (for brand-new upcoming titles with slightly different subtitle wording)
+        for alias in aliases.prefix(2) {
+            if let relaxed = await fetchFromImdb(query: alias, rawFilename: rawFilename, year: year, isSeries: isSeries, minThreshold: 50),
+               !relaxed.posterUrl.isEmpty {
+                var merged = relaxed
+                if merged.overview.isEmpty { merged.overview = wikiInfo?.overview ?? "" }
+                return merged
             }
         }
 
@@ -208,7 +270,7 @@ actor MetadataClient {
         )
     }
 
-    private func fetchFromImdb(query: String, rawFilename: String?, year: String, isSeries: Bool) async -> EnrichedMeta? {
+    private func fetchFromImdb(query: String, rawFilename: String?, year: String, isSeries: Bool, minThreshold: Int = 58) async -> EnrichedMeta? {
         let candidates = year.isEmpty ? [query] : ["\(query) \(year)", query]
         for q in candidates {
             let slug = q.lowercased()
@@ -223,7 +285,7 @@ actor MetadataClient {
                   let arr = json["d"] as? [[String: Any]] else { continue }
 
             var bestObj: [String: Any]? = nil
-            var bestScore = 62
+            var bestScore = minThreshold
             for (idx, item) in arr.enumerated() {
                 let id = item["id"] as? String ?? ""
                 guard id.hasPrefix("tt") else { continue }
@@ -234,7 +296,7 @@ actor MetadataClient {
                 let title = item["l"] as? String ?? ""
                 let itemYr = item["y"] as? Int ?? 0
                 let base = matchTitleAndYear(targetTitle: query, candidateTitle: title, targetYear: year, candidateYear: itemYr)
-                guard base >= 62 else { continue }
+                guard base >= minThreshold else { continue }
                 var score = base - idx * 2
                 if isSeries && ["tvseries", "tvminiseries"].contains(qid) { score += 20 }
                 else if !isSeries && ["movie", "feature"].contains(qid) { score += 15 }
@@ -251,7 +313,7 @@ actor MetadataClient {
                 let qid = best["qid"] as? String ?? ""
                 let cat = MovieCategorizer.inferFromMetadata(title: query, rawFilename: rawFilename, overview: "", genres: "", cast: cast, qid: qid, isSeriesHint: isSeries)
                 return EnrichedMeta(
-                    posterUrl: resizeImdbImage(rawImg, width: 480),
+                    posterUrl: resizeImdbImage(rawImg, width: 540),
                     backdropUrl: resizeImdbImage(rawImg, width: 1080),
                     year: itemYr,
                     cast: cast,
@@ -264,32 +326,36 @@ actor MetadataClient {
 
     private func fetchFromWikipedia(query: String, year: String, isSeries: Bool) async -> WikiInfo? {
         let typeHint = isSeries ? "TV series" : "film"
-        let queries = year.isEmpty ? ["\(query) \(typeHint)"] : ["\(query) \(year) \(typeHint)", "\(query) \(typeHint)"]
+        let queries = year.isEmpty
+            ? ["\(query) \(typeHint)", "\(query) Hindi film", query]
+            : ["\(query) \(year) \(typeHint)", "\(query) \(typeHint)", "\(query) \(year)"]
         for sq in queries {
             guard let encoded = sq.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { continue }
-            let urlStr = "https://en.wikipedia.org/w/api.php?action=query&format=json&generator=search&gsrsearch=\(encoded)&gsrlimit=4&prop=pageimages|extracts|description|pageprops&piprop=thumbnail|original&pilicense=any&pithumbsize=500&ppprop=wikibase_item&exintro=1&explaintext=1&exchars=420"
+            let urlStr = "https://en.wikipedia.org/w/api.php?action=query&format=json&generator=search&gsrsearch=\(encoded)&gsrlimit=5&prop=pageimages|extracts|description|pageprops&piprop=thumbnail|original&pilicense=any&pithumbsize=600&ppprop=wikibase_item&exintro=1&explaintext=1&exchars=420"
             guard let json = await httpGetJson(urlStr, userAgent: Self.wikiUA),
                   let pages = (json["query"] as? [String: Any])?["pages"] as? [String: [String: Any]] else { continue }
 
             var best: WikiInfo? = nil
-            var bestScore = 62
+            var bestScore = 58
             for (_, page) in pages {
                 let rawTitle = page["title"] as? String ?? ""
                 if rawTitle.localizedCaseInsensitiveContains("disambiguation") { continue }
                 let desc = page["description"] as? String ?? ""
                 let extract = (page["extract"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                let checkText = "\(desc.lowercased()) \(extract.prefix(280).lowercased())"
+                let checkText = "\(desc.lowercased()) \(extract.prefix(320).lowercased())"
                 guard Self.wikiFilmSignals.contains(where: { checkText.contains($0) }) else { continue }
 
                 let cleanTitle = rawTitle.replacingOccurrences(of: "\\s*\\([^)]*\\)\\s*$", with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces)
-                let wikiYrStr = MovieTitleFormatter.extractYear("\(rawTitle) \(desc) \(extract.prefix(140))")
+                let wikiYrStr = MovieTitleFormatter.extractYear("\(rawTitle) \(desc) \(extract.prefix(160))")
                 let score = matchTitleAndYear(targetTitle: query, candidateTitle: cleanTitle, targetYear: year, candidateYear: Int(wikiYrStr) ?? 0)
-                guard score >= 62 else { continue }
+                guard score >= 58 else { continue }
 
-                let thumb = (page["thumbnail"] as? [String: Any])?["source"] as? String ?? ""
-                let orig = (page["original"] as? [String: Any])?["source"] as? String ?? ""
-                let hasPoster = thumb.hasPrefix("http") || orig.hasPrefix("http")
-                let finalScore = score + (hasPoster ? 10 : 0) - ((page["index"] as? Int ?? 1) * 2)
+                let rawThumb = (page["thumbnail"] as? [String: Any])?["source"] as? String ?? ""
+                let rawOrig = (page["original"] as? [String: Any])?["source"] as? String ?? ""
+                let thumb = isValidPosterUrl(rawThumb) ? rawThumb : ""
+                let orig = isValidPosterUrl(rawOrig) ? rawOrig : ""
+                let hasPoster = !thumb.isEmpty || !orig.isEmpty
+                let finalScore = score + (hasPoster ? 14 : 0) - ((page["index"] as? Int ?? 1) * 2)
                 if finalScore > bestScore {
                     bestScore = finalScore
                     let qId = (page["pageprops"] as? [String: Any])?["wikibase_item"] as? String ?? ""
@@ -309,22 +375,61 @@ actor MetadataClient {
         return nil
     }
 
-    private func fetchImdbIdFromWikidata(qId: String) async -> String? {
-        guard qId.hasPrefix("Q") else { return nil }
+    private func searchWikidataEntity(query: String, year: String, isSeries: Bool) async -> String? {
+        guard let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return nil }
+        let urlStr = "https://www.wikidata.org/w/api.php?action=wbsearchentities&search=\(encoded)&language=en&format=json&limit=6"
+        guard let json = await httpGetJson(urlStr, userAgent: Self.wikiUA),
+              let results = json["search"] as? [[String: Any]] else { return nil }
+        for item in results {
+            let desc = (item["description"] as? String ?? "").lowercased()
+            let label = item["label"] as? String ?? ""
+            guard Self.wikiFilmSignals.contains(where: { desc.contains($0) }) else { continue }
+            let itemYr = Int(MovieTitleFormatter.extractYear(desc)) ?? 0
+            if matchTitleAndYear(targetTitle: query, candidateTitle: label, targetYear: year, candidateYear: itemYr) >= 58,
+               let qId = item["id"] as? String, qId.hasPrefix("Q") {
+                return qId
+            }
+        }
+        return nil
+    }
+
+    private func fetchWikidataClaims(qId: String) async -> (String?, String?) {
+        guard qId.hasPrefix("Q") else { return (nil, nil) }
         let urlStr = "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=\(qId)&props=claims&format=json"
         guard let json = await httpGetJson(urlStr, userAgent: Self.wikiUA),
               let entities = json["entities"] as? [String: Any],
               let entity = entities[qId] as? [String: Any],
-              let claims = entity["claims"] as? [String: Any],
-              let p345 = claims["P345"] as? [[String: Any]] else { return nil }
-        for item in p345 {
-            if let mainsnak = item["mainsnak"] as? [String: Any],
-               let dv = mainsnak["datavalue"] as? [String: Any],
-               let val = dv["value"] as? String, val.hasPrefix("tt") {
-                return val
+              let claims = entity["claims"] as? [String: Any] else { return (nil, nil) }
+
+        var imdbId: String? = nil
+        if let p345 = claims["P345"] as? [[String: Any]] {
+            for item in p345 {
+                if let mainsnak = item["mainsnak"] as? [String: Any],
+                   let dv = mainsnak["datavalue"] as? [String: Any],
+                   let val = dv["value"] as? String, val.hasPrefix("tt") {
+                    imdbId = val
+                    break
+                }
             }
         }
-        return nil
+
+        var imageUrl: String? = nil
+        if let p18 = claims["P18"] as? [[String: Any]] {
+            for item in p18 {
+                if let mainsnak = item["mainsnak"] as? [String: Any],
+                   let dv = mainsnak["datavalue"] as? [String: Any],
+                   let filename = dv["value"] as? String, !filename.isEmpty,
+                   !filename.lowercased().hasSuffix(".svg") {
+                    let underscored = filename.replacingOccurrences(of: " ", with: "_")
+                    if let enc = underscored.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) {
+                        imageUrl = "https://commons.wikimedia.org/wiki/Special:FilePath/\(enc)?width=600"
+                        break
+                    }
+                }
+            }
+        }
+
+        return (imdbId, imageUrl)
     }
 
     private func fetchFromImdbById(imdbId: String, query: String, rawFilename: String?, year: String, isSeries: Bool) async -> EnrichedMeta? {
@@ -341,7 +446,7 @@ actor MetadataClient {
             let qid = item["qid"] as? String ?? ""
             let cat = MovieCategorizer.inferFromMetadata(title: query, rawFilename: rawFilename, overview: "", genres: "", cast: cast, qid: qid, isSeriesHint: isSeries)
             return EnrichedMeta(
-                posterUrl: resizeImdbImage(rawImg, width: 480),
+                posterUrl: resizeImdbImage(rawImg, width: 540),
                 backdropUrl: resizeImdbImage(rawImg, width: 1080),
                 year: itemYr,
                 cast: cast,
@@ -355,7 +460,7 @@ actor MetadataClient {
         guard let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return nil }
         guard let json = await httpGetJson("https://api.tvmaze.com/singlesearch/shows?q=\(encoded)") else { return nil }
         let name = json["name"] as? String ?? ""
-        guard matchTitleAndYear(targetTitle: query, candidateTitle: name, targetYear: year, candidateYear: 0) >= 58 else { return nil }
+        guard matchTitleAndYear(targetTitle: query, candidateTitle: name, targetYear: year, candidateYear: 0) >= 56 else { return nil }
         let img = (json["image"] as? [String: Any])?["original"] as? String
             ?? (json["image"] as? [String: Any])?["medium"] as? String ?? ""
         let summary = (json["summary"] as? String ?? "").replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
@@ -373,30 +478,90 @@ actor MetadataClient {
         )
     }
 
-    private func fetchFromItunes(query: String, year: String, country: String) async -> EnrichedMeta? {
+    private func fetchFromItunes(query: String, year: String, country: String, media: String = "movie") async -> EnrichedMeta? {
         guard let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return nil }
-        let urlStr = "https://itunes.apple.com/search?term=\(encoded)&country=\(country)&media=movie&limit=5"
+        let urlStr = "https://itunes.apple.com/search?term=\(encoded)&country=\(country)&media=\(media)&limit=6"
         guard let json = await httpGetJson(urlStr),
               let results = json["results"] as? [[String: Any]] else { return nil }
         for item in results {
-            let name = item["trackName"] as? String ?? ""
+            let name = (item["trackName"] as? String) ?? (item["collectionName"] as? String) ?? ""
             let release = item["releaseDate"] as? String ?? ""
             let itemYr = Int(release.prefix(4)) ?? 0
-            guard matchTitleAndYear(targetTitle: query, candidateTitle: name, targetYear: year, candidateYear: itemYr) >= 65 else { continue }
-            let art = (item["artworkUrl100"] as? String ?? "").replacingOccurrences(of: "100x100bb", with: "600x900bb")
+            guard matchTitleAndYear(targetTitle: query, candidateTitle: name, targetYear: year, candidateYear: itemYr) >= 60 else { continue }
+            let rawArt = item["artworkUrl100"] as? String ?? ""
+            let art = rawArt.replacingOccurrences(of: "100x100bb", with: "600x900bb")
             guard art.hasPrefix("http") else { continue }
             return EnrichedMeta(
                 posterUrl: art,
-                backdropUrl: art,
+                backdropUrl: rawArt.replacingOccurrences(of: "100x100bb", with: "1200x1200bb"),
                 year: itemYr > 1900 ? String(itemYr) : year,
-                overview: item["longDescription"] as? String ?? "",
+                overview: (item["longDescription"] as? String) ?? (item["shortDescription"] as? String) ?? "",
                 genres: item["primaryGenreName"] as? String ?? ""
             )
         }
         return nil
     }
 
+    private func fetchFromJikan(query: String, year: String) async -> EnrichedMeta? {
+        guard let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return nil }
+        let urlStr = "https://api.jikan.moe/v4/anime?q=\(encoded)&limit=3"
+        guard let json = await httpGetJson(urlStr),
+              let list = json["data"] as? [[String: Any]] else { return nil }
+        for item in list {
+            let title = item["title"] as? String ?? ""
+            let engTitle = item["title_english"] as? String ?? ""
+            let itemYr = item["year"] as? Int ?? 0
+            let s1 = matchTitleAndYear(targetTitle: query, candidateTitle: title, targetYear: year, candidateYear: itemYr)
+            let s2 = engTitle.isEmpty ? -100 : matchTitleAndYear(targetTitle: query, candidateTitle: engTitle, targetYear: year, candidateYear: itemYr)
+            guard max(s1, s2) >= 72 else { continue }
+            let images = item["images"] as? [String: Any]
+            let jpg = images?["jpg"] as? [String: Any]
+            let poster = (jpg?["large_image_url"] as? String) ?? (jpg?["image_url"] as? String) ?? ""
+            guard poster.hasPrefix("http") else { continue }
+            let score = item["score"] as? Double ?? 0.0
+            let synopsis = item["synopsis"] as? String ?? ""
+            return EnrichedMeta(
+                posterUrl: poster,
+                backdropUrl: poster,
+                rating: score,
+                year: itemYr > 1900 ? String(itemYr) : year,
+                overview: synopsis,
+                genres: "Animation",
+                category: MovieCategorizer.catAnimation
+            )
+        }
+        return nil
+    }
+
+    private func fetchBollywoodSoundtrackArt(query: String, year: String) async -> String? {
+        guard let encoded = "\(query) Original Motion Picture Soundtrack".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return nil }
+        let urlStr = "https://itunes.apple.com/search?term=\(encoded)&country=IN&media=music&entity=album&limit=5"
+        guard let json = await httpGetJson(urlStr),
+              let results = json["results"] as? [[String: Any]] else { return nil }
+        for item in results {
+            let colName = item["collectionName"] as? String ?? ""
+            let cleanCol = colName
+                .replacingOccurrences(of: "\\([^)]*\\)", with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+            let release = item["releaseDate"] as? String ?? ""
+            let itemYr = Int(release.prefix(4)) ?? 0
+            guard matchTitleAndYear(targetTitle: query, candidateTitle: cleanCol, targetYear: year, candidateYear: itemYr) >= 62 else { continue }
+            let rawArt = item["artworkUrl100"] as? String ?? ""
+            let art = rawArt.replacingOccurrences(of: "100x100bb", with: "800x800bb")
+            if art.hasPrefix("http") { return art }
+        }
+        return nil
+    }
+
     // MARK: - Helpers
+
+    private func isValidPosterUrl(_ url: String) -> Bool {
+        guard url.hasPrefix("http") else { return false }
+        let low = url.lowercased()
+        if low.hasSuffix(".svg") || low.contains(".svg/") { return false }
+        if low.contains("flag_of_") || low.contains("commons-logo") || low.contains("wikidata") || low.contains("ambox") { return false }
+        return true
+    }
 
     private func httpGetJson(_ urlStr: String, userAgent: String? = nil) async -> [String: Any]? {
         guard let url = URL(string: urlStr) else { return nil }
@@ -420,16 +585,49 @@ actor MetadataClient {
 
     private func buildSearchAliases(_ queryName: String) -> [String] {
         var list: [String] = []
+        func add(_ s: String) {
+            let t = s.trimmingCharacters(in: CharacterSet(charactersIn: "- :").union(.whitespacesAndNewlines))
+            if t.count >= 2 && !list.contains(where: { $0.caseInsensitiveCompare(t) == .orderedSame }) {
+                list.append(t)
+            }
+        }
+
         let clean = queryName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !clean.isEmpty { list.append(clean) }
-        let parts = clean.components(separatedBy: CharacterSet(charactersIn: ":")).flatMap { $0.components(separatedBy: " - ") }
+        add(clean)
+
+        if clean.contains("-") {
+            add(clean.replacingOccurrences(of: "-", with: " "))
+        }
+
+        // Split on ":" or " - " (e.g., "MP3: Mera Pehla Pehla Pyaar" -> "Mera Pehla Pehla Pyaar")
+        let parts = clean.components(separatedBy: CharacterSet(charactersIn: ":"))
+            .flatMap { $0.components(separatedBy: " - ") }
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { $0.count >= 2 }
         if parts.count >= 2 {
-            if let last = parts.last, !list.contains(last) { list.append(last) }
-            if let first = parts.first, !list.contains(first) { list.append(first) }
+            if let last = parts.last { add(last) }
+            if let first = parts.first { add(first) }
         }
-        return Array(list.prefix(3))
+
+        // Handle short alphanumeric prefix without colon (e.g., "Mp3 Mera Pehla Pehla Pyaar" -> "Mera Pehla Pehla Pyaar")
+        let words = clean.split(separator: " ").map(String.init)
+        if words.count >= 3, let first = words.first, first.count <= 4, first.rangeOfCharacter(from: .decimalDigits) != nil {
+            add(words.dropFirst().joined(separator: " "))
+        }
+
+        // Handle long subtitle titles like "Dhurandhar The ..." -> try first 1–2 strong words
+        if words.count >= 2, let first = words.first, first.count >= 6 {
+            add(first)
+        }
+
+        // Common Bollywood spelling variants (Pyaar <-> Pyar)
+        if clean.localizedCaseInsensitiveContains("pyaar") {
+            add(clean.replacingOccurrences(of: "Pyaar", with: "Pyar", options: .caseInsensitive))
+        } else if clean.localizedCaseInsensitiveContains("pyar") {
+            add(clean.replacingOccurrences(of: "Pyar", with: "Pyaar", options: .caseInsensitive))
+        }
+
+        return Array(list.prefix(5))
     }
 
     private func matchTitleAndYear(targetTitle: String, candidateTitle: String, targetYear: String, candidateYear: Int) -> Int {
@@ -458,7 +656,7 @@ actor MetadataClient {
                 .trimmingCharacters(in: .whitespaces)
                 .components(separatedBy: " ").first ?? ""
             let hasSub = candidateTitle.contains(":") || candidateTitle.contains("(") || candidateTitle.contains(" - ")
-            if cFirst == single && (yearBonus >= 18 || (hasSub && tYr == 0)) { return 78 + yearBonus }
+            if cFirst == single && (yearBonus >= 18 || (hasSub && tYr == 0) || single.count >= 7) { return 78 + yearBonus }
             return -100
         }
 
@@ -468,9 +666,11 @@ actor MetadataClient {
         let f1 = (recall + precision) > 0 ? (2 * recall * precision) / (recall + precision) : 0
 
         if cNorm.hasPrefix(tNorm) && recall >= 0.99 { return 84 + yearBonus }
+        if tNorm.hasPrefix(cNorm) && precision >= 0.99 && cTokens.count >= 2 { return 78 + yearBonus }
         if f1 >= 0.80 { return 90 + yearBonus }
         if f1 >= 0.65 { return 74 + yearBonus }
         if recall >= 0.75 && precision >= 0.45 && (yearBonus >= 15 || tYr == 0) { return 68 + yearBonus }
+        if recall >= 0.60 && precision >= 0.50 && yearBonus >= 18 { return 60 + yearBonus }
         return -100
     }
 

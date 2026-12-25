@@ -34,7 +34,7 @@ actor GooglePhotosClient {
     private lazy var noRedirectSession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 14
-        cfg.timeoutIntervalForResource = 24
+        cfg.timeoutIntervalForResource = 25
         cfg.httpShouldSetCookies = false
         cfg.httpCookieAcceptPolicy = .never
         return URLSession(configuration: cfg, delegate: noRedirectDelegate, delegateQueue: nil)
@@ -99,7 +99,7 @@ actor GooglePhotosClient {
             }
         }
 
-        // Tier 2: Direct =dv Content-Disposition 1-byte range probe for remaining items
+        // Tier 2: Direct =dv Content-Disposition header-only probe for remaining items
         let missing = movies.filter { resolved[$0.mediaKey] == nil && $0.baseMediaUrl.hasPrefix("http") }
         if !missing.isEmpty {
             await withTaskGroup(of: (String, MediaMeta?).self) { group in
@@ -146,6 +146,7 @@ actor GooglePhotosClient {
             suffixes = [("=m37", "1080p MP4", false), ("=m22", "720p MP4", false), ("=m18", "360p MP4", false), ("=dv", "Original", true)]
         }
 
+        // Tier 1: Direct Google Photos FIFE URLs (header-only bytes(for:) probe so multi-GB bodies never buffer!)
         if baseClean.hasPrefix("http") {
             for (sfx, label, isOrig) in suffixes {
                 if let stream = await resolveRedirectsToPlayable(
@@ -154,14 +155,14 @@ actor GooglePhotosClient {
                     qualityLabel: label,
                     initialTitleHint: movie.rawFilename,
                     isOriginal: isOrig,
-                    requireRange: !isOrig
+                    requireRange: false
                 ) {
                     return stream
                 }
             }
         }
 
-        // Fallback: Photo page HTML extraction for googlevideo.com/videoplayback or video-downloads
+        // Tier 2: Photo page HTML extraction for googlevideo.com/videoplayback, /pw/ FIFE URLs, or video-downloads
         var candidatePages: [String] = []
         let baseNoQuery = activeUrl.components(separatedBy: "?").first?.trimmingCharacters(in: CharacterSet(charactersIn: "/")) ?? ""
         let querySuffix = shareKey != nil ? "?key=\(shareKey!)" : ""
@@ -180,11 +181,30 @@ actor GooglePhotosClient {
                         qualityLabel: gv.contains("itag=37") ? "1080p MP4" : (gv.contains("itag=22") ? "720p MP4" : "MP4"),
                         initialTitleHint: movie.rawFilename,
                         isOriginal: false,
-                        requireRange: true
+                        requireRange: false
                     ) {
                         return stream
                     }
                 }
+
+                // Video-specific /pw/ FIFE URLs from photo page (matches Kino Android TV Tier 3c)
+                let cleanedHtml = cleanJsonEscapes(pageHtml)
+                let pwBases = extractPwFifeBases(cleanedHtml)
+                for pwBase in pwBases {
+                    for (sfx, label, isOrig) in suffixes {
+                        if let stream = await resolveRedirectsToPlayable(
+                            startUrl: "\(pwBase)\(sfx)",
+                            cookie: cookie,
+                            qualityLabel: label,
+                            initialTitleHint: movie.rawFilename,
+                            isOriginal: isOrig,
+                            requireRange: false
+                        ) {
+                            return stream
+                        }
+                    }
+                }
+
                 if let dl = extractVideoDownloadUrl(pageHtml) {
                     if let stream = await resolveRedirectsToPlayable(
                         startUrl: dl,
@@ -200,6 +220,7 @@ actor GooglePhotosClient {
             }
         }
 
+        // Tier 3: Cached download URL if available
         if let cached = movie.cachedDownloadUrl, let url = URL(string: cached) {
             return ResolvedStream(
                 url: url,
@@ -212,10 +233,31 @@ actor GooglePhotosClient {
             )
         }
 
+        // Tier 4: Direct FIFE fallback (lets AVPlayer follow redirects directly if edge rejected probe)
+        if baseClean.hasPrefix("http") {
+            let fallbackSuffix = (preference == .original4K) ? "=dv" : "=m37"
+            if let url = URL(string: "\(baseClean)\(fallbackSuffix)") {
+                var headers = [
+                    "User-Agent": Self.userAgent,
+                    "Referer": "https://photos.google.com/"
+                ]
+                if !cookie.isEmpty { headers["Cookie"] = cookie }
+                return ResolvedStream(
+                    url: url,
+                    titleHint: movie.rawFilename,
+                    isOriginal: preference == .original4K,
+                    qualityLabel: preference == .original4K ? "Original" : "1080p MP4",
+                    headers: headers,
+                    contentLength: -1,
+                    supportsRange: true
+                )
+            }
+        }
+
         throw NSError(domain: "KinoPhotos", code: 404, userInfo: [NSLocalizedDescriptionKey: "Could not resolve playable video stream. Check network or album permissions."])
     }
 
-    // MARK: - Redirect & Header Resolution
+    // MARK: - Redirect & Header Resolution (Uses bytes(for:) so multi-GB bodies are NEVER downloaded!)
 
     private func fetchHtmlPreservingCookie(startUrl: String, cookie: String) async throws -> (String, String) {
         var currentUrl = startUrl.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -303,7 +345,9 @@ actor GooglePhotosClient {
                 }
 
                 do {
-                    let (_, resp) = try await noRedirectSession.data(for: req)
+                    // CRITICAL: bytes(for:) returns immediately once HTTP headers arrive without downloading the multi-GB body!
+                    let (asyncBytes, resp) = try await noRedirectSession.bytes(for: req)
+                    defer { asyncBytes.task.cancel() }
                     guard let http = resp as? HTTPURLResponse else { break }
 
                     // Collect any Set-Cookie from redirect hops
@@ -460,8 +504,9 @@ actor GooglePhotosClient {
         req.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
         req.setValue("bytes=0-0", forHTTPHeaderField: "Range")
         if !cookie.isEmpty { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
-        guard let (_, resp) = try? await standardSession.data(for: req),
-              let http = resp as? HTTPURLResponse else { return nil }
+        guard let (asyncBytes, resp) = try? await standardSession.bytes(for: req) else { return nil }
+        defer { asyncBytes.task.cancel() }
+        guard let http = resp as? HTTPURLResponse else { return nil }
         let fn = Self.parseContentDispositionFilename(http.value(forHTTPHeaderField: "Content-Disposition"))
         let cr = http.value(forHTTPHeaderField: "Content-Range") ?? ""
         var len: Int64 = 0
@@ -640,6 +685,24 @@ actor GooglePhotosClient {
     }
 
     // MARK: - String Helpers
+
+    private func extractPwFifeBases(_ cleanedHtml: String) -> [String] {
+        var out: [String] = []
+        var seen = Set<String>()
+        guard let regex = try? NSRegularExpression(pattern: "https://(?:lh3\\.googleusercontent\\.com|photos\\.fife\\.usercontent\\.google\\.com)/pw/[A-Za-z0-9_\\-]{25,}") else {
+            return []
+        }
+        for m in MovieTitleFormatter.allMatches(regex, in: cleanedHtml) {
+            if let r = Range(m.range, in: cleanedHtml) {
+                let base = String(cleanedHtml[r]).components(separatedBy: "=").first ?? ""
+                if !base.isEmpty && seen.insert(base).inserted {
+                    out.append(base)
+                    if out.count >= 3 { break }
+                }
+            }
+        }
+        return out
+    }
 
     private func extractWrbPayloads(_ respText: String) -> [(String, String)] {
         var results: [(String, String)] = []
