@@ -151,7 +151,7 @@ enum MovieTitleFormatter {
             .trimmingCharacters(in: CharacterSet(charactersIn: " -_:•|").union(.whitespaces))
         // Reject junk fragments like single letters, pure numbers, or leftover codec tokens
         if t.count < 2 { return "" }
-        if t.range(of: "^[0-9\s]+$", options: .regularExpression) != nil { return "" }
+        if t.range(of: "^[0-9\\s]+$", options: .regularExpression) != nil { return "" }
         return t
     }
 
