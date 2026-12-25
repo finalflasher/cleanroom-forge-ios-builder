@@ -904,13 +904,22 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/cinemon_icon.png?v=8",
       "tintColor": "#1C1C1E",
       "category": "entertainment",
-      "version": "1.11.0",
-      "versionDate": "2026-12-25T11:25:24Z",
-      "versionDescription": "v1.11.0 (Build 12): Real native AirPlay 2 TV & speaker volume slider + hardware buttons, zero-flicker frosted Cast Remote menu, smooth vertical slide-up/down player transition, edge-to-edge hero poster top-bar fix, bottom-grounded concentric iPhone-corner Mini Player, smart relevance search ranking + Include Archives in Search toggle (OFF by default), Apple TV+ Detail redesign with deduplicated versions (no raw file sizes), and Bollywood/Hollywood categorizer fixes.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.0/Kino.ipa",
-      "size": 2945376,
+      "version": "1.11.1",
+      "versionDate": "2026-12-25T11:55:46Z",
+      "versionDescription": "v1.11.1 (Build 13): Fixed Up Next tap / player window slide-up presentation (animate root view instead of UIWindow transform), added full pull-to-refresh library database sync with confirmation toast, fixed Hero poster top framing, added CamelCase title splitting (CosmosLaundromat -> Cosmos Laundromat) & YouTube thumbnail fallback for Blender/Disney/indie short films.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.1/Kino.ipa",
+      "size": 2957208,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.11.1",
+          "buildVersion": "13",
+          "date": "2026-12-25T11:55:46Z",
+          "localizedDescription": "v1.11.1 (Build 13): Fixed Up Next tap / player window slide-up presentation (animate root view instead of UIWindow transform), added full pull-to-refresh library database sync with confirmation toast, fixed Hero poster top framing, added CamelCase title splitting (CosmosLaundromat -> Cosmos Laundromat) & YouTube thumbnail fallback for Blender/Disney/indie short films.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.1/Kino.ipa",
+          "size": 2957208,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "1.11.0",
           "buildVersion": "12",
