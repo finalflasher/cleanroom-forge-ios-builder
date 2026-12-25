@@ -17,9 +17,9 @@ struct CastSheetView: View {
                         HStack(spacing: 12) {
                             Image(systemName: "lock.shield.fill")
                                 .font(.title3)
-                                .foregroundStyle(.green)
+                                .foregroundStyle(.white)
                                 .frame(width: 34, height: 34)
-                                .background(Color.green.opacity(0.16), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("Lock-Screen & Screen-Off Ready")
@@ -40,9 +40,9 @@ struct CastSheetView: View {
                                 HStack(spacing: 12) {
                                     Image(systemName: "tv.fill")
                                         .font(.title3)
-                                        .foregroundStyle(.green)
+                                        .foregroundStyle(.white)
                                         .frame(width: 34, height: 34)
-                                        .background(Color.green.opacity(0.16), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(active.name)
@@ -81,10 +81,10 @@ struct CastSheetView: View {
                                         .foregroundStyle(.white)
                                     Text(castManager.isAirPlayActive ? "Connected to \(castManager.airPlayDeviceName)" : "Tap AirPlay icon to choose display")
                                         .font(.caption)
-                                        .foregroundStyle(castManager.isAirPlayActive ? .green : .white.opacity(0.55))
+                                        .foregroundStyle(castManager.isAirPlayActive ? .white : .white.opacity(0.55))
                                 }
                                 Spacer()
-                                AirPlayPickerView(tintColor: .white, activeTintColor: .systemBlue)
+                                AirPlayPickerView(tintColor: .white, activeTintColor: .white)
                                     .frame(width: 36, height: 36)
                             }
                             .padding(14)
@@ -97,7 +97,7 @@ struct CastSheetView: View {
                             HStack(spacing: 12) {
                                 Image(systemName: "display")
                                     .font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(castManager.isExternalDisplayConnected ? .green : .white.opacity(0.75))
+                                    .foregroundStyle(castManager.isExternalDisplayConnected ? .white : .white.opacity(0.75))
                                     .frame(width: 32, height: 32)
                                     .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
 
@@ -107,7 +107,7 @@ struct CastSheetView: View {
                                         .foregroundStyle(.white)
                                     Text(castManager.isExternalDisplayConnected ? "Connected · Full-screen cinema active" : "Plug in adapter to auto-route video")
                                         .font(.caption)
-                                        .foregroundStyle(castManager.isExternalDisplayConnected ? .green : .white.opacity(0.55))
+                                        .foregroundStyle(castManager.isExternalDisplayConnected ? .white : .white.opacity(0.55))
                                 }
                                 Spacer()
                             }
@@ -172,7 +172,7 @@ struct CastSheetView: View {
                                                 Spacer()
                                                 if castManager.activeCastDevice?.id == device.id {
                                                     Image(systemName: "checkmark.circle.fill")
-                                                        .foregroundStyle(.green)
+                                                        .foregroundStyle(.white)
                                                 } else {
                                                     Image(systemName: "chevron.right")
                                                         .font(.caption.weight(.semibold))

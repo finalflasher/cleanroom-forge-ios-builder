@@ -27,6 +27,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
     @Published var errorMessage: String? = nil
     @Published var statusToast: String? = nil
     @Published var isExternalDisplayActive = false
+    @Published var isHomeSearchActive = false
     @Published var isPiPActive = false
     @Published var isPiPPossible = false
 
@@ -79,6 +80,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
     private var isSwitchingToDash = false
     private var pendingInitialSeekSec: Double? = nil
     private var activeItemToken = UUID()
+    private var isUsingLocalProxyForAirPlay = false
 
     private var keepAliveEngine: AVAudioEngine?
     private var keepAliveNode: AVAudioPlayerNode?
@@ -133,6 +135,15 @@ final class PlaybackEngine: NSObject, ObservableObject {
         timeControlObserver = player.observe(\.timeControlStatus, options: [.new]) { [weak self] p, _ in
             Task { @MainActor in
                 guard let self else { return }
+                if CastManager.shared.activeCastDevice != nil {
+                    if p.timeControlStatus == .playing {
+                        p.pause()
+                        p.isMuted = true
+                    }
+                    self.isPlaying = CastManager.shared.castIsPlaying
+                    self.isBuffering = false
+                    return
+                }
                 self.isPlaying = (p.timeControlStatus == .playing)
                 self.isBuffering = (p.timeControlStatus == .waitingToPlayAtSpecifiedRate)
                 if self.isPlaying {
@@ -144,11 +155,11 @@ final class PlaybackEngine: NSObject, ObservableObject {
             }
         }
 
-        externalPlaybackObserver = player.observe(\.isExternalPlaybackActive, options: [.new]) { [weak self] p, _ in
+        externalPlaybackObserver = player.observe(\.isExternalPlaybackActive, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in
                 guard let self else { return }
-                self.isExternalDisplayActive = p.isExternalPlaybackActive || (self.externalWindow != nil)
                 CastManager.shared.refreshAirPlayAndExternalStatus()
+                self.isExternalDisplayActive = CastManager.shared.isAirPlayActive || (self.externalWindow != nil)
                 self.syncLiveActivity(force: true)
             }
         }
@@ -221,7 +232,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
         currentMovie = movie
         currentSeriesGroup = KinoRepository.shared.seriesGroup(containing: movie)
         currentTime = 0
-        duration = 0
+        duration = movie.durationMs > 1000 ? Double(movie.durationMs) / 1000.0 : 0
         isPlaying = false
         isBuffering = true
         isMinimized = false
@@ -257,13 +268,14 @@ final class PlaybackEngine: NSObject, ObservableObject {
         nextEpisodeCandidate = KinoRepository.shared.nextEpisode(after: movie)
         configureAudioSession()
 
-        // Background artwork & intro lookup
+        // Background 1:1 square-cropped artwork & intro lookup for Control Center / Lock Screen / Dynamic Island
         if let url = URL(string: movie.displayPosterUrl) {
             Task.detached(priority: .background) { [weak self] in
                 if let (data, _) = try? await URLSession.shared.data(from: url),
-                   let img = UIImage(data: data) {
+                   let rawImg = UIImage(data: data) {
+                    let squareImg = Self.makeSquareArtwork(from: rawImg, targetSize: 600)
                     await MainActor.run {
-                        self?.artworkImage = img
+                        self?.artworkImage = squareImg
                         self?.updateNowPlayingInfo()
                     }
                 }
@@ -327,7 +339,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
                 self.isResolving = false
 
                 if let castDev = CastManager.shared.activeCastDevice {
-                    self.player.pause()
+                    self.silenceAndUnloadLocalPlayerForCast()
                     self.startBackgroundCastKeepAlive()
                     CastManager.shared.castMovie(to: castDev, stream: stream, movie: movie, startPositionSec: resumeSec)
                     self.updateNowPlayingInfo()
@@ -357,20 +369,37 @@ final class PlaybackEngine: NSObject, ObservableObject {
             isBuffering = true
         }
 
+        guard CastManager.shared.activeCastDevice == nil else {
+            silenceAndUnloadLocalPlayerForCast()
+            return
+        }
+        player.isMuted = false
+        CastManager.shared.refreshAirPlayAndExternalStatus()
+        let isAirPlay = CastManager.shared.isAirPlayActive
+
         let asset: AVURLAsset
         if stream.isOfflineLocal {
+            isUsingLocalProxyForAirPlay = false
             asset = AVURLAsset(url: stream.url)
+        } else if isAirPlay, let proxyUrl = LocalStreamProxy.shared.start(for: stream) {
+            // Route AirPlay 2 through LAN LocalStreamProxy (no custom headers needed; TV fetches cleanly over Wi-Fi)
+            isUsingLocalProxyForAirPlay = true
+            asset = AVURLAsset(url: proxyUrl)
         } else {
+            isUsingLocalProxyForAirPlay = false
             asset = AVURLAsset(url: stream.url, options: ["AVURLAssetHTTPHeaderFieldsKey": stream.headers])
         }
         let item = AVPlayerItem(asset: asset)
         item.preferredForwardBufferDuration = stream.isOriginal ? 18.0 : 12.0
 
-        // Attach real-time Audio Delay + Night Mode processing tap
-        let tapCtx = audioTapContext
-        Task {
-            if let mix = await AudioProcessorTapFactory.makeAudioMix(for: item, context: tapCtx) {
-                item.audioMix = mix
+        // Skip local MTAudioProcessingTap during AirPlay 2 (Apple blocks external video handoff when audioMix tap is attached)
+        if !isAirPlay {
+            let tapCtx = audioTapContext
+            Task {
+                if !CastManager.shared.isAirPlayActive,
+                   let mix = await AudioProcessorTapFactory.makeAudioMix(for: item, context: tapCtx) {
+                    item.audioMix = mix
+                }
             }
         }
 
@@ -853,10 +882,42 @@ final class PlaybackEngine: NSObject, ObservableObject {
 
     // MARK: - Casting, Play/Pause, Rate & Close
 
+    private func silenceAndUnloadLocalPlayerForCast() {
+        activeItemToken = UUID()
+        pendingInitialSeekSec = nil
+        isSwitchingToDash = false
+        isUsingLocalProxyForAirPlay = false
+        player.isMuted = true
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+    }
+
+    func handleAirPlayRouteChanged(isAirPlayActive: Bool) {
+        isExternalDisplayActive = isAirPlayActive || (externalWindow != nil)
+        guard CastManager.shared.activeCastDevice == nil,
+              let stream = currentStream,
+              !stream.isOfflineLocal else {
+            updateNowPlayingInfo()
+            return
+        }
+        if isAirPlayActive {
+            // Drop MTAudioProcessingTap immediately and re-route through LAN LocalStreamProxy so TV gets stream
+            player.currentItem?.audioMix = nil
+            if !isUsingLocalProxyForAirPlay {
+                let pos = currentTime
+                startAVPlayer(stream: stream, resumeSec: pos)
+            }
+        } else if isUsingLocalProxyForAirPlay {
+            let pos = currentTime
+            startAVPlayer(stream: stream, resumeSec: pos)
+        }
+        updateNowPlayingInfo()
+    }
+
     func switchToCastDevice(_ device: DiscoveredCastDevice) {
         guard let movie = currentMovie, let stream = currentStream else { return }
         let pos = currentTime
-        player.pause()
+        silenceAndUnloadLocalPlayerForCast()
         startBackgroundCastKeepAlive()
         CastManager.shared.castMovie(to: device, stream: stream, movie: movie, startPositionSec: pos)
         updateNowPlayingInfo()
@@ -864,12 +925,24 @@ final class PlaybackEngine: NSObject, ObservableObject {
     }
 
     func stopCastingAndResumeLocal() {
-        let pos = CastManager.shared.castPositionSec
+        let pos = CastManager.shared.activeCastDevice != nil ? CastManager.shared.castPositionSec : currentTime
         CastManager.shared.disconnectCast()
+        detachExternalDisplayWindow()
         stopBackgroundCastKeepAlive()
+        player.isMuted = false
+        // If pulling back from AirPlay, briefly disable external playback so iOS brings video back to iPhone
+        if CastManager.shared.isAirPlayActive || player.isExternalPlaybackActive {
+            player.allowsExternalPlayback = false
+            isExternalDisplayActive = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                self?.player.allowsExternalPlayback = true
+                CastManager.shared.refreshAirPlayAndExternalStatus()
+            }
+        }
         if let stream = currentStream {
             startAVPlayer(stream: stream, resumeSec: pos)
         }
+        updateNowPlayingInfo()
         syncLiveActivity(force: true)
     }
 
@@ -893,6 +966,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
 
     func setRate(_ rate: Float) {
         playbackRate = rate
+        guard CastManager.shared.activeCastDevice == nil else { return }
         if player.timeControlStatus == .playing && !isTempFastForwarding {
             player.rate = rate
         }
@@ -989,7 +1063,10 @@ final class PlaybackEngine: NSObject, ObservableObject {
     // MARK: - Dedicated External Display (USB-C / HDMI / AirPlay Screen)
 
     private func attachExternalDisplayIfConnected() {
-        guard UIScreen.screens.count > 1 else {
+        let hasRealExternal = UIScreen.screens.count > 1
+            && !UIScreen.main.isCaptured
+            && UIScreen.screens.dropFirst().contains(where: { $0.mirrored == nil })
+        guard hasRealExternal else {
             detachExternalDisplayWindow()
             return
         }
@@ -1032,7 +1109,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
         externalPlayerLayer = nil
         externalWindow?.isHidden = true
         externalWindow = nil
-        isExternalDisplayActive = player.isExternalPlaybackActive
+        isExternalDisplayActive = CastManager.shared.isAirPlayActive
     }
 
     // MARK: - Lock-Screen, Screen-Off & Auto-PiP Lifecycle
@@ -1096,13 +1173,13 @@ final class PlaybackEngine: NSObject, ObservableObject {
                     }
                 }
             }
-        } else if !KinoSettings.shared.autoPiP && KinoSettings.shared.lockScreenCastKeepAlive {
+        } else if !KinoSettings.shared.autoPiP && KinoSettings.shared.lockScreenCastKeepAlive && CastManager.shared.activeCastDevice == nil {
             if !isPiPActive {
                 phonePlayerLayer?.player = nil
             }
             if isPlaying {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-                    guard let self else { return }
+                    guard let self, CastManager.shared.activeCastDevice == nil else { return }
                     if self.player.timeControlStatus != .playing {
                         self.player.rate = self.playbackRate
                     }
@@ -1247,13 +1324,37 @@ final class PlaybackEngine: NSObject, ObservableObject {
         }()
         let subtitle = dest.isEmpty ? cleanInfo : "Casting to \(dest)"
         info[MPMediaItemPropertyArtist] = subtitle
-        if duration > 1 {
-            info[MPMediaItemPropertyPlaybackDuration] = duration
+        let effectiveDuration: Double = {
+            if duration > 1 { return duration }
+            if CastManager.shared.castDurationSec > 1 { return CastManager.shared.castDurationSec }
+            if movie.durationMs > 1000 { return Double(movie.durationMs) / 1000.0 }
+            return 0
+        }()
+        if effectiveDuration > 1 {
+            info[MPMediaItemPropertyPlaybackDuration] = effectiveDuration
         }
         if let img = artworkImage {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    private static func makeSquareArtwork(from image: UIImage, targetSize: CGFloat = 600) -> UIImage {
+        let size = image.size
+        guard size.width > 0, size.height > 0 else { return image }
+        let scale = max(targetSize / size.width, targetSize / size.height)
+        let drawWidth = size.width * scale
+        let drawHeight = size.height * scale
+        let originX = (targetSize - drawWidth) / 2.0
+        // Slight upward bias (35%) on portrait posters so faces/titles stay centered in 1:1 Control Center square
+        let originY = size.height > size.width ? (targetSize - drawHeight) * 0.35 : (targetSize - drawHeight) / 2.0
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: targetSize, height: targetSize), format: format)
+        return renderer.image { _ in
+            image.draw(in: CGRect(x: originX, y: originY, width: drawWidth, height: drawHeight))
+        }
     }
 }
 

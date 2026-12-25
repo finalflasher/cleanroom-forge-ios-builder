@@ -36,8 +36,9 @@ struct ContentView: View {
             HomeView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // YouTube-Style Live Video Mini Player with Horizontal Swipe-to-Dismiss
+            // YouTube-Style Live Video Mini Player (hidden during Home search; never floats over keyboard)
             if !playback.isPresented,
+               !playback.isHomeSearchActive,
                let movie = playback.currentMovie,
                (playback.isMinimized || castManager.isAnyRemoteCasting) {
                 youtubeMiniPlayerBar(movie: movie)
@@ -69,10 +70,13 @@ struct ContentView: View {
                             }
                     )
                     .padding(.bottom, 10)
+                    .ignoresSafeArea(.keyboard, edges: .bottom)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .ignoresSafeArea(.keyboard, edges: .bottom)
         .animation(.spring(response: 0.30, dampingFraction: 0.86), value: playback.isMinimized)
+        .animation(.easeInOut(duration: 0.2), value: playback.isHomeSearchActive)
         .preferredColorScheme(.dark)
         .fontDesign(.rounded)
         .onReceive(NotificationCenter.default.publisher(for: .kinoRequestCast)) { notif in
@@ -128,9 +132,9 @@ struct ContentView: View {
                         if castManager.isAnyRemoteCasting {
                             Image(systemName: "tv.fill")
                                 .font(.system(size: 10))
-                                .foregroundStyle(.green)
-                            Text(castManager.activeDestinationName)
-                                .foregroundStyle(.green)
+                                .foregroundStyle(.white.opacity(0.82))
+                            Text(castManager.activeDestinationName.isEmpty ? "TV Display" : castManager.activeDestinationName)
+                                .foregroundStyle(.white.opacity(0.82))
                         } else {
                             Text(cleanMiniSubtitle(for: movie))
                         }
@@ -146,7 +150,8 @@ struct ContentView: View {
                     impactHaptic.impactOccurred()
                     playback.togglePlayPause()
                 } label: {
-                    Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
+                    let isCurrentlyPlaying = castManager.activeCastDevice != nil ? castManager.castIsPlaying : playback.isPlaying
+                    Image(systemName: isCurrentlyPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(width: 34, height: 34)

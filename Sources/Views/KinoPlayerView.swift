@@ -46,6 +46,76 @@ struct SystemVolumeController: UIViewRepresentable {
     }
 }
 
+/// Intercepts iPhone hardware Volume Up / Down buttons during Chromecast/DLNA casting
+/// and forwards volume deltas directly to the TV while keeping iPhone speaker volume silent/unchanged.
+struct CastHardwareVolumeBridge: UIViewRepresentable {
+    final class Coordinator: NSObject {
+        weak var volumeView: MPVolumeView?
+        private var observer: NSKeyValueObservation?
+        private var isResetting = false
+        private let anchorVolume: Float = 0.5
+        private var savedSystemVolume: Float?
+
+        func start(with volumeView: MPVolumeView) {
+            self.volumeView = volumeView
+            let session = AVAudioSession.sharedInstance()
+            try? session.setActive(true)
+            savedSystemVolume = session.outputVolume
+
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                self?.resetSliderToAnchor()
+            }
+
+            observer = session.observe(\.outputVolume, options: [.new]) { [weak self] _, change in
+                guard let self, !self.isResetting, let newVal = change.newValue else { return }
+                let delta = newVal - self.anchorVolume
+                guard abs(delta) > 0.005 else { return }
+                Task { @MainActor in
+                    guard CastManager.shared.activeCastDevice != nil else { return }
+                    let target = min(max(CastManager.shared.castVolume + delta, 0.0), 1.0)
+                    CastManager.shared.setVolume(target)
+                }
+                self.resetSliderToAnchor()
+            }
+        }
+
+        private func resetSliderToAnchor() {
+            guard let slider = volumeView?.subviews.compactMap({ $0 as? UISlider }).first else { return }
+            isResetting = true
+            slider.value = anchorVolume
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                self?.isResetting = false
+            }
+        }
+
+        func stop() {
+            observer?.invalidate()
+            observer = nil
+            if let saved = savedSystemVolume,
+               let slider = volumeView?.subviews.compactMap({ $0 as? UISlider }).first {
+                isResetting = true
+                slider.value = saved
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> MPVolumeView {
+        let v = MPVolumeView(frame: CGRect(x: -1000, y: -1000, width: 1, height: 1))
+        v.showsVolumeSlider = true
+        v.alpha = 0.001
+        context.coordinator.start(with: v)
+        return v
+    }
+
+    func updateUIView(_ uiView: MPVolumeView, context: Context) {}
+
+    static func dismantleUIView(_ uiView: MPVolumeView, coordinator: Coordinator) {
+        coordinator.stop()
+    }
+}
+
 struct KinoPlayerView: View {
     @ObservedObject var playback = PlaybackEngine.shared
     @ObservedObject var castManager = CastManager.shared
@@ -999,8 +1069,16 @@ struct KinoPlayerView: View {
                         .allowsHitTesting(false)
                 }
 
+                // Hardware volume button bridge for Chromecast/DLNA TV volume control
+                if castManager.activeCastDevice != nil {
+                    CastHardwareVolumeBridge()
+                        .frame(width: 1, height: 1)
+                        .opacity(0.001)
+                        .allowsHitTesting(false)
+                }
+
                 VStack(spacing: 0) {
-                // Top Bar: Clear Back button (returns to Home while TV keeps playing) + TV Pill + Close button
+                // Top Bar: Clear Back button (returns to Home while TV keeps playing) + Monochrome TV Pill + Close button
                 HStack(spacing: 10) {
                     Button {
                         impactHaptic.impactOccurred()
@@ -1014,7 +1092,7 @@ struct KinoPlayerView: View {
                         }
                         .foregroundStyle(.white)
                         .padding(.horizontal, 13)
-                        .frame(height: 38)
+                        .frame(height: 36)
                         .frostedCapsule(strokeOpacity: 0.14)
                     }
                     .buttonStyle(.plain)
@@ -1025,9 +1103,9 @@ struct KinoPlayerView: View {
                         showCastSheet = true
                     } label: {
                         HStack(spacing: 6) {
-                            Circle()
-                                .fill(Color.green)
-                                .frame(width: 6.5, height: 6.5)
+                            Image(systemName: "tv.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.88))
                             Text(castManager.activeDestinationName.isEmpty ? "TV Display" : castManager.activeDestinationName)
                                 .font(.system(size: 12.5, weight: .semibold, design: .rounded))
                                 .foregroundStyle(.white)
@@ -1035,7 +1113,7 @@ struct KinoPlayerView: View {
                         }
                         .padding(.horizontal, 12)
                         .frame(height: 36)
-                        .frostedCapsule(strokeOpacity: 0.14)
+                        .frostedCapsule(strokeOpacity: 0.16)
                     }
                     .buttonStyle(.plain)
 
@@ -1048,33 +1126,33 @@ struct KinoPlayerView: View {
                         Image(systemName: "xmark")
                             .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(.white.opacity(0.9))
-                            .frame(width: 38, height: 38)
+                            .frame(width: 36, height: 36)
                             .frostedCircle(strokeOpacity: 0.14)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Stop & Close")
                 }
                 .padding(.horizontal, 18)
-                .padding(.top, 14)
-                .padding(.bottom, 8)
+                .padding(.top, 4)
+                .padding(.bottom, 6)
 
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 16) {
+                    VStack(spacing: 12) {
                         if let movie = playback.currentMovie {
                             KinoCachedImage(urlString: movie.displayPosterUrl, fallbackUrlString: movie.thumbnailUrl)
-                                .frame(width: 156, height: 230)
+                                .frame(width: 134, height: 196)
                                 .clipped()
-                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
                                         .strokeBorder(.white.opacity(0.15), lineWidth: 0.6)
                                 )
-                                .shadow(color: .black.opacity(0.55), radius: 22, y: 12)
-                                .padding(.top, 8)
+                                .shadow(color: .black.opacity(0.55), radius: 20, y: 10)
+                                .padding(.top, 2)
 
-                            VStack(spacing: 6) {
+                            VStack(spacing: 4) {
                                 Text(movie.title)
-                                    .font(.system(size: 21, weight: .bold, design: .rounded))
+                                    .font(.system(size: 20, weight: .bold, design: .rounded))
                                     .foregroundStyle(.white)
                                     .multilineTextAlignment(.center)
                                     .lineLimit(2)
@@ -1089,7 +1167,7 @@ struct KinoPlayerView: View {
                                     }
                                     if playback.audioDelayMs != 0 {
                                         Text("· \(playback.audioDelayMs > 0 ? "+" : "")\(playback.audioDelayMs)ms")
-                                            .foregroundStyle(.cyan)
+                                            .foregroundStyle(.white.opacity(0.9))
                                     }
                                     if playback.aspectMode != .fit {
                                         Text("· \(playback.aspectMode.rawValue)")
@@ -1108,15 +1186,15 @@ struct KinoPlayerView: View {
                             .padding(.horizontal, 22)
 
                         // Primary Transport Controls (Pure Matte Frosted Glass)
-                        HStack(spacing: 34) {
+                        HStack(spacing: 32) {
                             Button {
                                 impactHaptic.impactOccurred()
                                 playback.seek(by: -10)
                             } label: {
                                 Image(systemName: "gobackward.10")
-                                    .font(.system(size: 23, weight: .semibold))
+                                    .font(.system(size: 21, weight: .semibold))
                                     .foregroundStyle(.white)
-                                    .frame(width: 54, height: 54)
+                                    .frame(width: 50, height: 50)
                                     .frostedCircle(strokeOpacity: 0.14)
                             }
                             .buttonStyle(.plain)
@@ -1125,10 +1203,11 @@ struct KinoPlayerView: View {
                                 impactHaptic.impactOccurred()
                                 playback.togglePlayPause()
                             } label: {
-                                Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
-                                    .font(.system(size: 28, weight: .bold))
+                                let remotePlaying = castManager.activeCastDevice != nil ? castManager.castIsPlaying : playback.isPlaying
+                                Image(systemName: remotePlaying ? "pause.fill" : "play.fill")
+                                    .font(.system(size: 26, weight: .bold))
                                     .foregroundStyle(.white)
-                                    .frame(width: 72, height: 72)
+                                    .frame(width: 66, height: 66)
                                     .background(
                                         ZStack {
                                             Circle().fill(.ultraThinMaterial)
@@ -1146,9 +1225,9 @@ struct KinoPlayerView: View {
                                 playback.seek(by: 10)
                             } label: {
                                 Image(systemName: "goforward.10")
-                                    .font(.system(size: 23, weight: .semibold))
+                                    .font(.system(size: 21, weight: .semibold))
                                     .foregroundStyle(.white)
-                                    .frame(width: 54, height: 54)
+                                    .frame(width: 50, height: 50)
                                     .frostedCircle(strokeOpacity: 0.14)
                             }
                             .buttonStyle(.plain)
@@ -1230,12 +1309,12 @@ struct KinoPlayerView: View {
                         .frostedCapsule(strokeOpacity: 0.13)
                         .padding(.horizontal, 20)
 
-                        // Quick Audio Delay Stepper + Night Mode Card (Instant TV Lip-Sync Adjustment)
+                        // Quick Audio Delay Stepper + AirPlay Picker (distinct icon, zero duplicate waveform)
                         HStack(spacing: 10) {
                             HStack(spacing: 8) {
-                                Image(systemName: "waveform")
+                                Image(systemName: "clock.arrow.2.circlepath")
                                     .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(playback.audioDelayMs == 0 ? .white.opacity(0.75) : .cyan)
+                                    .foregroundStyle(playback.audioDelayMs == 0 ? .white.opacity(0.75) : .white)
 
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text("Audio Sync")
@@ -1244,7 +1323,7 @@ struct KinoPlayerView: View {
                                     let sign = playback.audioDelayMs > 0 ? "+" : ""
                                     Text("\(sign)\(playback.audioDelayMs) ms")
                                         .font(.system(size: 11, weight: .medium, design: .rounded).monospacedDigit())
-                                        .foregroundStyle(playback.audioDelayMs == 0 ? .white.opacity(0.55) : .cyan)
+                                        .foregroundStyle(playback.audioDelayMs == 0 ? .white.opacity(0.55) : .white)
                                 }
 
                                 Spacer()
@@ -1256,7 +1335,7 @@ struct KinoPlayerView: View {
                                     Image(systemName: "minus")
                                         .font(.system(size: 12, weight: .bold))
                                         .foregroundStyle(.white)
-                                        .frame(width: 30, height: 30)
+                                        .frame(width: 28, height: 28)
                                         .frostedCircle(strokeOpacity: 0.14)
                                 }
                                 .buttonStyle(.plain)
@@ -1268,60 +1347,68 @@ struct KinoPlayerView: View {
                                     Image(systemName: "plus")
                                         .font(.system(size: 12, weight: .bold))
                                         .foregroundStyle(.white)
-                                        .frame(width: 30, height: 30)
+                                        .frame(width: 28, height: 28)
                                         .frostedCircle(strokeOpacity: 0.14)
                                 }
                                 .buttonStyle(.plain)
                             }
                             .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
+                            .padding(.vertical, 9)
                             .frostedSurface(cornerRadius: 16, strokeOpacity: 0.11)
 
-                            AirPlayPickerView(tintColor: .white, activeTintColor: .systemGreen)
-                                .frame(width: 48, height: 48)
+                            AirPlayPickerView(tintColor: .white, activeTintColor: .white)
+                                .frame(width: 46, height: 46)
                                 .frostedSurface(cornerRadius: 16, strokeOpacity: 0.11)
                         }
                         .padding(.horizontal, 20)
 
-                        if castManager.activeCastDevice?.kind == .chromecast {
-                            HStack(spacing: 12) {
-                                Image(systemName: "speaker.fill")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(.white.opacity(0.7))
-                                Slider(
-                                    value: Binding(
-                                        get: { Double(castManager.castVolume) },
-                                        set: { castManager.setVolume(Float($0)) }
-                                    ),
-                                    in: 0...1
-                                )
-                                .tint(.white)
-                                Image(systemName: "speaker.wave.3.fill")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(.white.opacity(0.7))
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            .frostedSurface(cornerRadius: 16, strokeOpacity: 0.11)
-                            .padding(.horizontal, 20)
+                        // Unified TV Volume Slider (Chromecast/DLNA + AirPlay)
+                        HStack(spacing: 12) {
+                            Image(systemName: "speaker.fill")
+                                .font(.system(size: 13))
+                                .foregroundStyle(.white.opacity(0.7))
+                            Slider(
+                                value: Binding(
+                                    get: {
+                                        castManager.activeCastDevice != nil
+                                            ? Double(castManager.castVolume)
+                                            : Double(currentVolume)
+                                    },
+                                    set: { newVal in
+                                        if castManager.activeCastDevice != nil {
+                                            castManager.setVolume(Float(newVal))
+                                        } else {
+                                            currentVolume = Float(newVal)
+                                            volumeUpdateTick += 1
+                                        }
+                                    }
+                                ),
+                                in: 0...1
+                            )
+                            .tint(.white)
+                            Image(systemName: "speaker.wave.3.fill")
+                                .font(.system(size: 13))
+                                .foregroundStyle(.white.opacity(0.7))
                         }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .frostedSurface(cornerRadius: 16, strokeOpacity: 0.11)
+                        .padding(.horizontal, 20)
 
-                        if castManager.activeCastDevice != nil {
-                            Button {
-                                impactHaptic.impactOccurred()
-                                playback.stopCastingAndResumeLocal()
-                            } label: {
-                                Label("Play Back on iPhone", systemImage: "iphone")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 20)
-                                    .padding(.vertical, 11)
-                                    .frostedCapsule(strokeOpacity: 0.14)
-                            }
-                            .buttonStyle(.plain)
+                        Button {
+                            impactHaptic.impactOccurred()
+                            playback.stopCastingAndResumeLocal()
+                        } label: {
+                            Label("Play Back on iPhone", systemImage: "iphone")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 20)
+                                .padding(.vertical, 10)
+                                .frostedCapsule(strokeOpacity: 0.15)
                         }
+                        .buttonStyle(.plain)
 
-                        Spacer(minLength: 24)
+                        Spacer(minLength: 10)
                     }
                     .frame(width: pageWidth)
                 }

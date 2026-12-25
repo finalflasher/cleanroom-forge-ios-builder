@@ -166,33 +166,18 @@ struct SeriesDetailView: View {
                                 }
                                 .buttonStyle(.plain)
 
-                                HStack(spacing: 10) {
-                                    Button {
-                                        episodeForCast = targetEp
-                                        showCastSheet = true
-                                    } label: {
-                                        Label("Cast to TV", systemImage: "tv.badge.wifi")
-                                            .font(.subheadline.weight(.semibold))
-                                            .foregroundStyle(.white)
-                                            .frame(maxWidth: .infinity)
-                                            .frame(height: 44)
-                                            .frostedCapsule(strokeOpacity: 0.13)
-                                    }
-                                    .buttonStyle(.plain)
-
-                                    Button {
-                                        settings.toggleWatchlist(series.representative.mediaKey)
-                                    } label: {
-                                        let saved = settings.isInWatchlist(series.representative.mediaKey)
-                                        Label(saved ? "In Watchlist" : "Watchlist", systemImage: saved ? "checkmark" : "plus")
-                                            .font(.subheadline.weight(.semibold))
-                                            .foregroundStyle(.white)
-                                            .frame(maxWidth: .infinity)
-                                            .frame(height: 44)
-                                            .frostedCapsule(strokeOpacity: 0.13)
-                                    }
-                                    .buttonStyle(.plain)
+                                Button {
+                                    episodeForCast = targetEp
+                                    showCastSheet = true
+                                } label: {
+                                    Label("Cast to TV", systemImage: "tv.badge.wifi")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 44)
+                                        .frostedCapsule(strokeOpacity: 0.13)
                                 }
+                                .buttonStyle(.plain)
                             }
                             .padding(.horizontal, 20)
                             .padding(.top, 6)

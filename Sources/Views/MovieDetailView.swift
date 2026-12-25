@@ -35,27 +35,30 @@ struct MovieDetailView: View {
         )
     }
 
-    private func versionChipLabel(for alt: MovieItem, among list: [MovieItem]) -> String {
-        let base = MovieTitleFormatter.versionBaseLabel(for: alt)
+    private var allAvailableVersions: [MovieItem] {
+        var list = [currentMovie]
+        for alt in alternateVersions where !list.contains(where: { $0.mediaKey == alt.mediaKey }) {
+            list.append(alt)
+        }
+        return list
+    }
+
+    private func versionQualityLabel(for item: MovieItem, among list: [MovieItem]) -> String {
+        let base = MovieTitleFormatter.versionBaseLabel(for: item)
         let sameBase = list.filter { MovieTitleFormatter.versionBaseLabel(for: $0) == base }
-        if sameBase.count <= 1 {
-            return base
+        if sameBase.count > 1, item.fileSizeBytes > 0 {
+            return "\(base) · \(MovieTitleFormatter.formatSize(item.fileSizeBytes))"
         }
-        var extras: [String] = []
-        let altLangs = MovieTitleFormatter.extractAudioLanguages(rawFilename: alt.rawFilename)
-        if !altLangs.isEmpty {
-            let distinctLangs = Set(sameBase.map { MovieTitleFormatter.extractAudioLanguages(rawFilename: $0.rawFilename).joined(separator: ",") })
-            if distinctLangs.count > 1 {
-                extras.append(altLangs.prefix(2).joined(separator: ", "))
-            }
-        }
-        if alt.fileSizeBytes > 0 {
-            extras.append(MovieTitleFormatter.formatSize(alt.fileSizeBytes))
-        }
-        if extras.isEmpty {
-            return base
-        }
-        return "\(base) · \(extras.joined(separator: " · "))"
+        return base
+    }
+
+    private func versionLanguagesLabel(for item: MovieItem) -> String {
+        let langs = MovieTitleFormatter.extractAudioLanguages(
+            rawFilename: item.rawFilename,
+            fallbackLanguage: item.meta.languages,
+            category: item.category
+        )
+        return langs.joined(separator: ", ")
     }
 
     private var progress: WatchProgress? {
@@ -323,42 +326,12 @@ struct MovieDetailView: View {
                                         }
                                         .buttonStyle(.plain)
 
-                                        Button {
-                                            settings.toggleWatchlist(currentMovie.mediaKey)
-                                        } label: {
-                                            let saved = settings.isInWatchlist(currentMovie.mediaKey)
-                                            Label(saved ? "Saved" : "Watchlist", systemImage: saved ? "checkmark" : "plus")
-                                                .font(.subheadline.weight(.semibold))
-                                                .foregroundStyle(.white)
-                                                .frame(maxWidth: .infinity)
-                                                .frame(height: 44)
-                                                .frostedCapsule(strokeOpacity: 0.13)
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-
-                                    HStack(spacing: 10) {
                                         offlineDownloadButton
-
-                                        Button {
-                                            settings.toggleWatched(currentMovie.mediaKey)
-                                        } label: {
-                                            let watched = settings.isWatched(currentMovie.mediaKey)
-                                            Label(watched ? "Watched" : "Mark Watched", systemImage: watched ? "checkmark.circle.fill" : "checkmark.circle")
-                                                .font(.subheadline.weight(.semibold))
-                                                .foregroundStyle(watched ? .green : .white)
-                                                .lineLimit(1)
-                                                .minimumScaleFactor(0.85)
-                                                .frame(maxWidth: .infinity)
-                                                .frame(height: 44)
-                                                .frostedCapsule(strokeOpacity: 0.13)
-                                        }
-                                        .buttonStyle(.plain)
                                     }
 
-                                    // Clean Available Versions Switcher (Quality / HDR / Dolby Vision / Differentiators)
-                                    if !alternateVersions.isEmpty {
-                                        let alts = alternateVersions
+                                    // Clean Available Versions Switcher with per-version quality + exact audio languages
+                                    let versions = allAvailableVersions
+                                    if !versions.isEmpty {
                                         VStack(alignment: .leading, spacing: 8) {
                                             Text("AVAILABLE VERSIONS")
                                                 .font(.caption2.weight(.bold))
@@ -367,22 +340,32 @@ struct MovieDetailView: View {
                                                 .padding(.top, 4)
 
                                             ScrollView(.horizontal, showsIndicators: false) {
-                                                HStack(spacing: 8) {
-                                                    ForEach(alts) { alt in
+                                                HStack(spacing: 9) {
+                                                    ForEach(versions) { ver in
+                                                        let langText = versionLanguagesLabel(for: ver)
                                                         Button {
-                                                            launchPlayback(alt)
+                                                            launchPlayback(ver)
                                                         } label: {
-                                                            HStack(spacing: 6) {
-                                                                Image(systemName: "play.fill")
-                                                                    .font(.system(size: 10, weight: .bold))
-                                                                Text(versionChipLabel(for: alt, among: alts))
-                                                                    .font(.caption.weight(.bold))
-                                                                    .lineLimit(1)
+                                                            VStack(alignment: .leading, spacing: 3) {
+                                                                HStack(spacing: 6) {
+                                                                    Image(systemName: "play.fill")
+                                                                        .font(.system(size: 9.5, weight: .bold))
+                                                                    Text(versionQualityLabel(for: ver, among: versions))
+                                                                        .font(.caption.weight(.bold))
+                                                                        .lineLimit(1)
+                                                                }
+                                                                .foregroundStyle(.white)
+
+                                                                if !langText.isEmpty {
+                                                                    Text(langText)
+                                                                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                                                                        .foregroundStyle(.white.opacity(0.68))
+                                                                        .lineLimit(1)
+                                                                }
                                                             }
-                                                            .foregroundStyle(.white)
                                                             .padding(.horizontal, 14)
                                                             .padding(.vertical, 9)
-                                                            .frostedCapsule(strokeOpacity: 0.14)
+                                                            .frostedSurface(cornerRadius: 14, strokeOpacity: 0.14)
                                                         }
                                                         .buttonStyle(.plain)
                                                     }

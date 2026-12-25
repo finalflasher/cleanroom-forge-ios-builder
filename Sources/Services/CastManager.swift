@@ -68,6 +68,7 @@ final class CastManager: ObservableObject {
     }
 
     func refreshAirPlayAndExternalStatus() {
+        let wasAirPlay = isAirPlayActive
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
         if let airplay = outputs.first(where: { $0.portType == .airPlay }) {
             isAirPlayActive = true
@@ -76,7 +77,15 @@ final class CastManager: ObservableObject {
             isAirPlayActive = false
             airPlayDeviceName = ""
         }
-        isExternalDisplayConnected = UIScreen.screens.count > 1
+        // Only treat a real non-mirrored secondary display as external TV (ignore iOS Screen Recording virtual screens)
+        let hasRealExternalScreen = UIScreen.screens.count > 1
+            && !UIScreen.main.isCaptured
+            && UIScreen.screens.dropFirst().contains(where: { $0.mirrored == nil })
+        isExternalDisplayConnected = hasRealExternalScreen
+
+        if wasAirPlay != isAirPlayActive {
+            PlaybackEngine.shared.handleAirPlayRouteChanged(isAirPlayActive: isAirPlayActive)
+        }
     }
 
     // MARK: - Discovery (Chromecast mDNS + DLNA SSDP)
@@ -324,12 +333,14 @@ final class CastManager: ObservableObject {
 
     func setVolume(_ level: Float) {
         castVolume = min(max(level, 0), 1)
-        guard let dev = activeCastDevice, dev.kind == .chromecast else { return }
-        sendCastJSON(
-            dest: "receiver-0",
-            ns: "urn:x-cast:com.google.cast.receiver",
-            dict: ["type": "SET_VOLUME", "volume": ["level": Double(castVolume)], "requestId": nextReqId()]
-        )
+        guard let dev = activeCastDevice else { return }
+        if dev.kind == .chromecast {
+            sendCastJSON(
+                dest: "receiver-0",
+                ns: "urn:x-cast:com.google.cast.receiver",
+                dict: ["type": "SET_VOLUME", "volume": ["level": Double(castVolume)], "requestId": nextReqId()]
+            )
+        }
     }
 
     // MARK: - Chromecast CastV2 TLS Implementation

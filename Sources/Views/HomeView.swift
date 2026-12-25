@@ -44,7 +44,19 @@ struct HomeView: View {
     @State private var activeFilter: HomeQuickFilter = .all
     @State private var hideFloatingHeader = false
     @State private var pullDownOffset: CGFloat = 0
+    @State private var isSearchMode = false
+    @State private var hasTypedInSearch = false
     @FocusState private var isSearchFocused: Bool
+
+    private func exitSearchMode() {
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+            searchText = ""
+            hasTypedInSearch = false
+            isSearchFocused = false
+            isSearchMode = false
+            playback.isHomeSearchActive = false
+        }
+    }
 
     private let impactHaptic = UIImpactFeedbackGenerator(style: .light)
     private let selectionHaptic = UISelectionFeedbackGenerator()
@@ -117,33 +129,61 @@ struct HomeView: View {
         NavigationStack {
             GeometryReader { homeGeo in
                 let screenWidth = max(homeGeo.size.width, 320)
-                let isSearching = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                let trimmedQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+                let isSearching = !trimmedQuery.isEmpty
+                let searchActive = isSearchMode || isSearching
+                let topSafeInset = max(homeGeo.safeAreaInsets.top, 48)
 
+                ScrollViewReader { scrollProxy in
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 22) {
+                    VStack(alignment: .leading, spacing: searchActive ? 14 : 22) {
+                        Color.clear
+                            .frame(height: 0)
+                            .id("homeTopAnchor")
+
                         if repo.groupedMainCatalog.isEmpty {
                             emptyOrLoadingView
                         } else {
-                            if !isSearching {
+                            if !searchActive {
                                 heroCarousel(screenWidth: screenWidth)
+                                    .transition(.opacity)
                             }
 
-                            // Single persistent search bar instance so keyboard never dismisses after first letter
+                            // Single persistent search bar instance: smoothly glides to top on tap with zero focus drop
                             VStack(spacing: 12) {
-                                homeSearchBarRow
-                                    .padding(.top, isSearching ? 96 : 0)
-                                if !isSearching && isSearchFocused && !settings.recentSearches.isEmpty {
+                                homeSearchBarRow(isSearchActive: searchActive)
+                                    .padding(.top, searchActive ? (topSafeInset + 10) : 0)
+                                if searchActive && !isSearching && !settings.recentSearches.isEmpty {
                                     recentSearchesRow
+                                        .transition(.opacity)
                                 }
-                                if !isSearching {
+                                if !searchActive {
                                     quickFilterBar
+                                        .transition(.opacity)
                                 }
                             }
 
-                            if isSearching {
-                                inlineSearchResultsSection
+                            if searchActive {
+                                ZStack(alignment: .top) {
+                                    // Tapping empty space anywhere below thumbnails smoothly returns to Home
+                                    Color.clear
+                                        .frame(minHeight: max(homeGeo.size.height - 160, 420))
+                                        .contentShape(Rectangle())
+                                        .onTapGesture {
+                                            exitSearchMode()
+                                        }
+
+                                    if isSearching {
+                                        inlineSearchResultsSection
+                                            .transition(.opacity)
+                                            .id("results_\(trimmedQuery.lowercased())")
+                                    }
+                                }
+                                .animation(.easeInOut(duration: 0.22), value: trimmedQuery)
+                                .transition(.opacity)
                             } else if activeFilter != .all {
                                 filteredGridSection
+                                    .transition(.opacity)
                             } else {
                                 continueWatchingShelf
                                 watchlistShelf
@@ -161,6 +201,7 @@ struct HomeView: View {
                         }
                     }
                     .frame(width: screenWidth, alignment: .leading)
+                    .animation(.spring(response: 0.34, dampingFraction: 0.86), value: searchActive)
                 .background(
                     GeometryReader { geo in
                         Color.clear.preference(
@@ -172,6 +213,31 @@ struct HomeView: View {
                 .padding(.bottom, 96)
             }
             .coordinateSpace(name: "homeScroll")
+            .onChange(of: isSearchFocused) { _, focused in
+                if focused && !isSearchMode {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                        isSearchMode = true
+                        playback.isHomeSearchActive = true
+                    }
+                    withAnimation(.easeOut(duration: 0.25)) {
+                        scrollProxy.scrollTo("homeTopAnchor", anchor: .top)
+                    }
+                }
+            }
+            .onChange(of: searchText) { _, newValue in
+                if !newValue.isEmpty {
+                    hasTypedInSearch = true
+                    if !isSearchMode {
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                            isSearchMode = true
+                            playback.isHomeSearchActive = true
+                        }
+                    }
+                } else if hasTypedInSearch {
+                    // Clearing / backspacing all text smoothly returns to Home by default
+                    exitSearchMode()
+                }
+            }
             .onPreferenceChange(HomeScrollOffsetKey.self) { minY in
                 pullDownOffset = max(0, minY)
                 let shouldHide = searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && minY < -170
@@ -208,24 +274,37 @@ struct HomeView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
                         impactHaptic.impactOccurred()
-                        showCastSheet = true
+                        if castManager.isAnyRemoteCasting && playback.currentMovie != nil {
+                            playback.expandFromMiniPlayer()
+                        } else {
+                            showCastSheet = true
+                        }
                     } label: {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 6) {
                             Image(systemName: castManager.isAnyRemoteCasting ? "tv.fill" : "tv.badge.wifi")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(castManager.isAnyRemoteCasting ? .green : .white)
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(.white)
                             if castManager.isAnyRemoteCasting {
                                 Text("Casting")
                                     .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.green)
+                                    .foregroundStyle(.white)
                             }
                         }
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .frostedCapsule(strokeOpacity: 0.12)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(
+                            ZStack {
+                                Capsule().fill(.ultraThinMaterial)
+                                Capsule().fill(Color.white.opacity(castManager.isAnyRemoteCasting ? 0.16 : 0.04))
+                            }
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(Color.white.opacity(castManager.isAnyRemoteCasting ? 0.28 : 0.12), lineWidth: 0.6)
+                        )
                     }
-                    .opacity(hideFloatingHeader ? 0 : 1)
-                    .allowsHitTesting(!hideFloatingHeader)
+                    .opacity((hideFloatingHeader || isSearchMode) ? 0 : 1)
+                    .allowsHitTesting(!hideFloatingHeader && !isSearchMode)
                 }
 
                 ToolbarItem(placement: .topBarTrailing) {
@@ -254,8 +333,8 @@ struct HomeView: View {
                                 .frostedCircle(strokeOpacity: 0.12)
                         }
                     }
-                    .opacity(hideFloatingHeader ? 0 : 1)
-                    .allowsHitTesting(!hideFloatingHeader)
+                    .opacity((hideFloatingHeader || isSearchMode) ? 0 : 1)
+                    .allowsHitTesting(!hideFloatingHeader && !isSearchMode)
                 }
             }
             .toolbarBackground(.hidden, for: .navigationBar)
@@ -300,45 +379,55 @@ struct HomeView: View {
                     .fontDesign(.rounded)
             }
             }
+            }
         }
     }
 
     // MARK: - Clean Full-Width Matte Frosted Search Bar (No Surprise Me Button)
 
-    private var homeSearchBarRow: some View {
-        HStack(spacing: 9) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.55))
+    private func homeSearchBarRow(isSearchActive: Bool) -> some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 9) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.55))
 
-            TextField("Search movies, series, cast…", text: $searchText)
-                .font(.system(size: 14.5, weight: .medium, design: .rounded))
-                .foregroundStyle(.white)
-                .tint(.white)
-                .submitLabel(.search)
-                .autocorrectionDisabled()
-                .focused($isSearchFocused)
-                .onSubmit {
-                    settings.addRecentSearch(searchText)
-                }
-
-            if !searchText.isEmpty {
-                Button {
-                    withAnimation(.easeOut(duration: 0.18)) {
-                        searchText = ""
-                        isSearchFocused = false
+                TextField("Search movies, series, cast…", text: $searchText)
+                    .font(.system(size: 14.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white)
+                    .tint(.white)
+                    .submitLabel(.search)
+                    .autocorrectionDisabled()
+                    .focused($isSearchFocused)
+                    .onSubmit {
+                        settings.addRecentSearch(searchText)
                     }
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 15))
-                        .foregroundStyle(.white.opacity(0.55))
+
+                if !searchText.isEmpty {
+                    Button {
+                        exitSearchMode()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 15))
+                            .foregroundStyle(.white.opacity(0.55))
+                    }
+                    .buttonStyle(.plain)
                 }
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 44)
+            .frostedCapsule(strokeOpacity: isSearchActive ? 0.18 : 0.12)
+
+            if isSearchActive {
+                Button("Cancel") {
+                    exitSearchMode()
+                }
+                .font(.system(size: 14.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white.opacity(0.88))
                 .buttonStyle(.plain)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
-        .padding(.horizontal, 14)
-        .frame(height: 44)
-        .frostedCapsule(strokeOpacity: 0.12)
         .padding(.horizontal, 18)
     }
 
