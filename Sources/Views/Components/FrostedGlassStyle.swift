@@ -96,7 +96,7 @@ extension View {
     }
 }
 
-// MARK: - Unified App-Wide Blur-Bleed Swipe-Down Dismiss (120fps GPU Soft-Edge Bleed + Background Unblur)
+// MARK: - Unified App-Wide Blur-Bleed Swipe-Down Dismiss (Native UIPanGestureRecognizer + 120fps Soft-Edge Bleed)
 
 struct SoftBleedEdgeMask: View {
     var progress: CGFloat
@@ -133,11 +133,156 @@ struct SoftBleedEdgeMask: View {
     }
 }
 
+/// Native UIKit UIPanGestureRecognizer bridge that cleanly takes precedence over vertical UIScrollView
+/// ONLY when the page is scrolled to the top and the user swipes downward — eliminating 100% of
+/// ScrollView rubber-band jitter, start teleport jumps, and release snaps.
+private struct KinoSwipeDownPanBridge: UIViewRepresentable {
+    var onChanged: (CGFloat) -> Void
+    var onEnded: (CGFloat, CGFloat) -> Void
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var onChanged: (CGFloat) -> Void
+        var onEnded: (CGFloat, CGFloat) -> Void
+        weak var attachedView: UIView?
+        lazy var panGesture: UIPanGestureRecognizer = {
+            let g = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+            g.delegate = self
+            g.maximumNumberOfTouches = 1
+            g.cancelsTouchesInView = true
+            return g
+        }()
+
+        init(onChanged: @escaping (CGFloat) -> Void, onEnded: @escaping (CGFloat, CGFloat) -> Void) {
+            self.onChanged = onChanged
+            self.onEnded = onEnded
+        }
+
+        func attach(to target: UIView) {
+            guard attachedView !== target else { return }
+            attachedView?.removeGestureRecognizer(panGesture)
+            target.addGestureRecognizer(panGesture)
+            attachedView = target
+        }
+
+        func detach() {
+            attachedView?.removeGestureRecognizer(panGesture)
+            attachedView = nil
+        }
+
+        private func findPrimaryVerticalScrollView(in root: UIView) -> UIScrollView? {
+            if let sv = root as? UIScrollView, sv.bounds.height > 260, sv.contentSize.height >= sv.bounds.height - 20 {
+                return sv
+            }
+            for sub in root.subviews {
+                if let found = findPrimaryVerticalScrollView(in: sub) {
+                    return found
+                }
+            }
+            return nil
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer,
+                  let host = attachedView else { return false }
+            let vel = pan.velocity(in: host)
+            // Must be a clear downward vertical swipe
+            guard vel.y > 20, abs(vel.y) > abs(vel.x) * 1.35 else { return false }
+
+            // Check if the touch is inside a horizontal ScrollView (e.g. "More Like This" shelf)
+            let loc = pan.location(in: host)
+            var hit = host.hitTest(loc, with: nil)
+            while let cur = hit, cur !== host {
+                if let sv = cur as? UIScrollView {
+                    let isHorizontal = sv.contentSize.width > sv.bounds.width + 4 && sv.contentSize.height <= sv.bounds.height + 4
+                    if !isHorizontal {
+                        let topEdge = -sv.adjustedContentInset.top
+                        if sv.contentOffset.y > topEdge + 3.0 {
+                            return false
+                        }
+                        break
+                    }
+                }
+                hit = cur.superview
+            }
+
+            if let primarySV = findPrimaryVerticalScrollView(in: host) {
+                let topEdge = -primarySV.adjustedContentInset.top
+                if primarySV.contentOffset.y > topEdge + 3.0 {
+                    return false
+                }
+            }
+            return true
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            return false
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            // Require UIScrollView's vertical pan to wait for us when at the top, preventing simultaneous rubber-band jitter
+            if let sv = otherGestureRecognizer.view as? UIScrollView {
+                let isHorizontal = sv.contentSize.width > sv.bounds.width + 4 && sv.contentSize.height <= sv.bounds.height + 4
+                return !isHorizontal
+            }
+            return false
+        }
+
+        @objc private func handlePan(_ pan: UIPanGestureRecognizer) {
+            guard let host = attachedView else { return }
+            let ty = max(0, pan.translation(in: host).y)
+            let vy = pan.velocity(in: host).y
+            switch pan.state {
+            case .began, .changed:
+                onChanged(ty)
+            case .ended, .cancelled, .failed:
+                onEnded(ty, vy)
+            default:
+                break
+            }
+        }
+    }
+
+    final class InstallerView: UIView {
+        var onWindowAttached: ((UIView) -> Void)?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil, let parent = superview {
+                onWindowAttached?(parent)
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onChanged: onChanged, onEnded: onEnded)
+    }
+
+    func makeUIView(context: Context) -> InstallerView {
+        let v = InstallerView()
+        v.backgroundColor = .clear
+        v.isUserInteractionEnabled = false
+        v.onWindowAttached = { [weak coord = context.coordinator] parent in
+            coord?.attach(to: parent)
+        }
+        return v
+    }
+
+    func updateUIView(_ uiView: InstallerView, context: Context) {
+        context.coordinator.onChanged = onChanged
+        context.coordinator.onEnded = onEnded
+        if let parent = uiView.superview {
+            context.coordinator.attach(to: parent)
+        }
+    }
+
+    static func dismantleUIView(_ uiView: InstallerView, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+}
+
 struct KinoBlurBleedDismissModifier: ViewModifier {
     var showGrabber: Bool = false
     @Environment(\.dismiss) private var dismiss
     @State private var dragOffset: CGFloat = 0
-    @State private var isDraggingDown: Bool = false
     private let impactHaptic = UIImpactFeedbackGenerator(style: .light)
 
     func body(content: Content) -> some View {
@@ -155,7 +300,6 @@ struct KinoBlurBleedDismissModifier: ViewModifier {
             .allowsHitTesting(false)
 
             content
-                .scrollDisabled(isDraggingDown)
                 .mask {
                     SoftBleedEdgeMask(progress: progress)
                 }
@@ -164,24 +308,17 @@ struct KinoBlurBleedDismissModifier: ViewModifier {
                 .offset(y: dragOffset)
         }
         .ignoresSafeArea()
-        .presentationBackground(.clear)
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 14, coordinateSpace: .global)
-                .onChanged { value in
-                    if !isDraggingDown {
-                        guard value.startLocation.y < UIScreen.main.bounds.height * 0.58,
-                              value.translation.height > 10,
-                              abs(value.translation.height) > abs(value.translation.width) * 1.35 else {
-                            return
-                        }
-                        isDraggingDown = true
+        .background(
+            KinoSwipeDownPanBridge(
+                onChanged: { dy in
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        dragOffset = dy
                     }
-                    dragOffset = max(0, value.translation.height)
-                }
-                .onEnded { value in
-                    guard isDraggingDown else { return }
-                    isDraggingDown = false
-                    if dragOffset > 72 || value.predictedEndTranslation.height > 140 {
+                },
+                onEnded: { dy, vy in
+                    if dy > 78 || (dy > 28 && vy > 520) {
                         impactHaptic.impactOccurred()
                         let offscreenY = UIScreen.main.bounds.height + 60
                         withAnimation(.easeIn(duration: 0.16)) {
@@ -195,12 +332,15 @@ struct KinoBlurBleedDismissModifier: ViewModifier {
                             }
                         }
                     } else {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.88)) {
                             dragOffset = 0
                         }
                     }
                 }
+            )
+            .allowsHitTesting(false)
         )
+        .presentationBackground(.clear)
     }
 }
 
