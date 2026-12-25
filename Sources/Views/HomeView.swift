@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct HomeView: View {
     @ObservedObject var repo = KinoRepository.shared
@@ -11,16 +12,48 @@ struct HomeView: View {
     @State private var selectedFranchise: FranchiseGroup?
     @State private var showCastSheet = false
     @State private var heroIndex = 0
+    @State private var searchText = ""
+    @FocusState private var isSearchFocused: Bool
+
+    private let impactHaptic = UIImpactFeedbackGenerator(style: .light)
+
+    private let searchColumns = [
+        GridItem(.adaptive(minimum: 108, maximum: 148), spacing: 14)
+    ]
+
+    private var searchResults: [CatalogEntry] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return [] }
+        return repo.groupedAllCatalog.filter { entry in
+            if entry.displayTitle.lowercased().contains(q) { return true }
+            if entry.category.lowercased().contains(q) { return true }
+            let rep = entry.representative
+            if rep.meta.genres.lowercased().contains(q) { return true }
+            if rep.meta.cast.lowercased().contains(q) { return true }
+            if rep.meta.year.lowercased().contains(q) { return true }
+            if (rep.rawFilename ?? "").lowercased().contains(q) { return true }
+            if case .series(let s) = entry {
+                return s.allEpisodesSorted.contains(where: { $0.title.lowercased().contains(q) })
+            }
+            return false
+        }
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 26) {
+                VStack(alignment: .leading, spacing: 24) {
                     if repo.groupedMainCatalog.isEmpty {
                         emptyOrLoadingView
+                    } else if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        homeSearchBarRow
+                            .padding(.top, 96)
+                        inlineSearchResultsSection
                     } else {
                         heroCarousel
+                        homeSearchBarRow
                         continueWatchingShelf
+                        watchlistShelf
                         offlineDownloadsShelf
                         recentlyAddedShelf
                         franchiseCollectionsShelf
@@ -30,12 +63,14 @@ struct HomeView: View {
                                 categoryShelf(title: cat, entries: items)
                             }
                         }
+                        recentlyWatchedShelf
                     }
                 }
-                .padding(.bottom, 120)
+                .padding(.bottom, 148)
             }
             .background(Color(red: 0.03, green: 0.035, blue: 0.05).ignoresSafeArea())
             .ignoresSafeArea(edges: .top)
+            .scrollDismissesKeyboard(.interactively)
             .refreshable {
                 await repo.refreshAll(force: true)
             }
@@ -100,16 +135,123 @@ struct HomeView: View {
         }
     }
 
+    // MARK: - Inline Matte Frosted Search Bar + 1-Tap Surprise Me
+
+    private var homeSearchBarRow: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 9) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.55))
+
+                TextField("Search movies, series, cast, 4K…", text: $searchText)
+                    .font(.system(size: 14.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white)
+                    .tint(.white)
+                    .submitLabel(.search)
+                    .autocorrectionDisabled()
+                    .focused($isSearchFocused)
+
+                if !searchText.isEmpty {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            searchText = ""
+                            isSearchFocused = false
+                        }
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 15))
+                            .foregroundStyle(.white.opacity(0.55))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 44)
+            .frostedCapsule(strokeOpacity: 0.12)
+
+            // 1-Tap "Surprise Me" random unwatched movie picker
+            Button {
+                pickSurpriseMovie()
+            } label: {
+                Image(systemName: "die.face.5.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .frostedCircle(strokeOpacity: 0.12)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Surprise Me")
+        }
+        .padding(.horizontal, 18)
+    }
+
+    private func pickSurpriseMovie() {
+        let unwatched = repo.allVisibleMovies.filter { !settings.isWatched($0.mediaKey) && !$0.title.hasPrefix("Movie #") }
+        let pool = unwatched.isEmpty ? repo.allVisibleMovies : unwatched
+        guard let pick = pool.randomElement() else { return }
+        impactHaptic.impactOccurred()
+        selectedEntry = .movie(pick)
+    }
+
+    @ViewBuilder
+    private var inlineSearchResultsSection: some View {
+        let results = searchResults
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text(results.isEmpty ? "No Matches" : "Results")
+                    .font(.system(size: 19, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                Spacer()
+                Text("\(results.count)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.45))
+            }
+            .padding(.horizontal, 18)
+
+            if results.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "film.stack")
+                        .font(.system(size: 32))
+                        .foregroundStyle(.white.opacity(0.32))
+                    Text("No titles matched \"\(searchText)\"")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.58))
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 48)
+            } else {
+                LazyVGrid(columns: searchColumns, spacing: 18) {
+                    ForEach(results) { entry in
+                        Button {
+                            isSearchFocused = false
+                            selectedEntry = entry
+                        } label: {
+                            CatalogCardView(entry: entry, width: 112)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+
+    // MARK: - Hero Carousel
+
     private var heroCarousel: some View {
         let heroes = repo.heroEntries
         return TabView(selection: $heroIndex) {
             ForEach(Array(heroes.enumerated()), id: \.element.id) { idx, entry in
                 let movie = entry.representative
                 ZStack(alignment: .bottom) {
-                    KinoCachedImage(urlString: movie.displayBackdropUrl)
-                        .frame(height: 485)
-                        .frame(maxWidth: .infinity)
-                        .clipped()
+                    KinoCachedImage(
+                        urlString: movie.displayBackdropUrl,
+                        fallbackUrlString: movie.displayPosterUrl
+                    )
+                    .frame(height: 465)
+                    .frame(maxWidth: .infinity)
+                    .clipped()
 
                     LinearGradient(
                         stops: [
@@ -165,6 +307,7 @@ struct HomeView: View {
 
                         HStack(spacing: 10) {
                             Button {
+                                impactHaptic.impactOccurred()
                                 if case .series(let s) = entry {
                                     playback.play(movie: s.allEpisodesSorted.first ?? movie)
                                 } else {
@@ -192,14 +335,16 @@ struct HomeView: View {
                         }
                         .padding(.top, 4)
                     }
-                    .padding(.bottom, 34)
+                    .padding(.bottom, 30)
                 }
                 .tag(idx)
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .automatic))
-        .frame(height: 485)
+        .frame(height: 465)
     }
+
+    // MARK: - Home Shelves
 
     @ViewBuilder
     private var continueWatchingShelf: some View {
@@ -225,6 +370,9 @@ struct HomeView: View {
                                     Button("Details", systemImage: "info.circle") {
                                         selectedEntry = .movie(movie)
                                     }
+                                    Button("Refresh Poster", systemImage: "arrow.clockwise") {
+                                        repo.forceRefreshPoster(for: movie)
+                                    }
                                     Button("Remove from Up Next", systemImage: "trash", role: .destructive) {
                                         settings.clearProgress(mediaKey: movie.mediaKey)
                                     }
@@ -239,10 +387,26 @@ struct HomeView: View {
     }
 
     @ViewBuilder
+    private var watchlistShelf: some View {
+        let wl = repo.entries(forCategory: MovieCategorizer.catWatchlist)
+        if !wl.isEmpty {
+            categoryShelf(title: "My Watchlist", entries: wl)
+        }
+    }
+
+    @ViewBuilder
     private var offlineDownloadsShelf: some View {
         let dlMovies = repo.downloadedMovies
         if !dlMovies.isEmpty {
             categoryShelf(title: "Downloaded Offline", entries: dlMovies.map { .movie($0) })
+        }
+    }
+
+    @ViewBuilder
+    private var recentlyWatchedShelf: some View {
+        let watched = repo.recentlyWatchedMovies
+        if !watched.isEmpty {
+            categoryShelf(title: "Recently Watched", entries: watched.prefix(16).map { .movie($0) })
         }
     }
 

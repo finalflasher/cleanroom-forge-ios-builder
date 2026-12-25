@@ -31,6 +31,7 @@ final class KinoRepository: ObservableObject {
     private let metadataClient = MetadataClient()
     private var metaCache: [String: EnrichedMeta] = [:]
     private var enrichTask: Task<Void, Never>?
+    private var inFlightPriorityKeys: Set<String> = []
     private var restrictCancellable: AnyCancellable?
 
     private var cacheDir: URL {
@@ -93,6 +94,21 @@ final class KinoRepository: ObservableObject {
         }
     }
 
+    var recentlyWatchedMovies: [MovieItem] {
+        let progress = KinoSettings.shared.progressMap
+        let finished = allVisibleMovies.filter { m in
+            guard let p = progress[m.mediaKey] else { return false }
+            return p.isFinished
+        }
+        return finished.sorted { a, b in
+            (progress[a.mediaKey]?.updatedAt ?? .distantPast) > (progress[b.mediaKey]?.updatedAt ?? .distantPast)
+        }
+    }
+
+    var watchedCount: Int {
+        recentlyWatchedMovies.count
+    }
+
     var downloadedMovies: [MovieItem] {
         let dl = OfflineDownloadManager.shared.downloads
         return allVisibleMovies.filter { dl[$0.mediaKey] != nil }
@@ -115,21 +131,83 @@ final class KinoRepository: ObservableObject {
         return categoryCache[category] ?? []
     }
 
-    func nextEpisode(after movie: MovieItem) -> MovieItem? {
+    func seriesGroup(containing movie: MovieItem) -> SeriesGroup? {
         for entry in groupedAllCatalog {
             if case .series(let group) = entry {
-                let sorted = group.allEpisodesSorted
-                if let idx = sorted.firstIndex(where: { $0.id == movie.id || $0.mediaKey == movie.mediaKey }),
-                   idx + 1 < sorted.count {
-                    return sorted[idx + 1]
+                if group.allEpisodesSorted.contains(where: { $0.id == movie.id || $0.mediaKey == movie.mediaKey }) {
+                    return group
                 }
             }
         }
         return nil
     }
 
+    func nextEpisode(after movie: MovieItem) -> MovieItem? {
+        guard let group = seriesGroup(containing: movie) else { return nil }
+        let sorted = group.allEpisodesSorted
+        if let idx = sorted.firstIndex(where: { $0.id == movie.id || $0.mediaKey == movie.mediaKey }),
+           idx + 1 < sorted.count {
+            return sorted[idx + 1]
+        }
+        return nil
+    }
+
     func alternateVersions(for movie: MovieItem) -> [MovieItem] {
         FranchiseAndVersionGrouper.alternateVersions(for: movie, in: allVisibleMovies)
+    }
+
+    /// On-demand priority fetch when a visible card on Home or 4K Vault still has no poster.
+    func prioritizePosterEnrichment(for movie: MovieItem) {
+        guard movie.meta.posterUrl.isEmpty,
+              !movie.title.hasPrefix("Movie #"),
+              !movie.title.hasPrefix("Video #"),
+              !inFlightPriorityKeys.contains(movie.mediaKey) else { return }
+
+        inFlightPriorityKeys.insert(movie.mediaKey)
+        let tmdbKey = KinoSettings.shared.tmdbApiKey
+        let client = metadataClient
+
+        Task.detached(priority: .utility) { [weak self] in
+            let meta = await client.fetchMetadata(
+                displayTitle: movie.title,
+                rawFilename: movie.rawFilename,
+                tmdbApiKey: tmdbKey
+            )
+            await MainActor.run {
+                guard let self else { return }
+                self.inFlightPriorityKeys.remove(movie.mediaKey)
+                if let meta, !meta.posterUrl.isEmpty {
+                    self.commitMetadataBatch([(movie.mediaKey, meta)])
+                }
+            }
+        }
+    }
+
+    /// 1-Tap "Refresh Poster" context menu action — clears cached poster & re-fetches fresh artwork.
+    func forceRefreshPoster(for movie: MovieItem) {
+        let oldPoster = movie.meta.posterUrl
+        let oldBackdrop = movie.meta.backdropUrl
+        if !oldPoster.isEmpty { KinoImageMemoryCache.shared.remove(for: oldPoster) }
+        if !oldBackdrop.isEmpty { KinoImageMemoryCache.shared.remove(for: oldBackdrop) }
+        metaCache.removeValue(forKey: movie.mediaKey)
+        inFlightPriorityKeys.insert(movie.mediaKey)
+
+        let tmdbKey = KinoSettings.shared.tmdbApiKey
+        let client = metadataClient
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let meta = await client.fetchMetadata(
+                displayTitle: movie.title,
+                rawFilename: movie.rawFilename,
+                tmdbApiKey: tmdbKey
+            )
+            await MainActor.run {
+                guard let self else { return }
+                self.inFlightPriorityKeys.remove(movie.mediaKey)
+                if let meta {
+                    self.commitMetadataBatch([(movie.mediaKey, meta)])
+                }
+            }
+        }
     }
 
     func refreshAll(force: Bool = false) async {
@@ -282,54 +360,87 @@ final class KinoRepository: ObservableObject {
         await refreshAll(force: true)
     }
 
-    /// Strict LOWEST priority (.background QoS) poster & metadata enrichment.
-    /// Pauses automatically while video player is open and batches UI commits so 120fps scrolling never hitches.
+    /// Strict LOWEST priority (.background QoS) interleaved Main + 4K Vault poster enrichment
+    /// using 3 concurrent background workers + batched commits so 120fps scrolling never hitches.
     private func startBackgroundMetadataEnrichment() {
         enrichTask?.cancel()
         let tmdbKey = KinoSettings.shared.tmdbApiKey
-        let targets = (mainMovies + vault4KMovies).filter { m in
-            guard !m.title.hasPrefix("Movie #") else { return false }
+
+        let needMain = mainMovies.filter { m in
+            guard !m.title.hasPrefix("Movie #") && !m.title.hasPrefix("Video #") else { return false }
             guard let cached = metaCache[m.mediaKey] else { return true }
             return cached.posterUrl.isEmpty
         }
-        guard !targets.isEmpty else { return }
+        let needVault = vault4KMovies.filter { m in
+            guard !m.title.hasPrefix("Movie #") && !m.title.hasPrefix("Video #") else { return false }
+            guard let cached = metaCache[m.mediaKey] else { return true }
+            return cached.posterUrl.isEmpty
+        }
+
+        // Interleave 4K Vault with Main Library so 4K posters populate immediately!
+        var interleaved: [MovieItem] = []
+        let maxCount = max(needMain.count, needVault.count)
+        for i in 0..<maxCount {
+            if i < needVault.count { interleaved.append(needVault[i]) }
+            if i < needMain.count { interleaved.append(needMain[i]) }
+        }
+        guard !interleaved.isEmpty else { return }
 
         let client = metadataClient
         enrichTask = Task.detached(priority: .background) { [weak self] in
             // Gentle startup delay so initial UI & tab interactions stay 100% butter-smooth
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
 
-            var batch: [(String, EnrichedMeta)] = []
-            for movie in targets {
+            let chunkSize = 6
+            var idx = 0
+            while idx < interleaved.count {
                 if Task.isCancelled { break }
 
-                // Pause poster fetching while user is watching a movie
+                // Pause poster fetching while user is watching full-screen video
                 while await MainActor.run(body: { PlaybackEngine.shared.isPresented }) {
                     if Task.isCancelled { return }
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
                 }
 
-                if let meta = await client.fetchMetadata(
-                    displayTitle: movie.title,
-                    rawFilename: movie.rawFilename,
-                    tmdbApiKey: tmdbKey
-                ) {
-                    batch.append((movie.mediaKey, meta))
+                let end = min(idx + chunkSize, interleaved.count)
+                let slice = Array(interleaved[idx..<end])
+                idx = end
+
+                // Fetch up to 3 posters concurrently at .background priority
+                var batch: [(String, EnrichedMeta)] = []
+                await withTaskGroup(of: (String, EnrichedMeta?).self) { group in
+                    var active = 0
+                    var nextIndex = 0
+
+                    while nextIndex < slice.count || active > 0 {
+                        while active < 3 && nextIndex < slice.count {
+                            let movie = slice[nextIndex]
+                            nextIndex += 1
+                            active += 1
+                            group.addTask(priority: .background) {
+                                let meta = await client.fetchMetadata(
+                                    displayTitle: movie.title,
+                                    rawFilename: movie.rawFilename,
+                                    tmdbApiKey: tmdbKey
+                                )
+                                return (movie.mediaKey, meta)
+                            }
+                        }
+                        if let (key, meta) = await group.next() {
+                            active -= 1
+                            if let meta, !meta.posterUrl.isEmpty {
+                                batch.append((key, meta))
+                            }
+                        }
+                    }
                 }
 
-                // Batch-commit every 6 items so SwiftUI doesn't re-render on every single poster
-                if batch.count >= 6 {
-                    let toCommit = batch
-                    batch.removeAll(keepingCapacity: true)
-                    await self?.commitMetadataBatch(toCommit)
+                if !batch.isEmpty && !Task.isCancelled {
+                    await self?.commitMetadataBatch(batch)
                 }
 
                 // Yield politely to UI thread
-                try? await Task.sleep(nanoseconds: 180_000_000)
-            }
-
-            if !batch.isEmpty {
-                await self?.commitMetadataBatch(batch)
+                try? await Task.sleep(nanoseconds: 150_000_000)
             }
         }
     }

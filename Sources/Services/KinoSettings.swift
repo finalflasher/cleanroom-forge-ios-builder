@@ -70,6 +70,18 @@ final class KinoSettings: ObservableObject {
         didSet { defaults.set(autoNextEpisode, forKey: "kino_auto_next_episode") }
     }
 
+    @Published var subtitleTextSize: SubtitleTextSize {
+        didSet { defaults.set(subtitleTextSize.rawValue, forKey: "kino_subtitle_text_size") }
+    }
+
+    @Published var subtitleBgStyle: SubtitleBgStyle {
+        didSet { defaults.set(subtitleBgStyle.rawValue, forKey: "kino_subtitle_bg_style") }
+    }
+
+    @Published var showStreamInfo: Bool {
+        didSet { defaults.set(showStreamInfo, forKey: "kino_show_stream_info") }
+    }
+
     @Published var watchlistKeys: Set<String> {
         didSet { defaults.set(Array(watchlistKeys), forKey: "kino_watchlist_keys") }
     }
@@ -103,6 +115,11 @@ final class KinoSettings: ObservableObject {
         self.lockScreenCastKeepAlive = defaults.object(forKey: "kino_lockscreen_keepalive") as? Bool ?? true
         self.autoPiP = defaults.object(forKey: "kino_auto_pip") as? Bool ?? true
         self.autoNextEpisode = defaults.object(forKey: "kino_auto_next_episode") as? Bool ?? true
+        let subSzRaw = defaults.string(forKey: "kino_subtitle_text_size") ?? SubtitleTextSize.medium.rawValue
+        self.subtitleTextSize = SubtitleTextSize(rawValue: subSzRaw) ?? .medium
+        let subBgRaw = defaults.string(forKey: "kino_subtitle_bg_style") ?? SubtitleBgStyle.frosted.rawValue
+        self.subtitleBgStyle = SubtitleBgStyle(rawValue: subBgRaw) ?? .frosted
+        self.showStreamInfo = defaults.object(forKey: "kino_show_stream_info") as? Bool ?? false
         self.watchlistKeys = Set(defaults.stringArray(forKey: "kino_watchlist_keys") ?? [])
         self.watchedKeys = Set(defaults.stringArray(forKey: "kino_watched_keys") ?? [])
 

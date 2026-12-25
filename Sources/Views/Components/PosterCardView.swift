@@ -25,10 +25,15 @@ final class KinoImageMemoryCache {
     func set(_ image: UIImage, for url: String) {
         cache.setObject(image, forKey: url as NSString)
     }
+
+    func remove(for url: String) {
+        cache.removeObject(forKey: url as NSString)
+    }
 }
 
 struct KinoCachedImage: View {
     let urlString: String
+    var fallbackUrlString: String = ""
     var contentMode: ContentMode = .fill
 
     @State private var loadedImage: UIImage?
@@ -48,28 +53,37 @@ struct KinoCachedImage: View {
                 }
             }
         }
-        .task(id: urlString) {
-            guard !urlString.isEmpty else { return }
+        .task(id: "\(urlString)|\(fallbackUrlString)") {
+            let candidates = [urlString, fallbackUrlString].filter { !$0.isEmpty }
+            guard !candidates.isEmpty else { return }
+
             if let cached = KinoImageMemoryCache.shared.image(for: urlString) {
                 loadedImage = cached
                 return
             }
-            guard let url = URL(string: urlString) else { return }
 
             // Strictly low-priority background fetch + off-main-thread image decode for 120fps scrolling
-            let decoded: UIImage? = await Task.detached(priority: .background) {
-                var req = URLRequest(url: url)
-                req.cachePolicy = .returnCacheDataElseLoad
-                req.setValue(GooglePhotosClient.userAgent, forHTTPHeaderField: "User-Agent")
-                guard let (data, _) = try? await KinoImageMemoryCache.lowPrioritySession.data(for: req),
-                      let uiImg = UIImage(data: data) else {
-                    return nil
+            // Automatically falls back to secondary URL if primary poster/backdrop 404s.
+            let result: (String, UIImage)? = await Task.detached(priority: .background) {
+                for candidate in candidates {
+                    guard let url = URL(string: candidate) else { continue }
+                    var req = URLRequest(url: url)
+                    req.cachePolicy = .returnCacheDataElseLoad
+                    req.setValue(GooglePhotosClient.userAgent, forHTTPHeaderField: "User-Agent")
+                    guard let (data, resp) = try? await KinoImageMemoryCache.lowPrioritySession.data(for: req),
+                          let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                          let uiImg = UIImage(data: data),
+                          uiImg.size.width > 16, uiImg.size.height > 16 else {
+                        continue
+                    }
+                    return (candidate, uiImg.preparingForDisplay() ?? uiImg)
                 }
-                return uiImg.preparingForDisplay() ?? uiImg
+                return nil
             }.value
 
-            if let decoded, !Task.isCancelled {
+            if let (resolvedUrl, decoded) = result, !Task.isCancelled {
                 KinoImageMemoryCache.shared.set(decoded, for: urlString)
+                KinoImageMemoryCache.shared.set(decoded, for: resolvedUrl)
                 loadedImage = decoded
             }
         }
@@ -96,15 +110,18 @@ struct CatalogCardView: View {
                         .offset(y: -4)
                 }
 
-                KinoCachedImage(urlString: movie.displayPosterUrl)
-                    .frame(width: width, height: height)
-                    .clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 13, style: .continuous)
-                            .strokeBorder(.white.opacity(0.10), lineWidth: 0.5)
-                    )
-                    .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
+                KinoCachedImage(
+                    urlString: movie.displayPosterUrl,
+                    fallbackUrlString: movie.thumbnailUrl
+                )
+                .frame(width: width, height: height)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .strokeBorder(.white.opacity(0.10), lineWidth: 0.5)
+                )
+                .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
 
                 VStack(alignment: .trailing, spacing: 4) {
                     if case .series(let group) = entry {
@@ -167,6 +184,28 @@ struct CatalogCardView: View {
                 .frame(width: width, alignment: .leading)
             }
         }
+        .onAppear {
+            if movie.meta.posterUrl.isEmpty {
+                KinoRepository.shared.prioritizePosterEnrichment(for: movie)
+            }
+        }
+        .contextMenu {
+            if !entry.isSeries {
+                Button {
+                    settings.toggleWatchlist(mediaKey: movie.mediaKey)
+                } label: {
+                    Label(
+                        settings.isInWatchlist(movie.mediaKey) ? "Remove from Watchlist" : "Add to Watchlist",
+                        systemImage: settings.isInWatchlist(movie.mediaKey) ? "bookmark.slash" : "bookmark"
+                    )
+                }
+            }
+            Button {
+                KinoRepository.shared.forceRefreshPoster(for: movie)
+            } label: {
+                Label("Refresh Poster", systemImage: "arrow.clockwise")
+            }
+        }
     }
 }
 
@@ -185,9 +224,12 @@ struct FranchiseCardView: View {
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            KinoCachedImage(urlString: franchise.representative.displayBackdropUrl)
-                .frame(width: 224, height: 126)
-                .clipped()
+            KinoCachedImage(
+                urlString: franchise.representative.displayBackdropUrl,
+                fallbackUrlString: franchise.representative.displayPosterUrl
+            )
+            .frame(width: 224, height: 126)
+            .clipped()
 
             LinearGradient(
                 colors: [.clear, .black.opacity(0.84)],
@@ -214,6 +256,11 @@ struct FranchiseCardView: View {
                 .strokeBorder(.white.opacity(0.11), lineWidth: 0.5)
         )
         .shadow(color: .black.opacity(0.4), radius: 10, y: 5)
+        .onAppear {
+            if franchise.representative.meta.posterUrl.isEmpty {
+                KinoRepository.shared.prioritizePosterEnrichment(for: franchise.representative)
+            }
+        }
     }
 }
 
@@ -224,9 +271,12 @@ struct UpNextCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             ZStack(alignment: .bottomLeading) {
-                KinoCachedImage(urlString: movie.displayBackdropUrl)
-                    .frame(width: 244, height: 138)
-                    .clipped()
+                KinoCachedImage(
+                    urlString: movie.displayBackdropUrl,
+                    fallbackUrlString: movie.displayPosterUrl
+                )
+                .frame(width: 244, height: 138)
+                .clipped()
 
                 LinearGradient(
                     colors: [.clear, .black.opacity(0.75)],
@@ -274,6 +324,11 @@ struct UpNextCardView: View {
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .frame(width: 244, alignment: .leading)
+        }
+        .onAppear {
+            if movie.meta.posterUrl.isEmpty {
+                KinoRepository.shared.prioritizePosterEnrichment(for: movie)
+            }
         }
     }
 }

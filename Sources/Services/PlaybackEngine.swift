@@ -4,6 +4,8 @@ import AVKit
 import MediaPlayer
 import UIKit
 import Combine
+import CoreMedia
+import CoreVideo
 
 @MainActor
 final class PlaybackEngine: NSObject, ObservableObject {
@@ -11,19 +13,28 @@ final class PlaybackEngine: NSObject, ObservableObject {
 
     @Published var currentMovie: MovieItem? = nil
     @Published var currentStream: ResolvedStream? = nil
+    @Published var currentSeriesGroup: SeriesGroup? = nil
     @Published var isPresented = false
+    @Published var isMinimized = false
     @Published var isResolving = false
     @Published var isPlaying = false
     @Published var isBuffering = false
     @Published var currentTime: Double = 0
     @Published var duration: Double = 0
     @Published var playbackRate: Float = 1.0
+    @Published var isTempFastForwarding = false
     @Published var aspectMode: VideoAspectMode = .fit
     @Published var errorMessage: String? = nil
     @Published var statusToast: String? = nil
     @Published var isExternalDisplayActive = false
     @Published var isPiPActive = false
     @Published var isPiPPossible = false
+
+    // Kino v1.4.0 Live Stream Telemetry, HDR & Dual-Audio
+    @Published var hdrBadgeText: String? = nil
+    @Published var streamInfoText: String = ""
+    @Published var audioTrackNames: [String] = []
+    @Published var selectedAudioTrackIndex: Int? = nil
 
     // Kino v1.3.0 Controls State
     @Published var audioDelayMs: Int = 0
@@ -58,6 +69,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
     private var sleepTimerTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private weak var phonePlayerLayer: AVPlayerLayer?
+    private weak var miniPlayerLayer: AVPlayerLayer?
     private var externalWindow: UIWindow?
     private var externalPlayerLayer: AVPlayerLayer?
     private var pipController: AVPictureInPictureController?
@@ -77,9 +89,14 @@ final class PlaybackEngine: NSObject, ObservableObject {
     var estimatedEndTimeText: String {
         guard duration > 5 else { return "" }
         let remain = max(0, duration - currentTime)
-        let rate = max(Double(playbackRate), 0.25)
+        let rate = max(Double(isTempFastForwarding ? 2.0 : playbackRate), 0.25)
         let finishDate = Date().addingTimeInterval(remain / rate)
         return "Ends at \(Self.endTimeFormatter.string(from: finishDate))"
+    }
+
+    var progressFraction: Double {
+        guard duration > 1 else { return 0 }
+        return min(max(currentTime / duration, 0), 1)
     }
 
     private override init() {
@@ -148,6 +165,11 @@ final class PlaybackEngine: NSObject, ObservableObject {
                 // Update external SRT subtitle cue
                 self.updateActiveSubtitleCue()
 
+                // Update live stream info (resolution, bitrate, buffer) when enabled
+                if KinoSettings.shared.showStreamInfo {
+                    self.refreshStreamInfoText()
+                }
+
                 // Update Skip Intro pill
                 if let intro = self.introInterval, !self.dismissedIntroForCurrentMovie {
                     self.showSkipIntro = (self.currentTime >= intro.startSec && self.currentTime <= intro.endSec)
@@ -176,8 +198,11 @@ final class PlaybackEngine: NSObject, ObservableObject {
 
     func play(movie: MovieItem, qualityOverride: StreamQualityPreference? = nil, forceStartPosition: Double? = nil) {
         currentMovie = movie
+        currentSeriesGroup = KinoRepository.shared.seriesGroup(containing: movie)
+        isMinimized = false
         isPresented = true
         isResolving = true
+        isTempFastForwarding = false
         errorMessage = nil
         artworkImage = nil
         isSwitchingToDash = false
@@ -192,6 +217,10 @@ final class PlaybackEngine: NSObject, ObservableObject {
         activeSubtitleLabel = "Off"
         embeddedSubtitleNames = []
         selectedEmbeddedSubtitleIndex = nil
+        audioTrackNames = []
+        selectedAudioTrackIndex = nil
+        hdrBadgeText = inferHDRFromFilename(movie.rawFilename ?? movie.title)
+        streamInfoText = ""
 
         // Load per-movie audio delay & night mode
         let savedDelay = KinoSettings.shared.audioDelayMs(for: movie.mediaKey)
@@ -321,11 +350,14 @@ final class PlaybackEngine: NSObject, ObservableObject {
                     self.errorMessage = observed.error?.localizedDescription ?? "Video playback failed."
                 } else if observed.status == .readyToPlay {
                     if resumeSec > 5 {
-                        await self.player.seek(to: CMTime(seconds: resumeSec, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                        _ = await self.player.seek(to: CMTime(seconds: resumeSec, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
                     }
-                    self.player.rate = self.playbackRate
+                    self.player.rate = self.isTempFastForwarding ? 2.0 : self.playbackRate
                     self.pipController?.canStartPictureInPictureAutomaticallyFromInline = KinoSettings.shared.autoPiP
                     self.discoverEmbeddedSubtitles(for: observed)
+                    self.discoverAudioTracks(for: observed)
+                    self.detectHDRFormat(for: observed)
+                    self.refreshStreamInfoText()
                     self.attachExternalDisplayIfConnected()
                     self.updateNowPlayingInfo()
                     self.syncLiveActivity(force: true)
@@ -337,6 +369,176 @@ final class PlaybackEngine: NSObject, ObservableObject {
         player.play()
         attachExternalDisplayIfConnected()
         updateNowPlayingInfo()
+    }
+
+    // MARK: - Live HDR Detection, Dual-Audio Track Switcher & Stream Health
+
+    private func inferHDRFromFilename(_ name: String) -> String? {
+        let low = name.lowercased()
+        if low.contains("dolby vision") || low.contains("dovi") || low.contains(".dv.") || low.contains(" dv ") {
+            return "DV"
+        }
+        if low.contains("hdr10+") || low.contains("hdr10plus") {
+            return "HDR10+"
+        }
+        if low.contains("hdr10") {
+            return "HDR10"
+        }
+        if low.contains("hdr") {
+            return "HDR"
+        }
+        return nil
+    }
+
+    private func detectHDRFormat(for item: AVPlayerItem) {
+        let fallback = inferHDRFromFilename(currentMovie?.rawFilename ?? currentMovie?.title ?? "")
+        Task {
+            guard let tracks = try? await item.asset.loadTracks(withMediaType: .video),
+                  let videoTrack = tracks.first,
+                  let descriptions = try? await videoTrack.load(.formatDescriptions),
+                  let rawDesc = descriptions.first else {
+                await MainActor.run {
+                    self.hdrBadgeText = fallback
+                }
+                return
+            }
+
+            let desc = rawDesc as CMFormatDescription
+            let subType = CMFormatDescriptionGetMediaSubType(desc)
+            var detected: String? = nil
+
+            // Dolby Vision FourCCs: 'dvh1', 'dvhe', 'dva1', 'dvav'
+            let dvCodes: [FourCharCode] = [0x64766831, 0x64766865, 0x64766131, 0x64766176]
+            if dvCodes.contains(subType) {
+                detected = "DV"
+            }
+
+            if detected == nil, let exts = CMFormatDescriptionGetExtensions(desc) as? [String: Any] {
+                if let tf = exts[kCVImageBufferTransferFunctionKey as String] as? String {
+                    if tf == (kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ as String) {
+                        detected = "HDR10"
+                    } else if tf == (kCVImageBufferTransferFunction_ITU_R_2100_HLG as String) {
+                        detected = "HLG"
+                    }
+                }
+                if detected == nil,
+                   let matrix = exts[kCVImageBufferYCbCrMatrixKey as String] as? String,
+                   matrix == (kCVImageBufferYCbCrMatrix_ITU_R_2020 as String) {
+                    detected = "HDR"
+                }
+            }
+
+            await MainActor.run {
+                self.hdrBadgeText = detected ?? fallback
+            }
+        }
+    }
+
+    private func discoverAudioTracks(for item: AVPlayerItem) {
+        Task {
+            guard let group = try? await item.asset.loadMediaSelectionGroup(for: .audible) else { return }
+            let names = group.options.map { opt -> String in
+                let title = opt.displayName
+                return title.isEmpty ? (opt.locale?.localizedString(forLanguageCode: opt.locale?.language.languageCode?.identifier ?? "") ?? "Track") : title
+            }
+            let currentOpt = item.currentMediaSelection.selectedMediaOption(in: group)
+            let selectedIdx = currentOpt.flatMap { group.options.firstIndex(of: $0) }
+            await MainActor.run {
+                self.audioTrackNames = names
+                self.selectedAudioTrackIndex = selectedIdx ?? (names.isEmpty ? nil : 0)
+            }
+        }
+    }
+
+    func selectAudioTrack(index: Int) {
+        guard let item = player.currentItem else { return }
+        selectedAudioTrackIndex = index
+        Task {
+            guard let group = try? await item.asset.loadMediaSelectionGroup(for: .audible),
+                  index >= 0, index < group.options.count else { return }
+            let opt = group.options[index]
+            await MainActor.run {
+                item.select(opt, in: group)
+                self.showToast("Audio: \(opt.displayName)")
+            }
+        }
+    }
+
+    func refreshStreamInfoText() {
+        guard let item = player.currentItem else {
+            streamInfoText = ""
+            return
+        }
+        var parts: [String] = []
+        let size = item.presentationSize
+        if size.width > 0 && size.height > 0 {
+            parts.append("\(Int(size.width))×\(Int(size.height))")
+        }
+        if let hdr = hdrBadgeText {
+            parts.append(hdr)
+        }
+        if let event = item.accessLog()?.events.last {
+            let bps = event.observedBitrate > 0 ? event.observedBitrate : event.indicatedBitrate
+            if bps > 0 {
+                let mbps = bps / 1_000_000.0
+                parts.append(String(format: "%.1f Mbps", mbps))
+            }
+        }
+        if let rangeVal = item.loadedTimeRanges.first?.timeRangeValue {
+            let bufferedEnd = CMTimeGetSeconds(CMTimeAdd(rangeVal.start, rangeVal.duration))
+            if bufferedEnd.isFinite {
+                let ahead = max(0, Int(bufferedEnd - currentTime))
+                parts.append("Buf \(ahead)s")
+            }
+        }
+        streamInfoText = parts.joined(separator: " · ")
+    }
+
+    // MARK: - YouTube-Style Live Mini Player & Temporary 2x Speed
+
+    func minimizeToMiniPlayer() {
+        guard currentMovie != nil else {
+            closePlayer()
+            return
+        }
+        KinoOrientationHelper.resetToDefault()
+        isTempFastForwarding = false
+        if isPlaying {
+            player.rate = playbackRate
+        }
+        isMinimized = true
+        isPresented = false
+    }
+
+    func expandFromMiniPlayer() {
+        guard currentMovie != nil else { return }
+        isMinimized = false
+        isPresented = true
+        if let phoneLayer = phonePlayerLayer {
+            phoneLayer.player = player
+        }
+    }
+
+    func registerMiniPlayerLayer(_ layer: AVPlayerLayer) {
+        miniPlayerLayer = layer
+        layer.player = player
+        layer.videoGravity = .resizeAspectFill
+    }
+
+    func beginTemp2xSpeed() {
+        guard !isTempFastForwarding, CastManager.shared.activeCastDevice == nil else { return }
+        isTempFastForwarding = true
+        if player.timeControlStatus == .playing || isPlaying {
+            player.rate = 2.0
+        }
+    }
+
+    func endTemp2xSpeed() {
+        guard isTempFastForwarding else { return }
+        isTempFastForwarding = false
+        if player.timeControlStatus == .playing || isPlaying {
+            player.rate = playbackRate
+        }
     }
 
     // MARK: - Smart Auto-4K -> DASH Seek Switch
@@ -586,7 +788,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
             player.pause()
         } else {
             configureAudioSession()
-            player.rate = playbackRate
+            player.rate = isTempFastForwarding ? 2.0 : playbackRate
         }
         updateNowPlayingInfo()
         syncLiveActivity(force: true)
@@ -594,29 +796,41 @@ final class PlaybackEngine: NSObject, ObservableObject {
 
     func setRate(_ rate: Float) {
         playbackRate = rate
-        if player.timeControlStatus == .playing {
+        if player.timeControlStatus == .playing && !isTempFastForwarding {
             player.rate = rate
         }
     }
 
     func closePlayer() {
+        KinoOrientationHelper.resetToDefault()
         sleepTimerTask?.cancel()
         sleepTimerOption = .off
         sleepTimerRemainingSec = 0
+        isTempFastForwarding = false
         if let movie = currentMovie, duration > 15 {
             KinoSettings.shared.saveProgress(mediaKey: movie.mediaKey, positionSec: currentTime, durationSec: duration)
         }
-        if isPiPActive {
+        if isPiPActive || pipController?.isPictureInPictureActive == true {
             pipController?.stopPictureInPicture()
         }
         player.pause()
         player.replaceCurrentItem(with: nil)
+        miniPlayerLayer?.player = nil
         detachExternalDisplayWindow()
         if CastManager.shared.activeCastDevice == nil {
             stopBackgroundCastKeepAlive()
             LiveActivityManager.shared.end()
         }
         isPresented = false
+        isMinimized = false
+        currentMovie = nil
+        currentStream = nil
+        currentSeriesGroup = nil
+        hdrBadgeText = nil
+        streamInfoText = ""
+        audioTrackNames = []
+        selectedAudioTrackIndex = nil
+        updateNowPlayingInfo()
     }
 
     // MARK: - Live Activity Sync
@@ -767,6 +981,14 @@ final class PlaybackEngine: NSObject, ObservableObject {
         }
 
         NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.handleDidBecomeActive() }
+        }
+
+        NotificationCenter.default.addObserver(
             forName: UIScreen.didConnectNotification,
             object: nil,
             queue: .main
@@ -818,12 +1040,38 @@ final class PlaybackEngine: NSObject, ObservableObject {
     }
 
     private func handleWillEnterForeground() {
+        if isPiPActive || pipController?.isPictureInPictureActive == true {
+            isMinimized = false
+            isPresented = true
+            pipController?.stopPictureInPicture()
+        }
         if let phoneLayer = phonePlayerLayer, phoneLayer.player == nil {
             phoneLayer.player = player
+        }
+        if isMinimized, let miniLayer = miniPlayerLayer, miniLayer.player == nil {
+            miniLayer.player = player
         }
         attachExternalDisplayIfConnected()
         CastManager.shared.refreshAirPlayAndExternalStatus()
         syncLiveActivity(force: true)
+    }
+
+    private func handleDidBecomeActive() {
+        // Auto-restore full-screen playback immediately when returning to Kino while PiP is floating
+        if isPiPActive || pipController?.isPictureInPictureActive == true {
+            isMinimized = false
+            isPresented = true
+            pipController?.stopPictureInPicture()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                guard let self else { return }
+                if self.pipController?.isPictureInPictureActive == true {
+                    self.pipController?.stopPictureInPicture()
+                }
+                if let phoneLayer = self.phonePlayerLayer, phoneLayer.player == nil {
+                    phoneLayer.player = self.player
+                }
+            }
+        }
     }
 
     private func startBackgroundCastKeepAlive() {
@@ -914,7 +1162,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: movie.title,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(playbackRate) : 0.0
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(isTempFastForwarding ? 2.0 : playbackRate) : 0.0
         ]
         let dest = CastManager.shared.activeDestinationName
         let subtitle = dest.isEmpty ? (currentStream?.qualityLabel ?? "Kino Cinema") : "Casting to \(dest)"
@@ -935,7 +1183,12 @@ extension PlaybackEngine: AVPictureInPictureControllerDelegate {
     }
 
     nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
-        Task { @MainActor in self.isPiPActive = false }
+        Task { @MainActor in
+            self.isPiPActive = false
+            if self.isPresented, let phoneLayer = self.phonePlayerLayer, phoneLayer.player == nil {
+                phoneLayer.player = self.player
+            }
+        }
     }
 
     nonisolated func pictureInPictureController(
@@ -943,6 +1196,7 @@ extension PlaybackEngine: AVPictureInPictureControllerDelegate {
         restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
     ) {
         Task { @MainActor in
+            self.isMinimized = false
             self.isPresented = true
             completionHandler(true)
         }

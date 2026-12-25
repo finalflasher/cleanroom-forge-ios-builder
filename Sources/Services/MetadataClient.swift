@@ -1,7 +1,7 @@
 import Foundation
 
 actor MetadataClient {
-    private static let wikiUA = "KinoIOS/1.2 (iOS; https://github.com/finalflasher/cleanroom-forge-ios-builder)"
+    private static let wikiUA = "KinoIOS/1.4 (iOS; https://github.com/finalflasher/cleanroom-forge-ios-builder)"
     private static let stopWords: Set<String> = ["the", "a", "an", "of", "and", "in", "on", "to", "for", "part", "vol", "chapter"]
     private static let validImdbQids: Set<String> = ["movie", "feature", "tvseries", "tvminiseries", "tvmovie", "tvspecial", "short", "video"]
     private static let wikiFilmSignals = [
@@ -45,7 +45,15 @@ actor MetadataClient {
             }
         }
 
-        // 2. Primary Zero-Key Poster + Cast: IMDb Suggestion API across smart aliases
+        // 2. Primary Zero-Key High-Res Poster + Backdrop + Overview: Cinemeta (Stremio) + Metahub
+        for alias in aliases {
+            if let cm = await fetchFromCinemeta(query: alias, rawFilename: rawFilename, year: year, isSeries: isSeries),
+               !cm.posterUrl.isEmpty {
+                return cm
+            }
+        }
+
+        // 3. Secondary Zero-Key Poster + Cast: IMDb Suggestion API across smart aliases
         var imdbMeta: EnrichedMeta? = nil
         for alias in aliases {
             if let hit = await fetchFromImdb(query: alias, rawFilename: rawFilename, year: year, isSeries: isSeries), !hit.posterUrl.isEmpty {
@@ -54,7 +62,7 @@ actor MetadataClient {
             }
         }
 
-        // 3. Wikipedia Action Search (Overview + Infobox Poster + Wikidata QID)
+        // 4. Wikipedia Action Search (Overview + Infobox Poster + Wikidata QID)
         var wikiInfo: WikiInfo? = nil
         for alias in aliases {
             if let hit = await fetchFromWikipedia(query: alias, year: year, isSeries: isSeries) {
@@ -63,7 +71,7 @@ actor MetadataClient {
             }
         }
 
-        // 3b. Wikidata Direct Search (finds upcoming/Indian films even when Wikipedia article is short)
+        // 4b. Wikidata Direct Search (finds upcoming/Indian films even when Wikipedia article is short)
         var resolvedQId = wikiInfo?.wikibaseId ?? ""
         if resolvedQId.isEmpty && (imdbMeta == nil || imdbMeta?.posterUrl.isEmpty == true) {
             for alias in aliases.prefix(3) {
@@ -74,13 +82,32 @@ actor MetadataClient {
             }
         }
 
-        // 3c. Wikidata -> IMDb P345 Bridge + Wikimedia P18 Image Fallback
+        // 4c. Wikidata -> IMDb P345 Bridge (IMDb + Metahub) + Wikimedia P18 Image Fallback
         if (imdbMeta == nil || imdbMeta?.posterUrl.isEmpty == true), !resolvedQId.isEmpty {
             let (imdbId, commonsImage) = await fetchWikidataClaims(qId: resolvedQId)
-            if let imdbId,
-               let bridged = await fetchFromImdbById(imdbId: imdbId, query: queryName, rawFilename: rawFilename, year: year, isSeries: isSeries),
-               !bridged.posterUrl.isEmpty {
-                imdbMeta = bridged
+            if let imdbId {
+                if let bridged = await fetchFromImdbById(imdbId: imdbId, query: queryName, rawFilename: rawFilename, year: year, isSeries: isSeries),
+                   !bridged.posterUrl.isEmpty {
+                    imdbMeta = bridged
+                } else {
+                    // Metahub direct poster & backdrop from verified IMDb ID
+                    let cat = MovieCategorizer.inferFromMetadata(
+                        title: queryName,
+                        rawFilename: rawFilename,
+                        overview: "\(wikiInfo?.description ?? "") \(wikiInfo?.overview ?? "")",
+                        genres: wikiInfo?.genresHint ?? "",
+                        cast: "",
+                        isSeriesHint: isSeries
+                    )
+                    imdbMeta = EnrichedMeta(
+                        posterUrl: "https://images.metahub.space/poster/medium/\(imdbId)/img",
+                        backdropUrl: "https://images.metahub.space/background/medium/\(imdbId)/img",
+                        year: wikiInfo?.year.isEmpty == false ? wikiInfo!.year : year,
+                        overview: wikiInfo?.overview ?? "",
+                        genres: wikiInfo?.genresHint ?? "",
+                        category: cat
+                    )
+                }
             } else if let commonsImage, !commonsImage.isEmpty {
                 if wikiInfo == nil {
                     wikiInfo = WikiInfo(posterUrl: commonsImage, backdropUrl: commonsImage, year: year, wikibaseId: resolvedQId)
@@ -111,7 +138,7 @@ actor MetadataClient {
             return imdb
         }
 
-        // 4. Series Backup: TVMaze (also checks shows if not tagged S01E01)
+        // 5. Series Backup: TVMaze
         if isSeries {
             for alias in aliases {
                 if var tv = await fetchFromTvMaze(query: alias, year: year), !tv.posterUrl.isEmpty {
@@ -122,7 +149,7 @@ actor MetadataClient {
             }
         }
 
-        // 5. Wikipedia / Wikimedia Verified Poster
+        // 6. Wikipedia / Wikimedia Verified Poster
         if let w = wikiInfo, !w.posterUrl.isEmpty {
             let cat = MovieCategorizer.inferFromMetadata(
                 title: queryName,
@@ -142,7 +169,7 @@ actor MetadataClient {
             )
         }
 
-        // 6. Apple iTunes Movies & TV (India IN -> US) across all aliases
+        // 7. Apple iTunes Movies & TV (India IN -> US) across all aliases
         for alias in aliases {
             var itunes = await fetchFromItunes(query: alias, year: year, country: "IN", media: isSeries ? "tvShow" : "movie")
             if itunes == nil {
@@ -163,7 +190,7 @@ actor MetadataClient {
             }
         }
 
-        // 7. Anime / Animated Backup: Jikan (MyAnimeList)
+        // 8. Anime / Animated Backup: Jikan (MyAnimeList)
         for alias in aliases.prefix(2) {
             if var mal = await fetchFromJikan(query: alias, year: year), !mal.posterUrl.isEmpty {
                 if mal.overview.isEmpty { mal.overview = wikiInfo?.overview ?? "" }
@@ -171,7 +198,7 @@ actor MetadataClient {
             }
         }
 
-        // 8. Bollywood / Indian Soundtrack Poster Fallback (Apple iTunes IN Original Motion Picture Soundtrack)
+        // 9. Bollywood / Indian Soundtrack Poster Fallback (Apple iTunes IN Original Motion Picture Soundtrack)
         if !isSeries {
             for alias in aliases.prefix(3) {
                 if let ostArt = await fetchBollywoodSoundtrackArt(query: alias, year: year) {
@@ -195,8 +222,8 @@ actor MetadataClient {
             }
         }
 
-        // 9. Relaxed IMDb pass (for brand-new upcoming titles with slightly different subtitle wording)
-        for alias in aliases.prefix(2) {
+        // 10. Relaxed IMDb pass (for brand-new upcoming titles with slightly different subtitle wording)
+        for alias in aliases.prefix(3) {
             if let relaxed = await fetchFromImdb(query: alias, rawFilename: rawFilename, year: year, isSeries: isSeries, minThreshold: 50),
                !relaxed.posterUrl.isEmpty {
                 var merged = relaxed
@@ -226,6 +253,87 @@ actor MetadataClient {
     }
 
     // MARK: - Providers
+
+    /// Zero-key Cinemeta + Metahub lookup (returns crisp portrait poster, 16:9 backdrop, overview, rating, genres & cast)
+    private func fetchFromCinemeta(query: String, rawFilename: String?, year: String, isSeries: Bool) async -> EnrichedMeta? {
+        let type = isSeries ? "series" : "movie"
+        guard let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { return nil }
+        let urlStr = "https://v3-cinemeta.strem.io/catalog/\(type)/top/search=\(encoded).json"
+        guard let json = await httpGetJson(urlStr),
+              let metas = json["metas"] as? [[String: Any]], !metas.isEmpty else { return nil }
+
+        var bestObj: [String: Any]? = nil
+        var bestScore = 62
+        for (idx, item) in metas.prefix(10).enumerated() {
+            let name = item["name"] as? String ?? ""
+            let imdbId = item["imdb_id"] as? String ?? (item["id"] as? String ?? "")
+            let poster = item["poster"] as? String ?? ""
+            guard imdbId.hasPrefix("tt") || poster.hasPrefix("http") else { continue }
+
+            let releaseInfo = item["releaseInfo"] as? String ?? (item["year"] as? String ?? "")
+            let candYear = Int(MovieTitleFormatter.extractYear(releaseInfo)) ?? 0
+            let base = matchTitleAndYear(targetTitle: query, candidateTitle: name, targetYear: year, candidateYear: candYear)
+            guard base >= 62 else { continue }
+            let score = base - idx * 2
+            if score > bestScore {
+                bestScore = score
+                bestObj = item
+            }
+        }
+
+        guard let best = bestObj else { return nil }
+        let imdbId = best["imdb_id"] as? String ?? (best["id"] as? String ?? "")
+        let rawPoster = best["poster"] as? String ?? ""
+        let rawBg = best["background"] as? String ?? ""
+
+        let posterUrl: String
+        if rawPoster.hasPrefix("http") {
+            posterUrl = rawPoster
+        } else if imdbId.hasPrefix("tt") {
+            posterUrl = "https://images.metahub.space/poster/medium/\(imdbId)/img"
+        } else {
+            return nil
+        }
+
+        let backdropUrl: String
+        if rawBg.hasPrefix("http") {
+            backdropUrl = rawBg
+        } else if imdbId.hasPrefix("tt") {
+            backdropUrl = "https://images.metahub.space/background/medium/\(imdbId)/img"
+        } else {
+            backdropUrl = posterUrl
+        }
+
+        let overview = best["description"] as? String ?? ""
+        let releaseInfo = best["releaseInfo"] as? String ?? ""
+        let resolvedYear = MovieTitleFormatter.extractYear(releaseInfo)
+        let genresArr = best["genres"] as? [String] ?? []
+        let genresStr = genresArr.prefix(3).joined(separator: ", ")
+        let castArr = best["cast"] as? [String] ?? []
+        let castStr = castArr.prefix(4).joined(separator: ", ")
+        let rating = Double(best["imdbRating"] as? String ?? "") ?? 0.0
+
+        let cat = MovieCategorizer.inferFromMetadata(
+            title: best["name"] as? String ?? query,
+            rawFilename: rawFilename,
+            overview: overview,
+            genres: genresStr,
+            cast: castStr,
+            qid: isSeries ? "tvSeries" : "movie",
+            isSeriesHint: isSeries
+        )
+
+        return EnrichedMeta(
+            posterUrl: posterUrl,
+            backdropUrl: backdropUrl,
+            rating: rating,
+            year: resolvedYear.isEmpty ? year : resolvedYear,
+            overview: overview,
+            genres: genresStr,
+            cast: castStr,
+            category: cat
+        )
+    }
 
     private func fetchFromTmdb(query: String, rawFilename: String?, year: String, isSeries: Bool, apiKey: String) async -> EnrichedMeta? {
         let endpoint = isSeries ? "tv" : "movie"
@@ -307,14 +415,16 @@ actor MetadataClient {
             }
 
             if let best = bestObj {
+                let imdbId = best["id"] as? String ?? ""
                 let rawImg = (best["i"] as? [String: Any])?["imageUrl"] as? String ?? ""
                 let itemYr = (best["y"] as? Int).flatMap { $0 > 1900 ? String($0) : nil } ?? year
                 let cast = best["s"] as? String ?? ""
                 let qid = best["qid"] as? String ?? ""
                 let cat = MovieCategorizer.inferFromMetadata(title: query, rawFilename: rawFilename, overview: "", genres: "", cast: cast, qid: qid, isSeriesHint: isSeries)
+                let metahubBg = imdbId.hasPrefix("tt") ? "https://images.metahub.space/background/medium/\(imdbId)/img" : resizeImdbImage(rawImg, width: 1080)
                 return EnrichedMeta(
                     posterUrl: resizeImdbImage(rawImg, width: 540),
-                    backdropUrl: resizeImdbImage(rawImg, width: 1080),
+                    backdropUrl: metahubBg,
                     year: itemYr,
                     cast: cast,
                     category: cat
@@ -447,7 +557,7 @@ actor MetadataClient {
             let cat = MovieCategorizer.inferFromMetadata(title: query, rawFilename: rawFilename, overview: "", genres: "", cast: cast, qid: qid, isSeriesHint: isSeries)
             return EnrichedMeta(
                 posterUrl: resizeImdbImage(rawImg, width: 540),
-                backdropUrl: resizeImdbImage(rawImg, width: 1080),
+                backdropUrl: "https://images.metahub.space/background/medium/\(imdbId)/img",
                 year: itemYr,
                 cast: cast,
                 category: cat
@@ -595,6 +705,22 @@ actor MetadataClient {
         let clean = queryName.trimmingCharacters(in: .whitespacesAndNewlines)
         add(clean)
 
+        // Normalize " - " to ": " (e.g., "X-Men - Apocalypse" -> "X-Men: Apocalypse", "Taarzan - The Wonder Car" -> "Taarzan: The Wonder Car")
+        if clean.contains(" - ") {
+            add(clean.replacingOccurrences(of: " - ", with: ": "))
+            add(clean.replacingOccurrences(of: " - ", with: " "))
+        }
+
+        // Strip trailing "- The Movie", ": The Movie", "The Movie" (e.g., "F1 - The Movie" -> "F1")
+        let strippedMovie = clean.replacingOccurrences(
+            of: "\\s*[-:]?\\s*the\\s+movie$",
+            with: "",
+            options: [.regularExpression, .caseInsensitive]
+        )
+        if strippedMovie != clean {
+            add(strippedMovie)
+        }
+
         if clean.contains("-") {
             add(clean.replacingOccurrences(of: "-", with: " "))
         }
@@ -605,7 +731,7 @@ actor MetadataClient {
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { $0.count >= 2 }
         if parts.count >= 2 {
-            if let last = parts.last { add(last) }
+            if let last = parts.last, last.lowercased() != "the movie" { add(last) }
             if let first = parts.first { add(first) }
         }
 
@@ -615,19 +741,22 @@ actor MetadataClient {
             add(words.dropFirst().joined(separator: " "))
         }
 
-        // Handle long subtitle titles like "Dhurandhar The ..." -> try first 1–2 strong words
+        // Handle long subtitle titles like "Dhurandhar The ..." -> try first strong word
         if words.count >= 2, let first = words.first, first.count >= 6 {
             add(first)
         }
 
-        // Common Bollywood spelling variants (Pyaar <-> Pyar)
+        // Common Bollywood spelling variants (Pyaar <-> Pyar, Taarzan <-> Tarzan)
         if clean.localizedCaseInsensitiveContains("pyaar") {
             add(clean.replacingOccurrences(of: "Pyaar", with: "Pyar", options: .caseInsensitive))
         } else if clean.localizedCaseInsensitiveContains("pyar") {
             add(clean.replacingOccurrences(of: "Pyar", with: "Pyaar", options: .caseInsensitive))
         }
+        if clean.localizedCaseInsensitiveContains("taarzan") {
+            add(clean.replacingOccurrences(of: "Taarzan", with: "Tarzan", options: .caseInsensitive))
+        }
 
-        return Array(list.prefix(5))
+        return Array(list.prefix(6))
     }
 
     private func matchTitleAndYear(targetTitle: String, candidateTitle: String, targetYear: String, candidateYear: Int) -> Int {

@@ -46,12 +46,13 @@ struct MovieItem: Identifiable, Codable, Equatable, Hashable {
 
     var displayBackdropUrl: String {
         if !meta.backdropUrl.isEmpty { return meta.backdropUrl }
+        if !meta.posterUrl.isEmpty { return meta.posterUrl }
         if !thumbnailUrl.isEmpty {
             let base = baseMediaUrl.components(separatedBy: "=").first ?? baseMediaUrl
             if base.hasPrefix("http") { return "\(base)=w1280-h720-c" }
             return thumbnailUrl
         }
-        return meta.posterUrl
+        return ""
     }
 
     var formattedDuration: String {
@@ -200,4 +201,27 @@ struct DiscoveredCastDevice: Identifiable, Equatable, Hashable {
     let kind: CastProtocolKind
     let controlURL: URL?
     let modelName: String
+}
+
+enum SubtitleTextSize: String, CaseIterable, Identifiable, Codable {
+    case small = "Small"
+    case medium = "Medium"
+    case large = "Large"
+
+    var id: String { rawValue }
+    var pointSize: Double {
+        switch self {
+        case .small: return 14
+        case .medium: return 17
+        case .large: return 21
+        }
+    }
+}
+
+enum SubtitleBgStyle: String, CaseIterable, Identifiable, Codable {
+    case shadow = "Shadow"
+    case frosted = "Frosted Box"
+    case transparent = "Clear"
+
+    var id: String { rawValue }
 }

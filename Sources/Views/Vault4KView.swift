@@ -79,7 +79,7 @@ struct Vault4KView: View {
                             .padding(.horizontal, 16)
                         }
                     }
-                    .padding(.bottom, 120)
+                    .padding(.bottom, 148)
                 }
             }
             .navigationTitle("4K Vault")

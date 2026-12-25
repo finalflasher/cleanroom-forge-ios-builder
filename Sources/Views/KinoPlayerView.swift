@@ -54,6 +54,7 @@ struct KinoPlayerView: View {
     @State private var showCastSheet = false
     @State private var showToolsSheet = false
     @State private var showSubtitlesSheet = false
+    @State private var showEpisodesSheet = false
     @State private var isScrubbing = false
     @State private var scrubValue: Double = 0
     @State private var zoomScale: CGFloat = 1.0
@@ -63,8 +64,12 @@ struct KinoPlayerView: View {
     @State private var isScreenLocked = false
     @State private var showUnlockPill = false
 
-    // Kino Gesture HUDs (Brightness / Volume / Horizontal Scrub / Double-Tap Seek)
-    private enum ActiveGestureAxis { case none, brightness, volume, horizontalScrub }
+    // Swipe-Down Minimize & Long-Press 2x Speed
+    @State private var dragDownOffset: CGFloat = 0
+    @State private var longPressTask: Task<Void, Never>?
+
+    // Kino Gesture HUDs (Brightness / Volume / Horizontal Scrub / Swipe-Down Minimize)
+    private enum ActiveGestureAxis { case none, brightness, volume, horizontalScrub, minimizeDown }
     @State private var gestureAxis: ActiveGestureAxis = .none
     @State private var gestureStartBrightness: CGFloat = UIScreen.main.brightness
     @State private var gestureStartVolume: Float = AVAudioSession.sharedInstance().outputVolume
@@ -78,6 +83,8 @@ struct KinoPlayerView: View {
     @State private var horizontalDeltaSec: Double = 0
     @State private var doubleTapFeedback: String? = nil
     @State private var doubleTapIsForward: Bool = true
+
+    private let impactHaptic = UIImpactFeedbackGenerator(style: .light)
 
     private var isCastingMode: Bool {
         castManager.activeCastDevice != nil || castManager.isAirPlayActive || playback.isExternalDisplayActive
@@ -103,7 +110,7 @@ struct KinoPlayerView: View {
                             .scaleEffect(zoomScale)
                             .ignoresSafeArea()
 
-                        // Gesture Layer (Brightness Left, Volume Right, Horizontal Scrub, Double-Tap ±10s, Pinch Zoom)
+                        // Gesture Layer (Brightness Left, Volume Right, Swipe-Down Center Minimize, Horizontal Scrub, Double-Tap ±10s, Long-Press 2x, Pinch Zoom)
                         Color.clear
                             .contentShape(Rectangle())
                             .ignoresSafeArea()
@@ -111,6 +118,8 @@ struct KinoPlayerView: View {
                                 DragGesture(minimumDistance: 12)
                                     .onChanged { value in
                                         guard !isScreenLocked else { return }
+                                        longPressTask?.cancel()
+                                        if playback.isTempFastForwarding { playback.endTemp2xSpeed() }
                                         handleDragChanged(value, in: geo.size)
                                     }
                                     .onEnded { value in
@@ -122,6 +131,7 @@ struct KinoPlayerView: View {
                                 MagnificationGesture()
                                     .onChanged { val in
                                         guard !isScreenLocked else { return }
+                                        longPressTask?.cancel()
                                         zoomScale = min(max(lastZoomScale * val, 1.0), 3.0)
                                     }
                                     .onEnded { _ in
@@ -130,11 +140,14 @@ struct KinoPlayerView: View {
                             )
                             .onTapGesture(count: 2) { loc in
                                 guard !isScreenLocked else { return }
+                                longPressTask?.cancel()
                                 let forward = loc.x >= geo.size.width / 2
+                                impactHaptic.impactOccurred()
                                 playback.seek(by: forward ? 10 : -10)
                                 triggerDoubleTapBadge(forward: forward)
                             }
                             .onTapGesture(count: 1) {
+                                longPressTask?.cancel()
                                 if isScreenLocked {
                                     withAnimation(.easeInOut(duration: 0.2)) {
                                         showUnlockPill.toggle()
@@ -156,22 +169,58 @@ struct KinoPlayerView: View {
                                     scheduleHideControls()
                                 }
                             }
+                            .onLongPressGesture(minimumDuration: 0.35, maximumDistance: 25, pressing: { pressing in
+                                guard !isScreenLocked else { return }
+                                if pressing {
+                                    longPressTask?.cancel()
+                                    longPressTask = Task {
+                                        try? await Task.sleep(nanoseconds: 350_000_000)
+                                        if !Task.isCancelled {
+                                            await MainActor.run {
+                                                if gestureAxis == .none && !isScrubbing {
+                                                    impactHaptic.impactOccurred()
+                                                    playback.beginTemp2xSpeed()
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    longPressTask?.cancel()
+                                    if playback.isTempFastForwarding {
+                                        playback.endTemp2xSpeed()
+                                    }
+                                }
+                            }, perform: {})
 
-                        // External SRT Subtitle Overlay
+                        // External SRT Subtitle Overlay (Styled by Subtitle Appearance Controls)
                         if !playback.activeSubtitleText.isEmpty {
                             VStack {
                                 Spacer()
-                                Text(playback.activeSubtitleText)
-                                    .font(.system(size: 16, weight: .semibold, design: .rounded))
-                                    .foregroundStyle(.white)
-                                    .multilineTextAlignment(.center)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 7)
-                                    .background(Color.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                styledSubtitleView(playback.activeSubtitleText)
                                     .padding(.horizontal, 24)
-                                    .padding(.bottom, showControls ? 112 : 34)
+                                    .padding(.bottom, showControls ? 168 : 34)
                             }
                             .allowsHitTesting(false)
+                        }
+
+                        // Long-Press 2x Speed Pill
+                        if playback.isTempFastForwarding {
+                            VStack {
+                                HStack(spacing: 6) {
+                                    Text("2x")
+                                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                                    Image(systemName: "forward.fill")
+                                        .font(.system(size: 11, weight: .bold))
+                                }
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 7)
+                                .frostedCapsule(strokeOpacity: 0.16)
+                                .padding(.top, 56)
+                                Spacer()
+                            }
+                            .allowsHitTesting(false)
+                            .transition(.opacity.combined(with: .scale(scale: 0.92)))
                         }
 
                         // Brightness / Volume / Scrub Gesture HUD
@@ -201,6 +250,7 @@ struct KinoPlayerView: View {
                                 HStack {
                                     Spacer()
                                     Button {
+                                        impactHaptic.impactOccurred()
                                         playback.skipIntro()
                                     } label: {
                                         Label("Skip Intro", systemImage: "forward.end.fill")
@@ -212,7 +262,7 @@ struct KinoPlayerView: View {
                                             .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
                                     }
                                     .padding(.trailing, 20)
-                                    .padding(.bottom, showControls ? 118 : 36)
+                                    .padding(.bottom, showControls ? 166 : 36)
                                 }
                             }
                             .transition(.move(edge: .trailing).combined(with: .opacity))
@@ -246,6 +296,7 @@ struct KinoPlayerView: View {
                                             .lineLimit(1)
 
                                         Button {
+                                            impactHaptic.impactOccurred()
                                             playback.playNextEpisodeNow()
                                         } label: {
                                             Label("Play Now", systemImage: "play.fill")
@@ -261,13 +312,13 @@ struct KinoPlayerView: View {
                                     .frostedSurface(cornerRadius: 18, strokeOpacity: 0.14)
                                     .shadow(color: .black.opacity(0.55), radius: 18, y: 6)
                                     .padding(.trailing, 20)
-                                    .padding(.bottom, showControls ? 118 : 36)
+                                    .padding(.bottom, showControls ? 166 : 36)
                                 }
                             }
                             .transition(.move(edge: .trailing).combined(with: .opacity))
                         }
 
-                        // Floating Status Toast (DASH switch, Audio Delay, Sleep Timer, etc.)
+                        // Floating Status Toast
                         if let toast = playback.statusToast {
                             VStack {
                                 Text(toast)
@@ -288,6 +339,7 @@ struct KinoPlayerView: View {
                             VStack {
                                 Spacer()
                                 Button {
+                                    impactHaptic.impactOccurred()
                                     withAnimation(.easeInOut(duration: 0.2)) {
                                         isScreenLocked = false
                                         showUnlockPill = false
@@ -312,6 +364,8 @@ struct KinoPlayerView: View {
                                 .transition(.opacity)
                         }
                     }
+                    .offset(y: dragDownOffset)
+                    .scaleEffect(max(0.86, 1.0 - (dragDownOffset / 1100.0)))
                 }
             }
         }
@@ -330,14 +384,47 @@ struct KinoPlayerView: View {
             PlayerSubtitlesSheetView()
                 .fontDesign(.rounded)
         }
+        .sheet(isPresented: $showEpisodesSheet) {
+            if let series = playback.currentSeriesGroup {
+                PlayerEpisodesSheetView(series: series)
+                    .fontDesign(.rounded)
+            }
+        }
         .onAppear {
             currentBrightness = UIScreen.main.brightness
             currentVolume = AVAudioSession.sharedInstance().outputVolume
             scheduleHideControls()
         }
+        .onDisappear {
+            longPressTask?.cancel()
+            playback.endTemp2xSpeed()
+        }
     }
 
-    // MARK: - Gesture Handlers (Brightness Left / Volume Right / Horizontal Scrub)
+    @ViewBuilder
+    private func styledSubtitleView(_ text: String) -> some View {
+        let base = Text(text)
+            .font(.system(size: settings.subtitleTextSize.pointSize, weight: .semibold, design: .rounded))
+            .foregroundStyle(.white)
+            .multilineTextAlignment(.center)
+
+        switch settings.subtitleBgStyle {
+        case .shadow:
+            base
+                .shadow(color: .black.opacity(0.95), radius: 3, x: 0, y: 1.5)
+                .shadow(color: .black.opacity(0.85), radius: 6, x: 0, y: 2)
+        case .frostedBox:
+            base
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .frostedSurface(cornerRadius: 10, strokeOpacity: 0.12)
+        case .clear:
+            base
+                .shadow(color: .black.opacity(0.65), radius: 2, x: 0, y: 1)
+        }
+    }
+
+    // MARK: - Gesture Handlers (Brightness Left / Volume Right / Center Swipe-Down Minimize / Horizontal Scrub)
 
     private func handleDragChanged(_ value: DragGesture.Value, in size: CGSize) {
         let dx = value.translation.width
@@ -350,17 +437,24 @@ struct KinoPlayerView: View {
                 horizontalPreviewTime = playback.currentTime
                 horizontalDeltaSec = 0
             } else {
-                let isLeftHalf = value.startLocation.x < size.width / 2
-                if isLeftHalf {
+                let xRatio = value.startLocation.x / max(size.width, 1)
+                if xRatio < 0.30 {
                     gestureAxis = .brightness
                     gestureStartBrightness = UIScreen.main.brightness
+                } else if xRatio > 0.70 {
+                    gestureAxis = .volume
+                    gestureStartVolume = AVAudioSession.sharedInstance().outputVolume
+                } else if dy > 0 {
+                    gestureAxis = .minimizeDown
                 } else {
                     gestureAxis = .volume
                     gestureStartVolume = AVAudioSession.sharedInstance().outputVolume
                 }
             }
             hudHideTask?.cancel()
-            hudVisibleType = gestureAxis
+            if gestureAxis != .minimizeDown {
+                hudVisibleType = gestureAxis
+            }
         }
 
         switch gestureAxis {
@@ -383,6 +477,9 @@ struct KinoPlayerView: View {
             horizontalDeltaSec = deltaSec
             horizontalPreviewTime = min(max(gestureStartTime + deltaSec, 0), maxDur)
 
+        case .minimizeDown:
+            dragDownOffset = max(0, dy)
+
         case .none:
             break
         }
@@ -391,6 +488,16 @@ struct KinoPlayerView: View {
     private func handleDragEnded(_ value: DragGesture.Value) {
         if gestureAxis == .horizontalScrub {
             playback.seek(to: horizontalPreviewTime)
+        } else if gestureAxis == .minimizeDown {
+            if dragDownOffset > 95 || value.predictedEndTranslation.height > 180 {
+                impactHaptic.impactOccurred()
+                dragDownOffset = 0
+                playback.minimizeToMiniPlayer()
+            } else {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                    dragDownOffset = 0
+                }
+            }
         }
         gestureAxis = .none
         hudHideTask?.cancel()
@@ -466,7 +573,7 @@ struct KinoPlayerView: View {
             .allowsHitTesting(false)
             .transition(.opacity)
 
-        case .none:
+        case .none, .minimizeDown:
             EmptyView()
         }
     }
@@ -495,16 +602,16 @@ struct KinoPlayerView: View {
         .frostedSurface(cornerRadius: 20, strokeOpacity: 0.14)
     }
 
-    // MARK: - Local Cinema Overlay Controls (Matte Frosted Glass)
+    // MARK: - Clean Apple TV+ Cinema Overlay Controls (Matte Frosted Glass)
 
     private var localOverlayControls: some View {
         ZStack {
             LinearGradient(
                 stops: [
-                    .init(color: .black.opacity(0.62), location: 0.0),
+                    .init(color: .black.opacity(0.68), location: 0.0),
                     .init(color: .clear, location: 0.28),
-                    .init(color: .clear, location: 0.72),
-                    .init(color: .black.opacity(0.78), location: 1.0)
+                    .init(color: .clear, location: 0.68),
+                    .init(color: .black.opacity(0.82), location: 1.0)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -512,148 +619,157 @@ struct KinoPlayerView: View {
             .ignoresSafeArea()
             .allowsHitTesting(false)
 
-            VStack {
-                // Top Bar
-                HStack(spacing: 8) {
-                    Button {
-                        playback.closePlayer()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
-                            .frostedCircle(strokeOpacity: 0.12)
-                    }
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(playback.currentMovie?.title ?? "Playing")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                        HStack(spacing: 6) {
-                            if let q = playback.currentStream?.qualityLabel {
-                                Text(q)
-                            }
-                            if playback.audioDelayMs != 0 {
-                                Text("· \(playback.audioDelayMs > 0 ? "+" : "")\(playback.audioDelayMs)ms")
-                                    .foregroundStyle(.cyan)
-                            }
-                            if playback.nightModeEnabled {
-                                Text("· Night")
-                                    .foregroundStyle(.orange)
-                            }
-                            if playback.sleepTimerOption != .off {
-                                Text("· Sleep")
-                                    .foregroundStyle(.purple)
-                            }
+            VStack(spacing: 0) {
+                // Clean, Uncluttered Top Bar: Minimize + Full Readable Movie Title + 2 Right Buttons (Cast + More)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 12) {
+                        Button {
+                            impactHaptic.impactOccurred()
+                            playback.minimizeToMiniPlayer()
+                        } label: {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 38, height: 38)
+                                .frostedCircle(strokeOpacity: 0.13)
                         }
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.68))
-                    }
 
-                    Spacer()
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(playback.currentMovie?.title ?? "Playing")
+                                .font(.system(size: 16.5, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
 
-                    Button {
-                        showSubtitlesSheet = true
-                    } label: {
-                        Image(systemName: playback.activeSubtitleLabel == "Off" ? "captions.bubble" : "captions.bubble.fill")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(playback.activeSubtitleLabel == "Off" ? .white : .cyan)
-                            .frame(width: 36, height: 36)
-                            .frostedCircle(strokeOpacity: 0.12)
-                    }
-
-                    Button {
-                        showToolsSheet = true
-                    } label: {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
-                            .frostedCircle(strokeOpacity: 0.12)
-                    }
-
-                    AirPlayPickerView(tintColor: .white, activeTintColor: .systemBlue)
-                        .frame(width: 36, height: 36)
-                        .frostedCircle(strokeOpacity: 0.12)
-
-                    Button {
-                        showCastSheet = true
-                    } label: {
-                        Image(systemName: "tv.badge.wifi")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
-                            .frostedCircle(strokeOpacity: 0.12)
-                    }
-
-                    Button {
-                        playback.startPiP()
-                    } label: {
-                        Image(systemName: "pip.enter")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(playback.isPiPPossible ? .white : .white.opacity(0.45))
-                            .frame(width: 36, height: 36)
-                            .frostedCircle(strokeOpacity: 0.12)
-                    }
-                    .disabled(!playback.isPiPPossible)
-
-                    Menu {
-                        Section("Video Fit") {
-                            ForEach(VideoAspectMode.allCases) { mode in
-                                Button {
-                                    playback.aspectMode = mode
-                                    playback.updateLayerGravity()
-                                    zoomScale = 1.0
-                                    lastZoomScale = 1.0
-                                } label: {
-                                    Label(mode.rawValue, systemImage: playback.aspectMode == mode ? "checkmark" : "")
+                            HStack(spacing: 6) {
+                                if let q = playback.currentStream?.qualityLabel {
+                                    Text(q)
+                                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(.white.opacity(0.82))
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(Color.white.opacity(0.12), in: Capsule())
+                                }
+                                if let hdr = playback.hdrBadgeText {
+                                    Text(hdr)
+                                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                                        .foregroundStyle(Color(red: 1.0, green: 0.82, blue: 0.35))
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(Color.orange.opacity(0.22), in: Capsule())
+                                        .overlay(Capsule().strokeBorder(Color.orange.opacity(0.38), lineWidth: 0.5))
+                                }
+                                if playback.audioDelayMs != 0 {
+                                    Text("\(playback.audioDelayMs > 0 ? "+" : "")\(playback.audioDelayMs)ms")
+                                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(.cyan)
+                                }
+                                if playback.nightModeEnabled {
+                                    Image(systemName: "moon.stars.fill")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.orange)
+                                }
+                                if playback.sleepTimerOption != .off {
+                                    Image(systemName: "timer")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.purple)
                                 }
                             }
+                            .lineLimit(1)
                         }
-                        Section("Quality") {
-                            ForEach(StreamQualityPreference.allCases) { q in
-                                Button(q.rawValue) {
-                                    if let m = playback.currentMovie {
-                                        playback.play(movie: m, qualityOverride: q, forceStartPosition: playback.currentTime)
+
+                        Spacer(minLength: 8)
+
+                        // Cast Button (Chromecast / DLNA / AirPlay)
+                        Button {
+                            showCastSheet = true
+                        } label: {
+                            Image(systemName: "tv.badge.wifi")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 38, height: 38)
+                                .frostedCircle(strokeOpacity: 0.13)
+                        }
+
+                        // More Menu
+                        Menu {
+                            Section("Video Fit") {
+                                ForEach(VideoAspectMode.allCases) { mode in
+                                    Button {
+                                        playback.aspectMode = mode
+                                        playback.updateLayerGravity()
+                                        zoomScale = 1.0
+                                        lastZoomScale = 1.0
+                                    } label: {
+                                        Label(mode.rawValue, systemImage: playback.aspectMode == mode ? "checkmark" : "")
                                     }
                                 }
                             }
-                        }
-                        Section("Speed") {
-                            ForEach([Float(0.75), 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
+                            Section("Quality") {
+                                ForEach(StreamQualityPreference.allCases) { q in
+                                    Button(q.rawValue) {
+                                        if let m = playback.currentMovie {
+                                            playback.play(movie: m, qualityOverride: q, forceStartPosition: playback.currentTime)
+                                        }
+                                    }
+                                }
+                            }
+                            Section("Playback Speed") {
+                                ForEach([Float(0.75), 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
+                                    Button {
+                                        playback.setRate(rate)
+                                    } label: {
+                                        Label("\(String(format: "%.2gx", rate))", systemImage: playback.playbackRate == rate ? "checkmark" : "")
+                                    }
+                                }
+                            }
+                            Section("Tools") {
                                 Button {
-                                    playback.setRate(rate)
+                                    settings.showStreamInfo.toggle()
+                                    if settings.showStreamInfo { playback.refreshStreamInfoText() }
                                 } label: {
-                                    Label("\(String(format: "%.2gx", rate))", systemImage: playback.playbackRate == rate ? "checkmark" : "")
+                                    Label(
+                                        settings.showStreamInfo ? "Hide Stream Info" : "Show Stream Info",
+                                        systemImage: settings.showStreamInfo ? "chart.bar.fill" : "chart.bar"
+                                    )
                                 }
-                            }
-                        }
-                        Section("Actions") {
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.2)) {
-                                    isScreenLocked = true
-                                    showControls = false
-                                    showUnlockPill = false
+                                if let m = playback.currentMovie {
+                                    Button {
+                                        settings.addBookmark(mediaKey: m.mediaKey, positionSec: playback.currentTime)
+                                        playback.showToast("Bookmarked at \(MovieTitleFormatter.formatTimeSeconds(playback.currentTime))")
+                                    } label: {
+                                        Label("Bookmark Scene", systemImage: "bookmark.fill")
+                                    }
                                 }
-                            } label: {
-                                Label("Lock Screen", systemImage: "lock.fill")
-                            }
-                            if let m = playback.currentMovie {
-                                Button {
-                                    settings.addBookmark(mediaKey: m.mediaKey, positionSec: playback.currentTime)
-                                    playback.showToast("Bookmarked at \(MovieTitleFormatter.formatTimeSeconds(playback.currentTime))")
+                                Button(role: .destructive) {
+                                    playback.closePlayer()
                                 } label: {
-                                    Label("Bookmark Scene", systemImage: "bookmark.fill")
+                                    Label("Stop & Close Player", systemImage: "xmark.circle")
                                 }
                             }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 38, height: 38)
+                                .frostedCircle(strokeOpacity: 0.13)
                         }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
-                            .frostedCircle(strokeOpacity: 0.12)
+                    }
+
+                    // Live Stream Info / Buffer Health Pill (when enabled)
+                    if settings.showStreamInfo && !playback.streamInfoText.isEmpty {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(playback.isBuffering ? Color.orange : Color.green)
+                                .frame(width: 6, height: 6)
+                            Text(playback.streamInfoText)
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.86))
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5)
+                        .frostedCapsule(strokeOpacity: 0.12)
+                        .padding(.leading, 50)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -661,6 +777,7 @@ struct KinoPlayerView: View {
 
                 Spacer()
 
+                // Center Transport Controls
                 if playback.isResolving {
                     VStack(spacing: 12) {
                         ProgressView()
@@ -695,8 +812,9 @@ struct KinoPlayerView: View {
                     .frostedSurface(cornerRadius: 20, strokeOpacity: 0.10)
                     .padding(.horizontal, 28)
                 } else {
-                    HStack(spacing: 40) {
+                    HStack(spacing: 42) {
                         Button {
+                            impactHaptic.impactOccurred()
                             playback.seek(by: -10)
                             scheduleHideControls()
                         } label: {
@@ -708,6 +826,7 @@ struct KinoPlayerView: View {
                         }
 
                         Button {
+                            impactHaptic.impactOccurred()
                             playback.togglePlayPause()
                             scheduleHideControls()
                         } label: {
@@ -721,10 +840,11 @@ struct KinoPlayerView: View {
                                 }
                             }
                             .frame(width: 72, height: 72)
-                            .frostedCircle(strokeOpacity: 0.14)
+                            .frostedCircle(strokeOpacity: 0.15)
                         }
 
                         Button {
+                            impactHaptic.impactOccurred()
                             playback.seek(by: 10)
                             scheduleHideControls()
                         } label: {
@@ -739,11 +859,87 @@ struct KinoPlayerView: View {
 
                 Spacer()
 
-                scrubberBar
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 22)
+                // Bottom Sleek Scrubber + Evenly Spaced Matte Frosted Action Bar
+                VStack(spacing: 14) {
+                    scrubberBar
+                        .padding(.horizontal, 20)
+
+                    bottomActionDock
+                        .padding(.horizontal, 18)
+                }
+                .padding(.bottom, 16)
             }
         }
+    }
+
+    private var bottomActionDock: some View {
+        HStack(spacing: 0) {
+            dockButton(
+                icon: playback.activeSubtitleLabel == "Off" ? "captions.bubble" : "captions.bubble.fill",
+                label: "Subtitles",
+                tint: playback.activeSubtitleLabel == "Off" ? .white : .cyan
+            ) {
+                showSubtitlesSheet = true
+            }
+
+            dockButton(
+                icon: "waveform",
+                label: "Audio",
+                tint: (playback.audioDelayMs != 0 || playback.nightModeEnabled) ? .cyan : .white
+            ) {
+                showToolsSheet = true
+            }
+
+            if playback.currentSeriesGroup != nil {
+                dockButton(icon: "list.bullet.rectangle", label: "Episodes", tint: .white) {
+                    showEpisodesSheet = true
+                }
+            }
+
+            dockButton(
+                icon: "pip.enter",
+                label: "PiP",
+                tint: playback.isPiPPossible ? .white : .white.opacity(0.4)
+            ) {
+                playback.startPiP()
+            }
+            .disabled(!playback.isPiPPossible)
+
+            dockButton(icon: "lock.fill", label: "Lock", tint: .white) {
+                impactHaptic.impactOccurred()
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    isScreenLocked = true
+                    showControls = false
+                    showUnlockPill = false
+                }
+            }
+
+            dockButton(icon: "rotate.right", label: "Rotate", tint: .white) {
+                impactHaptic.impactOccurred()
+                KinoOrientationHelper.togglePlayerOrientation()
+                scheduleHideControls()
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
+        .frostedCapsule(strokeOpacity: 0.12)
+    }
+
+    private func dockButton(icon: String, label: String, tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                Text(label)
+                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(tint)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Cast Remote Mode UI (Matte Frosted Glass)
@@ -760,7 +956,8 @@ struct KinoPlayerView: View {
             VStack(spacing: 22) {
                 HStack {
                     Button {
-                        playback.closePlayer()
+                        impactHaptic.impactOccurred()
+                        playback.minimizeToMiniPlayer()
                     } label: {
                         Image(systemName: "chevron.down")
                             .font(.system(size: 15, weight: .bold))
@@ -798,7 +995,7 @@ struct KinoPlayerView: View {
                 Spacer()
 
                 if let movie = playback.currentMovie {
-                    KinoCachedImage(urlString: movie.displayPosterUrl)
+                    KinoCachedImage(urlString: movie.displayPosterUrl, fallbackUrlString: movie.thumbnailUrl)
                         .frame(width: 186, height: 274)
                         .clipped()
                         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -830,7 +1027,10 @@ struct KinoPlayerView: View {
                     .padding(.horizontal, 24)
 
                 HStack(spacing: 40) {
-                    Button { playback.seek(by: -10) } label: {
+                    Button {
+                        impactHaptic.impactOccurred()
+                        playback.seek(by: -10)
+                    } label: {
                         Image(systemName: "gobackward.10")
                             .font(.system(size: 25, weight: .semibold))
                             .foregroundStyle(.white)
@@ -838,7 +1038,10 @@ struct KinoPlayerView: View {
                             .frostedCircle(strokeOpacity: 0.12)
                     }
 
-                    Button { playback.togglePlayPause() } label: {
+                    Button {
+                        impactHaptic.impactOccurred()
+                        playback.togglePlayPause()
+                    } label: {
                         Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 30, weight: .bold))
                             .foregroundStyle(.black)
@@ -846,7 +1049,10 @@ struct KinoPlayerView: View {
                             .background(.white, in: Circle())
                     }
 
-                    Button { playback.seek(by: 10) } label: {
+                    Button {
+                        impactHaptic.impactOccurred()
+                        playback.seek(by: 10)
+                    } label: {
                         Image(systemName: "goforward.10")
                             .font(.system(size: 25, weight: .semibold))
                             .foregroundStyle(.white)
@@ -889,39 +1095,66 @@ struct KinoPlayerView: View {
         }
     }
 
+    // MARK: - Sleek Custom Thin Frosted Scrubber (Apple TV+ Style)
+
     private var scrubberBar: some View {
-        VStack(spacing: 6) {
-            let maxDur = max(playback.duration, 1)
-            Slider(
-                value: Binding(
-                    get: { isScrubbing ? scrubValue : min(playback.currentTime, maxDur) },
-                    set: { newVal in
-                        isScrubbing = true
-                        scrubValue = newVal
-                    }
-                ),
-                in: 0...maxDur,
-                onEditingChanged: { editing in
-                    if !editing {
-                        playback.seek(to: scrubValue)
-                        isScrubbing = false
-                        scheduleHideControls()
+        let maxDur = max(playback.duration, 1)
+        let displayedTime = isScrubbing ? scrubValue : min(playback.currentTime, maxDur)
+        let fraction = CGFloat(min(max(displayedTime / maxDur, 0), 1))
+
+        return VStack(spacing: 8) {
+            GeometryReader { geo in
+                let barHeight: CGFloat = isScrubbing ? 7 : 4.5
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.white.opacity(0.24))
+                        .frame(height: barHeight)
+
+                    Capsule()
+                        .fill(Color.white)
+                        .frame(width: max(barHeight, geo.size.width * fraction), height: barHeight)
+
+                    if isScrubbing {
+                        Circle()
+                            .fill(.white)
+                            .frame(width: 14, height: 14)
+                            .shadow(color: .black.opacity(0.45), radius: 4, y: 1)
+                            .offset(x: max(0, min(geo.size.width - 14, geo.size.width * fraction - 7)))
                     }
                 }
-            )
-            .tint(.white)
+                .frame(maxHeight: .infinity, alignment: .center)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            let ratio = min(max(value.location.x / max(geo.size.width, 1), 0), 1)
+                            isScrubbing = true
+                            scrubValue = Double(ratio) * maxDur
+                            hideControlsTask?.cancel()
+                        }
+                        .onEnded { value in
+                            let ratio = min(max(value.location.x / max(geo.size.width, 1), 0), 1)
+                            let target = Double(ratio) * maxDur
+                            playback.seek(to: target)
+                            isScrubbing = false
+                            scheduleHideControls()
+                        }
+                )
+            }
+            .frame(height: 24)
+            .animation(.easeOut(duration: 0.15), value: isScrubbing)
 
             HStack {
-                Text(MovieTitleFormatter.formatTimeSeconds(isScrubbing ? scrubValue : playback.currentTime))
+                Text(MovieTitleFormatter.formatTimeSeconds(displayedTime))
                 Spacer()
                 if !playback.estimatedEndTimeText.isEmpty {
                     Text(playback.estimatedEndTimeText)
-                        .foregroundStyle(.white.opacity(0.88))
+                        .foregroundStyle(.white.opacity(0.86))
                 }
                 Spacer()
-                Text("-\(MovieTitleFormatter.formatTimeSeconds(max(0, maxDur - (isScrubbing ? scrubValue : playback.currentTime))))")
+                Text("-\(MovieTitleFormatter.formatTimeSeconds(max(0, maxDur - displayedTime)))")
             }
-            .font(.caption.monospacedDigit().weight(.medium))
+            .font(.system(size: 11.5, weight: .medium, design: .rounded).monospacedDigit())
             .foregroundStyle(.white.opacity(0.75))
         }
     }
@@ -941,7 +1174,138 @@ struct KinoPlayerView: View {
     }
 }
 
-// MARK: - Player Audio, Sleep Timer & Bookmarks Frosted Sheet
+// MARK: - In-Player Quick Episode Drawer (Web Series)
+
+struct PlayerEpisodesSheetView: View {
+    let series: SeriesGroup
+    @ObservedObject var playback = PlaybackEngine.shared
+    @ObservedObject var settings = KinoSettings.shared
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var selectedSeason: Int = 1
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                KinoAmbientBackdrop(accent: Color(red: 0.14, green: 0.18, blue: 0.28))
+
+                VStack(spacing: 14) {
+                    if series.seasonNumbers.count > 1 {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(series.seasonNumbers, id: \.self) { season in
+                                    let active = selectedSeason == season
+                                    Button {
+                                        selectedSeason = season
+                                    } label: {
+                                        Text("Season \(season)")
+                                            .font(.caption.weight(.bold))
+                                            .foregroundStyle(active ? .black : .white)
+                                            .padding(.horizontal, 14)
+                                            .padding(.vertical, 8)
+                                            .background(active ? Color.white : Color.white.opacity(0.11), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                        }
+                        .padding(.top, 6)
+                    }
+
+                    ScrollView(.vertical, showsIndicators: false) {
+                        LazyVStack(spacing: 10) {
+                            let eps = series.seasons[selectedSeason] ?? series.allEpisodesSorted
+                            ForEach(eps) { ep in
+                                let isCurrent = playback.currentMovie?.mediaKey == ep.mediaKey
+                                let se = SeriesGrouper.effectiveSeasonEpisode(for: ep)
+                                Button {
+                                    playback.play(movie: ep)
+                                    dismiss()
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        KinoCachedImage(
+                                            urlString: ep.displayBackdropUrl,
+                                            fallbackUrlString: ep.thumbnailUrl
+                                        )
+                                        .frame(width: 104, height: 60)
+                                        .clipped()
+                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                .strokeBorder(isCurrent ? Color.cyan : Color.white.opacity(0.12), lineWidth: isCurrent ? 1.5 : 0.5)
+                                        )
+
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            HStack(spacing: 6) {
+                                                Text(String(format: "E%02d", max(1, se.episode)))
+                                                    .font(.caption2.weight(.bold))
+                                                    .foregroundStyle(isCurrent ? .cyan : .white.opacity(0.6))
+                                                if isCurrent {
+                                                    Text("NOW PLAYING")
+                                                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                                        .foregroundStyle(.cyan)
+                                                }
+                                            }
+                                            Text(ep.title)
+                                                .font(.subheadline.weight(.semibold))
+                                                .foregroundStyle(.white)
+                                                .lineLimit(1)
+                                            if !ep.formattedDuration.isEmpty {
+                                                Text(ep.formattedDuration)
+                                                    .font(.caption2)
+                                                    .foregroundStyle(.white.opacity(0.55))
+                                            }
+                                        }
+
+                                        Spacer()
+
+                                        if settings.isWatched(ep.mediaKey) {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .foregroundStyle(.green)
+                                        } else {
+                                            Image(systemName: isCurrent ? "waveform" : "play.circle.fill")
+                                                .font(.title3)
+                                                .foregroundStyle(isCurrent ? .cyan : .white.opacity(0.75))
+                                        }
+                                    }
+                                    .padding(10)
+                                    .frostedSurface(cornerRadius: 15, strokeOpacity: isCurrent ? 0.22 : 0.09)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 24)
+                    }
+                }
+            }
+            .navigationTitle(series.seriesName)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                        .fontWeight(.semibold)
+                }
+            }
+            .onAppear {
+                if let current = playback.currentMovie {
+                    let se = SeriesGrouper.effectiveSeasonEpisode(for: current)
+                    if se.season > 0 && series.seasons[se.season] != nil {
+                        selectedSeason = se.season
+                    } else if let first = series.seasonNumbers.first {
+                        selectedSeason = first
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .preferredColorScheme(.dark)
+    }
+}
+
+// MARK: - Player Audio Tracks, Audio Delay, Sleep Timer & Bookmarks Frosted Sheet
 
 struct PlayerToolsSheetView: View {
     @ObservedObject var playback = PlaybackEngine.shared
@@ -955,6 +1319,46 @@ struct PlayerToolsSheetView: View {
 
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 18) {
+                        // Dual-Audio Track Switcher (Hindi / English / Multi-Audio)
+                        if !playback.audioTrackNames.isEmpty {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Label("Audio Language", systemImage: "globe")
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(.white)
+
+                                VStack(spacing: 0) {
+                                    ForEach(Array(playback.audioTrackNames.enumerated()), id: \.offset) { idx, name in
+                                        Button {
+                                            playback.selectAudioTrack(index: idx)
+                                        } label: {
+                                            HStack {
+                                                Text(name)
+                                                    .font(.subheadline.weight(.medium))
+                                                    .foregroundStyle(.white)
+                                                Spacer()
+                                                if playback.selectedAudioTrackIndex == idx {
+                                                    Image(systemName: "checkmark")
+                                                        .font(.caption.bold())
+                                                        .foregroundStyle(.cyan)
+                                                }
+                                            }
+                                            .padding(.vertical, 10)
+                                            .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+
+                                        if idx < playback.audioTrackNames.count - 1 {
+                                            Rectangle()
+                                                .fill(Color.white.opacity(0.08))
+                                                .frame(height: 0.5)
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(16)
+                            .frostedSurface(cornerRadius: 18, strokeOpacity: 0.10)
+                        }
+
                         // Audio Delay (±50ms)
                         VStack(alignment: .leading, spacing: 12) {
                             HStack {
@@ -1125,7 +1529,7 @@ struct PlayerToolsSheetView: View {
     }
 }
 
-// MARK: - Subtitles Picker Sheet (Embedded + OpenSubtitles)
+// MARK: - Subtitles Picker Sheet (Embedded + OpenSubtitles + Appearance Controls)
 
 struct PlayerSubtitlesSheetView: View {
     @ObservedObject var playback = PlaybackEngine.shared
@@ -1143,6 +1547,57 @@ struct PlayerSubtitlesSheetView: View {
 
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 16) {
+                        // Subtitle Appearance Controls
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("APPEARANCE")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.white.opacity(0.45))
+
+                            HStack(spacing: 8) {
+                                Text("Size")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.white.opacity(0.75))
+                                Spacer()
+                                ForEach(SubtitleTextSize.allCases) { sz in
+                                    let active = settings.subtitleTextSize == sz
+                                    Button {
+                                        settings.subtitleTextSize = sz
+                                    } label: {
+                                        Text(sz.rawValue)
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(active ? .black : .white)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 6)
+                                            .background(active ? Color.white : Color.white.opacity(0.10), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+
+                            HStack(spacing: 8) {
+                                Text("Style")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.white.opacity(0.75))
+                                Spacer()
+                                ForEach(SubtitleBgStyle.allCases) { style in
+                                    let active = settings.subtitleBgStyle == style
+                                    Button {
+                                        settings.subtitleBgStyle = style
+                                    } label: {
+                                        Text(style.rawValue)
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(active ? .black : .white)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 6)
+                                            .background(active ? Color.white : Color.white.opacity(0.10), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                        .padding(14)
+                        .frostedSurface(cornerRadius: 16, strokeOpacity: 0.10)
+
                         Button {
                             playback.disableSubtitles()
                             dismiss()

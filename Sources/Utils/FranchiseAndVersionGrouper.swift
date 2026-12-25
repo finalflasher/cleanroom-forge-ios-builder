@@ -6,7 +6,9 @@ struct FranchiseGroup: Identifiable, Hashable {
     let movies: [MovieItem]
 
     var representative: MovieItem {
-        movies.first(where: { !$0.meta.posterUrl.isEmpty }) ?? movies[0]
+        movies.first(where: { !$0.meta.backdropUrl.isEmpty })
+            ?? movies.first(where: { !$0.meta.posterUrl.isEmpty })
+            ?? movies[0]
     }
 }
 

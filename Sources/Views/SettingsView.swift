@@ -153,7 +153,7 @@ struct SettingsView: View {
                                     Text("Auto Picture-in-Picture")
                                         .font(.subheadline.weight(.medium))
                                         .foregroundStyle(.white)
-                                    Text("Starts floating PiP automatically when minimized")
+                                    Text("Starts PiP on home swipe & auto-restores on return")
                                         .font(.caption)
                                         .foregroundStyle(.white.opacity(0.55))
                                 }
@@ -174,7 +174,7 @@ struct SettingsView: View {
                                     Text("Restrict 18+ Content")
                                         .font(.subheadline.weight(.medium))
                                         .foregroundStyle(.white)
-                                    Text(settings.kidsPin.isEmpty ? "Hides adult titles across Home, Library & Search" : "Protected by 4-digit PIN lock")
+                                    Text(settings.kidsPin.isEmpty ? "Hides adult titles across Home, 4K Vault & Search" : "Protected by 4-digit PIN lock")
                                         .font(.caption)
                                         .foregroundStyle(.white.opacity(0.55))
                                 }
@@ -261,7 +261,7 @@ struct SettingsView: View {
                                 TextField("https://photos.google.com/share/...", text: $settings.mainAlbumUrl)
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
-                                    .font(.footnote.monospaced())
+                                    .font(.footnote)
                                     .foregroundStyle(.white.opacity(0.9))
                                     .padding(10)
                                     .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -277,7 +277,7 @@ struct SettingsView: View {
                                 TextField("https://photos.google.com/share/...", text: $settings.vault4KAlbumUrl)
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
-                                    .font(.footnote.monospaced())
+                                    .font(.footnote)
                                     .foregroundStyle(.white.opacity(0.9))
                                     .padding(10)
                                     .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -319,7 +319,7 @@ struct SettingsView: View {
                             frostedDivider
 
                             VStack(alignment: .leading, spacing: 6) {
-                                Text("TMDB API Key (Optional — Multi-source posters active)")
+                                Text("TMDB API Key (Optional — Cinemeta + IMDb active)")
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(.white.opacity(0.62))
                                 TextField("TMDB v3 API key", text: $settings.tmdbApiKey)
@@ -379,6 +379,21 @@ struct SettingsView: View {
 
                             frostedDivider
 
+                            HStack(spacing: 12) {
+                                settingsIcon("checkmark.circle.fill", color: .green)
+                                Text("Watched History")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.white)
+                                Spacer()
+                                Text("\(repo.watchedCount) completed")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.white.opacity(0.55))
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+
+                            frostedDivider
+
                             Button {
                                 Task { await repo.refreshAll(force: true) }
                             } label: {
@@ -416,7 +431,7 @@ struct SettingsView: View {
                         // Version Footer
                         HStack {
                             Spacer()
-                            Text("Kino · v1.3.0 (Build 4)")
+                            Text("Kino · v1.4.0 (Build 5)")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.white.opacity(0.36))
                             Spacer()
@@ -425,7 +440,7 @@ struct SettingsView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
-                    .padding(.bottom, 120)
+                    .padding(.bottom, 148)
                 }
             }
             .navigationTitle("Settings")
