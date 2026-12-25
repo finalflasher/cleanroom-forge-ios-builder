@@ -47,6 +47,7 @@ struct HomeView: View {
     @State private var isSearchMode = false
     @State private var hasTypedInSearch = false
     @State private var refreshToastMessage: String? = nil
+    @State private var isPullRefreshing = false
     @FocusState private var isSearchFocused: Bool
 
     private func exitSearchMode() {
@@ -158,7 +159,7 @@ struct HomeView: View {
 
                 ScrollViewReader { scrollProxy in
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: searchActive ? 14 : 22) {
+                    VStack(alignment: .leading, spacing: searchActive ? 14 : 18) {
                         if repo.groupedMainCatalog.isEmpty {
                             emptyOrLoadingView
                         } else {
@@ -288,9 +289,14 @@ struct HomeView: View {
             .scrollDismissesKeyboard(.interactively)
             .refreshable {
                 impactHaptic.impactOccurred()
+                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                    isPullRefreshing = true
+                    refreshToastMessage = nil
+                }
                 let totalCount = await repo.pullToRefreshDatabase()
                 impactHaptic.impactOccurred()
                 withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                    isPullRefreshing = false
                     refreshToastMessage = "Library refreshed · \(totalCount) titles"
                 }
                 Task {
@@ -303,23 +309,50 @@ struct HomeView: View {
                 }
             }
             .overlay(alignment: .top) {
-                if let msg = refreshToastMessage {
-                    HStack(spacing: 7) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 13, weight: .semibold))
+                Group {
+                    if isPullRefreshing {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .tint(.white)
+                                .scaleEffect(0.82)
+                            Text("Refreshing library…")
+                                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .frostedCapsule(strokeOpacity: 0.18)
+                        .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                    } else if let msg = refreshToastMessage {
+                        HStack(spacing: 7) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.white)
+                            Text(msg)
+                                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .frostedCapsule(strokeOpacity: 0.18)
+                        .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                    } else if !searchActive && pullDownOffset > 14 {
+                        let progress = min(max((pullDownOffset - 14) / 70.0, 0), 1)
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 15, weight: .bold))
                             .foregroundStyle(.white)
-                        Text(msg)
-                            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.white)
+                            .rotationEffect(.degrees(Double(pullDownOffset - 14) * 3.4))
+                            .frame(width: 36, height: 36)
+                            .frostedCircle(strokeOpacity: 0.18)
+                            .shadow(color: .black.opacity(0.42), radius: 10, y: 4)
+                            .scaleEffect(0.65 + 0.35 * progress)
+                            .opacity(Double(progress))
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .frostedCapsule(strokeOpacity: 0.18)
-                    .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
-                    .padding(.top, 58)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                    .allowsHitTesting(false)
                 }
+                .padding(.top, topSafeInset + 10)
+                .allowsHitTesting(false)
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -389,7 +422,7 @@ struct HomeView: View {
                 }
             }
             .toolbarBackground(.hidden, for: .navigationBar)
-            .sheet(item: $selectedEntry) { entry in
+            .fullScreenCover(item: $selectedEntry) { entry in
                 switch entry {
                 case .movie(let m):
                     MovieDetailView(movie: m)
@@ -652,104 +685,122 @@ struct HomeView: View {
 
     private func heroCarousel(screenWidth: CGFloat) -> some View {
         let heroes = repo.heroEntries
-        let baseHeight: CGFloat = 520
+        let baseHeight: CGFloat = 504
+        let extraPull = max(0, pullDownOffset)
 
-        return TabView(selection: $heroIndex) {
-            ForEach(Array(heroes.enumerated()), id: \.element.id) { idx, entry in
-                let movie = entry.representative
-                ZStack(alignment: .bottom) {
-                    KinoCachedImage(
-                        urlString: movie.displayPosterUrl,
-                        fallbackUrlString: movie.displayBackdropUrl
-                    )
-                    .frame(width: screenWidth, height: baseHeight, alignment: .top)
-                    .clipped()
+        return VStack(spacing: 0) {
+            TabView(selection: $heroIndex) {
+                ForEach(Array(heroes.enumerated()), id: \.element.id) { idx, entry in
+                    let movie = entry.representative
+                    ZStack(alignment: .bottom) {
+                        KinoCachedImage(
+                            urlString: movie.displayPosterUrl,
+                            fallbackUrlString: movie.displayBackdropUrl
+                        )
+                        .frame(width: screenWidth, height: baseHeight + extraPull, alignment: .top)
+                        .clipped()
 
-                    LinearGradient(
-                        stops: [
-                            .init(color: .black.opacity(0.32), location: 0.0),
-                            .init(color: .clear, location: 0.25),
-                            .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.55), location: 0.65),
-                            .init(color: Color(red: 0.03, green: 0.035, blue: 0.05), location: 1.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
+                        LinearGradient(
+                            stops: [
+                                .init(color: .black.opacity(0.32), location: 0.0),
+                                .init(color: .clear, location: 0.25),
+                                .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.55), location: 0.65),
+                                .init(color: Color(red: 0.03, green: 0.035, blue: 0.05), location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
 
-                    VStack(spacing: 10) {
-                        HStack(spacing: 6) {
-                            Text(entry.category.uppercased())
-                                .font(.system(size: 10, weight: .semibold, design: .rounded))
-                                .tracking(1.1)
-                                .foregroundStyle(.white.opacity(0.82))
-                            if case .series(let s) = entry {
-                                Text("· \(s.badgeText)")
-                                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                                    .foregroundStyle(.white.opacity(0.75))
-                            } else if !movie.meta.year.isEmpty {
-                                Text("· \(movie.meta.year)")
-                                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                                    .foregroundStyle(.white.opacity(0.75))
+                        VStack(spacing: 10) {
+                            HStack(spacing: 6) {
+                                Text(entry.category.uppercased())
+                                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                    .tracking(1.1)
+                                    .foregroundStyle(.white.opacity(0.82))
+                                if case .series(let s) = entry {
+                                    Text("· \(s.badgeText)")
+                                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                                        .foregroundStyle(.white.opacity(0.75))
+                                } else if !movie.meta.year.isEmpty {
+                                    Text("· \(movie.meta.year)")
+                                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                                        .foregroundStyle(.white.opacity(0.75))
+                                }
                             }
-                        }
-                        .foregroundStyle(.white)
-
-                        Text(entry.displayTitle)
-                            .font(.system(size: 28, weight: .bold, design: .rounded))
                             .foregroundStyle(.white)
-                            .multilineTextAlignment(.center)
-                            .lineLimit(2)
-                            .padding(.horizontal, 24)
 
-                        if !movie.meta.overview.isEmpty {
-                            Text(movie.meta.overview)
-                                .font(.footnote)
-                                .foregroundStyle(.white.opacity(0.72))
+                            Text(entry.displayTitle)
+                                .font(.system(size: 28, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
                                 .multilineTextAlignment(.center)
                                 .lineLimit(2)
-                                .padding(.horizontal, 30)
-                        }
+                                .padding(.horizontal, 24)
 
-                        HStack(spacing: 10) {
-                            Button {
-                                impactHaptic.impactOccurred()
-                                if case .series(let s) = entry {
-                                    playback.play(movie: s.allEpisodesSorted.first ?? movie)
-                                } else {
-                                    playback.play(movie: movie)
+                            if !movie.meta.overview.isEmpty {
+                                Text(movie.meta.overview)
+                                    .font(.footnote)
+                                    .foregroundStyle(.white.opacity(0.72))
+                                    .multilineTextAlignment(.center)
+                                    .lineLimit(2)
+                                    .padding(.horizontal, 30)
+                            }
+
+                            HStack(spacing: 10) {
+                                Button {
+                                    impactHaptic.impactOccurred()
+                                    if case .series(let s) = entry {
+                                        playback.play(movie: s.allEpisodesSorted.first ?? movie)
+                                    } else {
+                                        playback.play(movie: movie)
+                                    }
+                                } label: {
+                                    Label("Play", systemImage: "play.fill")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.black)
+                                        .padding(.horizontal, 26)
+                                        .frame(height: 42)
+                                        .background(.white, in: Capsule())
                                 }
-                            } label: {
-                                Label("Play", systemImage: "play.fill")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(.black)
-                                    .padding(.horizontal, 26)
-                                    .frame(height: 42)
-                                    .background(.white, in: Capsule())
-                            }
 
-                            Button {
-                                selectedEntry = entry
-                            } label: {
-                                Label(entry.isSeries ? "Episodes" : "Details", systemImage: entry.isSeries ? "list.bullet" : "info.circle")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 18)
-                                    .frame(height: 42)
-                                    .frostedCapsule(strokeOpacity: 0.12)
+                                Button {
+                                    selectedEntry = entry
+                                } label: {
+                                    Label(entry.isSeries ? "Episodes" : "Details", systemImage: entry.isSeries ? "list.bullet" : "info.circle")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 18)
+                                        .frame(height: 42)
+                                        .frostedCapsule(strokeOpacity: 0.12)
+                                }
                             }
+                            .padding(.top, 4)
                         }
-                        .padding(.top, 4)
+                        .frame(width: screenWidth)
+                        .padding(.bottom, 4)
                     }
-                    .frame(width: screenWidth)
-                    .padding(.bottom, 54)
+                    .frame(width: screenWidth, height: baseHeight + extraPull)
+                    .clipped()
+                    .tag(idx)
                 }
-                .frame(width: screenWidth, height: baseHeight)
-                .clipped()
-                .tag(idx)
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .frame(height: baseHeight + extraPull)
+            .offset(y: -extraPull)
+            .frame(height: baseHeight, alignment: .bottom)
+
+            if heroes.count > 1 {
+                HStack(spacing: 7) {
+                    ForEach(0..<heroes.count, id: \.self) { idx in
+                        Circle()
+                            .fill(idx == heroIndex ? Color.white : Color.white.opacity(0.32))
+                            .frame(width: 6.5, height: 6.5)
+                            .animation(.easeInOut(duration: 0.2), value: heroIndex)
+                    }
+                }
+                .padding(.top, 14)
+                .padding(.bottom, 0)
             }
         }
-        .tabViewStyle(.page(indexDisplayMode: .automatic))
-        .frame(height: baseHeight)
     }
 
     // MARK: - Home Shelves (with "See All" Full Grid Sheet)

@@ -31,6 +31,8 @@ final class CastManager: ObservableObject {
     private var pollTimer: Timer?
     private var pendingMediaToLoad: (url: URL, title: String, posterUrl: String, startSec: Double)?
     private var isPlayerExternalVideoActive: Bool = false
+    private var lastTvVolumeSentAt: Date = .distantPast
+    private var pendingTvVolumeTask: Task<Void, Never>?
 
     private init() {
         refreshAirPlayAndExternalStatus()
@@ -94,6 +96,11 @@ final class CastManager: ObservableObject {
 
         if wasAirPlay != isAirPlayActive {
             PlaybackEngine.shared.handleAirPlayRouteChanged(isAirPlayActive: isAirPlayActive)
+            if isAirPlayActive && !discoveredDevices.contains(where: { $0.renderingControlURL != nil }) {
+                Task.detached { [weak self] in
+                    await self?.runSsdpDiscovery()
+                }
+            }
         }
     }
 
@@ -191,11 +198,17 @@ final class CastManager: ObservableObject {
         dest.sin_port = in_port_t(1900).bigEndian
         inet_pton(AF_INET, "239.255.255.250", &dest.sin_addr)
 
-        let msearch = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: urn:schemas-upnp-org:service:AVTransport:1\r\n\r\n"
-        let reqBytes = Array(msearch.utf8)
-        withUnsafePointer(to: &dest) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
-                _ = sendto(sock, reqBytes, reqBytes.count, 0, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+        let targets = [
+            "urn:schemas-upnp-org:service:AVTransport:1",
+            "urn:schemas-upnp-org:service:RenderingControl:1"
+        ]
+        for st in targets {
+            let msearch = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: \(st)\r\n\r\n"
+            let reqBytes = Array(msearch.utf8)
+            withUnsafePointer(to: &dest) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                    _ = sendto(sock, reqBytes, reqBytes.count, 0, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
             }
         }
 
@@ -235,15 +248,25 @@ final class CastManager: ObservableObject {
             let sub = String(xml[avRange.lowerBound...])
             controlPath = extractXmlTag("controlURL", in: sub)
         }
-        guard let controlPath, let ctrlURL = URL(string: controlPath, relativeTo: url)?.absoluteURL else { return nil }
+        // Find RenderingControl controlURL (enables direct Samsung/LG/Sony Smart TV hardware volume control)
+        var renderPath: String? = nil
+        if let rcRange = xml.range(of: "RenderingControl:1") {
+            let sub = String(xml[rcRange.lowerBound...])
+            renderPath = extractXmlTag("controlURL", in: sub)
+        }
+        let ctrlURL = controlPath.flatMap { URL(string: $0, relativeTo: url)?.absoluteURL }
+        let renderURL = renderPath.flatMap { URL(string: $0, relativeTo: url)?.absoluteURL }
+        guard ctrlURL != nil || renderURL != nil else { return nil }
 
+        let idKey = (ctrlURL ?? renderURL)!.absoluteString
         return DiscoveredCastDevice(
-            id: "dlna_\(ctrlURL.absoluteString)",
+            id: "dlna_\(idKey)",
             name: friendly,
             host: url.host ?? "",
             port: url.port ?? 80,
             kind: .dlna,
             controlURL: ctrlURL,
+            renderingControlURL: renderURL,
             modelName: model
         )
     }
@@ -349,6 +372,65 @@ final class CastManager: ObservableObject {
                 ns: "urn:x-cast:com.google.cast.receiver",
                 dict: ["type": "SET_VOLUME", "volume": ["level": Double(castVolume)], "requestId": nextReqId()]
             )
+        } else if dev.kind == .dlna {
+            sendThrottledDlnaVolume(device: dev, level: castVolume)
+        }
+    }
+
+    /// Forwards iPhone hardware Volume Up/Down & slider changes during AirPlay Video to both
+    /// AVPlayer stream volume and the LAN Smart TV's UPnP RenderingControl:1 hardware volume.
+    func setAirPlayAndTvVolume(_ level: Float) {
+        let clamped = min(max(level, 0), 1)
+        castVolume = clamped
+        PlaybackEngine.shared.player.volume = clamped
+
+        if let tv = matchedLanTvForVolume() {
+            sendThrottledDlnaVolume(device: tv, level: clamped)
+        } else {
+            // Trigger one-shot SSDP discovery in case the TV wasn't scanned yet
+            Task.detached { [weak self] in
+                await self?.runSsdpDiscovery()
+                await MainActor.run {
+                    guard let self, let tv = self.matchedLanTvForVolume() else { return }
+                    self.sendThrottledDlnaVolume(device: tv, level: clamped)
+                }
+            }
+        }
+    }
+
+    private func matchedLanTvForVolume() -> DiscoveredCastDevice? {
+        let candidates = discoveredDevices.filter { $0.renderingControlURL != nil }
+        guard !candidates.isEmpty else { return nil }
+        let airplayLower = airPlayDeviceName.lowercased()
+        if !airplayLower.isEmpty && airplayLower != "airplay" {
+            if let exact = candidates.first(where: {
+                let n = $0.name.lowercased()
+                return n.contains(airplayLower) || airplayLower.contains(n)
+            }) {
+                return exact
+            }
+        }
+        return candidates.first(where: {
+            let n = ($0.name + " " + $0.modelName).lowercased()
+            return n.contains("samsung") || n.contains("tv") || n.contains("bravia") || n.contains("lg")
+        }) ?? candidates.first
+    }
+
+    private func sendThrottledDlnaVolume(device: DiscoveredCastDevice, level: Float) {
+        let now = Date()
+        let elapsed = now.timeIntervalSince(lastTvVolumeSentAt)
+        pendingTvVolumeTask?.cancel()
+        if elapsed >= 0.08 {
+            lastTvVolumeSentAt = now
+            Task { await sendDlnaSetVolume(device: device, level: level) }
+        } else {
+            let waitNs = UInt64((0.08 - elapsed) * 1_000_000_000)
+            pendingTvVolumeTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: waitNs)
+                guard !Task.isCancelled else { return }
+                await MainActor.run { self?.lastTvVolumeSentAt = Date() }
+                await self?.sendDlnaSetVolume(device: device, level: level)
+            }
         }
     }
 
@@ -600,6 +682,30 @@ final class CastManager: ObservableObject {
         req.httpMethod = "POST"
         req.setValue("text/xml; charset=\"utf-8\"", forHTTPHeaderField: "Content-Type")
         req.setValue("\"urn:schemas-upnp-org:service:AVTransport:1#\(action)\"", forHTTPHeaderField: "SOAPACTION")
+        req.httpBody = Data(soap.utf8)
+        _ = try? await URLSession.shared.data(for: req)
+    }
+
+    private func sendDlnaSetVolume(device: DiscoveredCastDevice, level: Float) async {
+        guard let url = device.renderingControlURL else { return }
+        let desiredVol = Int(round(min(max(level, 0), 1) * 100.0))
+        let soap = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
+          <s:Body>
+            <u:SetVolume xmlns:u="urn:schemas-upnp-org:service:RenderingControl:1">
+              <InstanceID>0</InstanceID>
+              <Channel>Master</Channel>
+              <DesiredVolume>\(desiredVol)</DesiredVolume>
+            </u:SetVolume>
+          </s:Body>
+        </s:Envelope>
+        """
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 2.5
+        req.setValue("text/xml; charset=\"utf-8\"", forHTTPHeaderField: "Content-Type")
+        req.setValue("\"urn:schemas-upnp-org:service:RenderingControl:1#SetVolume\"", forHTTPHeaderField: "SOAPACTION")
         req.httpBody = Data(soap.utf8)
         _ = try? await URLSession.shared.data(for: req)
     }

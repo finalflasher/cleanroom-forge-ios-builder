@@ -10,7 +10,9 @@ struct KinoMiniPlayerVideoView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> MiniVideoContainer {
         let view = MiniVideoContainer()
-        view.backgroundColor = .black
+        view.backgroundColor = .clear
+        view.isOpaque = false
+        view.playerLayer.backgroundColor = UIColor.clear.cgColor
         PlaybackEngine.shared.registerMiniPlayerLayer(view.playerLayer)
         return view
     }
@@ -42,17 +44,18 @@ struct ContentView: View {
                let movie = playback.currentMovie,
                (playback.isMinimized || castManager.isAnyRemoteCasting) {
                 ZStack(alignment: .bottom) {
-                    // Subtle obsidian edge fade so background shelf titles never peek awkwardly below the pill
+                    // Solid bottom obsidian edge scrim so background Up Next titles never peek below the pill
                     LinearGradient(
                         stops: [
                             .init(color: .clear, location: 0.0),
-                            .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.86), location: 0.55),
-                            .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.98), location: 1.0)
+                            .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.75), location: 0.36),
+                            .init(color: Color(red: 0.03, green: 0.035, blue: 0.05), location: 0.72),
+                            .init(color: Color(red: 0.03, green: 0.035, blue: 0.05), location: 1.0)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
                     )
-                    .frame(height: 112)
+                    .frame(height: 132)
                     .ignoresSafeArea(edges: .bottom)
                     .allowsHitTesting(false)
 
@@ -121,12 +124,12 @@ struct ContentView: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 ZStack {
-                    if castManager.isAnyRemoteCasting {
-                        KinoCachedImage(
-                            urlString: movie.displayBackdropUrl,
-                            fallbackUrlString: movie.displayPosterUrl
-                        )
-                    } else {
+                    // Always keep crisp movie artwork underneath so paused/buffering states are never a black box
+                    KinoCachedImage(
+                        urlString: movie.displayBackdropUrl,
+                        fallbackUrlString: movie.displayPosterUrl
+                    )
+                    if !castManager.isAnyRemoteCasting && playback.isPlaying {
                         KinoMiniPlayerVideoView()
                     }
                 }

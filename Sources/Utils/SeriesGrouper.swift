@@ -175,24 +175,27 @@ enum SeriesGrouper {
         return item.title
     }
 
-    static func cleanEpisodeDisplayTitle(for ep: MovieItem, showTitle: String) -> String {
+    static func cleanEpisodeDisplayTitle(for ep: MovieItem, showTitle: String, fetchedTitle: String? = nil) -> String {
         let se = effectiveSeasonEpisode(for: ep)
         let prefix = se.episode > 0 ? String(format: "E%02d", se.episode) : "Episode"
-        // Try extracting episode subtitle after SxxExx in rawFilename
+
+        if let real = fetchedTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !real.isEmpty {
+            return "\(prefix) · \(real)"
+        }
+
+        // Try extracting clean episode subtitle after SxxExx in rawFilename
         let source = (ep.rawFilename ?? ep.title)
             .replacingOccurrences(of: "_", with: " ")
         if let regex = try? NSRegularExpression(pattern: "(?:S\\d{1,2}[\\s._-]*E\\d{1,3}|\\d{1,2}x\\d{2}|Episode[\\s._-]*\\d{1,3})", options: [.caseInsensitive]),
            let match = MovieTitleFormatter.firstMatch(regex, in: source),
            let range = Range(match.range, in: source),
            range.upperBound < source.endIndex {
-            var tail = String(source[range.upperBound...])
-            tail = MovieTitleFormatter.searchQueryName(tail)
-                .trimmingCharacters(in: CharacterSet(charactersIn: " -_:•|").union(.whitespaces))
+            let tail = MovieTitleFormatter.cleanEpisodeSubtitle(String(source[range.upperBound...]))
             if tail.count >= 2 && tail.lowercased() != showTitle.lowercased() {
-                return "\(prefix) • \(tail)"
+                return "\(prefix) · \(tail)"
             }
         }
-        return se.episode > 0 ? String(format: "Episode %02d", se.episode) : ep.title
+        return se.episode > 0 ? "Episode \(se.episode)" : MovieTitleFormatter.formatDisplayTitle(ep.title)
     }
 
     private static func normalizeKey(_ text: String) -> String {

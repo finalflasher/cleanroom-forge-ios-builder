@@ -9,6 +9,7 @@ struct SeriesDetailView: View {
     @State private var selectedSeasonNumber: Int
     @State private var showCastSheet = false
     @State private var episodeForCast: MovieItem?
+    @State private var episodeMetaMap: [String: EpisodeMeta] = [:]
 
     init(series: SeriesGroup) {
         self.series = series
@@ -267,18 +268,42 @@ struct SeriesDetailView: View {
             CastSheetView(movieToCast: episodeForCast ?? resumeEpisode)
                 .fontDesign(.rounded)
         }
+        .task(id: series.showKey) {
+            let fetched = await MetadataClient.shared.fetchSeriesEpisodes(
+                showTitle: series.showTitle,
+                year: series.representative.meta.year
+            )
+            if !fetched.isEmpty {
+                await MainActor.run {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        episodeMetaMap = fetched
+                    }
+                }
+            }
+        }
     }
 
     private func episodeRow(_ ep: MovieItem) -> some View {
         let prog = settings.progressMap[ep.mediaKey]
-        let cleanTitle = SeriesGrouper.cleanEpisodeDisplayTitle(for: ep, showTitle: series.showTitle)
+        let se = SeriesGrouper.effectiveSeasonEpisode(for: ep)
+        let epKey = "S\(max(se.season, 1))E\(se.episode)"
+        let fetchedMeta = episodeMetaMap[epKey]
+        let cleanTitle = SeriesGrouper.cleanEpisodeDisplayTitle(
+            for: ep,
+            showTitle: series.showTitle,
+            fetchedTitle: fetchedMeta?.title
+        )
+        let primaryThumb = (fetchedMeta?.thumbnailUrl.isEmpty == false)
+            ? fetchedMeta!.thumbnailUrl
+            : (series.representative.displayBackdropUrl.isEmpty ? series.representative.displayPosterUrl : series.representative.displayBackdropUrl)
+        let fallbackThumb = series.representative.displayPosterUrl.isEmpty ? ep.thumbnailUrl : series.representative.displayPosterUrl
 
         return Button {
             launchPlayback(ep)
         } label: {
             HStack(spacing: 12) {
                 ZStack(alignment: .bottomLeading) {
-                    KinoCachedImage(urlString: ep.thumbnailUrl)
+                    KinoCachedImage(urlString: primaryThumb, fallbackUrlString: fallbackThumb)
                         .frame(width: 124, height: 72)
                         .clipped()
 

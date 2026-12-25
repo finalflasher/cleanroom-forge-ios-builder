@@ -1,6 +1,14 @@
 import Foundation
 
+struct EpisodeMeta: Equatable, Sendable {
+    let title: String
+    let thumbnailUrl: String
+    let overview: String
+}
+
 actor MetadataClient {
+    static let shared = MetadataClient()
+    private var episodeCache: [String: [String: EpisodeMeta]] = [:]
     private static let wikiUA = "KinoIOS/1.4 (iOS; https://github.com/finalflasher/cleanroom-forge-ios-builder)"
     private static let stopWords: Set<String> = ["the", "a", "an", "of", "and", "in", "on", "to", "for", "part", "vol", "chapter"]
     private static let validImdbQids: Set<String> = ["movie", "feature", "tvseries", "tvminiseries", "tvmovie", "tvspecial", "short", "video"]
@@ -891,5 +899,88 @@ actor MetadataClient {
             genres: "",
             category: cat
         )
+    }
+
+    // MARK: - Series Episode Titles & Thumbnails (TVMaze primary -> Cinemeta fallback)
+
+    func fetchSeriesEpisodes(showTitle: String, year: String = "") async -> [String: EpisodeMeta] {
+        let query = MovieTitleFormatter.searchQueryName(showTitle)
+        let cacheKey = "\(query.lowercased())_\(year)"
+        if let cached = episodeCache[cacheKey] {
+            return cached
+        }
+        guard query.count >= 2 else { return [:] }
+
+        var result = await fetchEpisodesFromTvMaze(query: query)
+        if result.isEmpty {
+            result = await fetchEpisodesFromCinemeta(query: query)
+        }
+        if !result.isEmpty {
+            episodeCache[cacheKey] = result
+        }
+        return result
+    }
+
+    private func fetchEpisodesFromTvMaze(query: String) async -> [String: EpisodeMeta] {
+        guard let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "https://api.tvmaze.com/singlesearch/shows?q=\(encoded)&embed=episodes"),
+              let (data, resp) = try? await session.data(for: URLRequest(url: url)),
+              let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let embedded = json["_embedded"] as? [String: Any],
+              let eps = embedded["episodes"] as? [[String: Any]] else {
+            return [:]
+        }
+
+        var map: [String: EpisodeMeta] = [:]
+        for ep in eps {
+            guard let season = ep["season"] as? Int,
+                  let number = ep["number"] as? Int,
+                  season > 0, number > 0 else { continue }
+            let rawName = (ep["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            var thumb = ""
+            if let img = ep["image"] as? [String: Any] {
+                thumb = (img["medium"] as? String) ?? (img["original"] as? String) ?? ""
+                thumb = thumb.replacingOccurrences(of: "http://", with: "https://")
+            }
+            let summary = (ep["summary"] as? String ?? "")
+                .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = "S\(season)E\(number)"
+            map[key] = EpisodeMeta(title: rawName, thumbnailUrl: thumb, overview: summary)
+        }
+        return map
+    }
+
+    private func fetchEpisodesFromCinemeta(query: String) async -> [String: EpisodeMeta] {
+        guard let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let searchUrl = URL(string: "https://v3-cinemeta.strem.io/catalog/series/top/search=\(encoded).json"),
+              let (sData, sResp) = try? await session.data(for: URLRequest(url: searchUrl)),
+              let sHttp = sResp as? HTTPURLResponse, (200...299).contains(sHttp.statusCode),
+              let sJson = try? JSONSerialization.jsonObject(with: sData) as? [String: Any],
+              let metas = sJson["metas"] as? [[String: Any]],
+              let firstId = metas.first?["id"] as? String, !firstId.isEmpty,
+              let metaUrl = URL(string: "https://v3-cinemeta.strem.io/meta/series/\(firstId).json"),
+              let (mData, mResp) = try? await session.data(for: URLRequest(url: metaUrl)),
+              let mHttp = mResp as? HTTPURLResponse, (200...299).contains(mHttp.statusCode),
+              let mJson = try? JSONSerialization.jsonObject(with: mData) as? [String: Any],
+              let meta = mJson["meta"] as? [String: Any],
+              let videos = meta["videos"] as? [[String: Any]] else {
+            return [:]
+        }
+
+        var map: [String: EpisodeMeta] = [:]
+        for v in videos {
+            guard let season = v["season"] as? Int,
+                  let number = v["episode"] as? Int,
+                  season > 0, number > 0 else { continue }
+            let rawName = ((v["name"] as? String) ?? (v["title"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let thumb = ((v["thumbnail"] as? String) ?? "").replacingOccurrences(of: "http://", with: "https://")
+            let overview = (v["overview"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = "S\(season)E\(number)"
+            map[key] = EpisodeMeta(title: rawName, thumbnailUrl: thumb, overview: overview)
+        }
+        return map
     }
 }

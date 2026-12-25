@@ -123,7 +123,7 @@ struct LibraryView: View {
             .refreshable {
                 await repo.refreshMainLibrary(force: true)
             }
-            .sheet(item: $selectedEntry) { entry in
+            .fullScreenCover(item: $selectedEntry) { entry in
                 switch entry {
                 case .movie(let m):
                     MovieDetailView(movie: m)

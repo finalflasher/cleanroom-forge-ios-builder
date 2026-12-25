@@ -79,7 +79,7 @@ struct Vault4KView: View {
             .refreshable {
                 await repo.refreshVault4K(force: true)
             }
-            .sheet(item: $selectedEntry) { entry in
+            .fullScreenCover(item: $selectedEntry) { entry in
                 switch entry {
                 case .movie(let m):
                     MovieDetailView(movie: m)

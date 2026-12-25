@@ -210,6 +210,7 @@ struct DiscoveredCastDevice: Identifiable, Equatable, Hashable {
     let port: Int
     let kind: CastProtocolKind
     let controlURL: URL?
+    var renderingControlURL: URL? = nil
     let modelName: String
 }
 

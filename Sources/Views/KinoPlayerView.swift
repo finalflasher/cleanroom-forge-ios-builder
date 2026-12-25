@@ -116,11 +116,65 @@ struct CastHardwareVolumeBridge: UIViewRepresentable {
     }
 }
 
-/// Native Apple MPVolumeView styled cleanly in crisp monochrome white so dragging the slider
-/// AND pressing iPhone hardware Volume Up/Down buttons directly control AirPlay 2 TV & speaker volume.
+/// Native Apple MPVolumeView styled cleanly in crisp monochrome white that ALSO bridges
+/// iPhone hardware Volume Up/Down button presses AND slider drags directly to Samsung/Smart TV
+/// UPnP RenderingControl volume + AVPlayer stream volume during AirPlay Video casting.
 struct NativeAirPlayVolumeSlider: UIViewRepresentable {
+    final class Coordinator: NSObject {
+        private var volumeObserver: NSKeyValueObservation?
+        private weak var observedSlider: UISlider?
+        private var lastForwarded: Float = -1
+
+        func start(container: StyledVolumeContainer) {
+            let session = AVAudioSession.sharedInstance()
+            try? session.setActive(true)
+            lastForwarded = session.outputVolume
+
+            // Observe iPhone hardware Volume Up / Down button presses
+            volumeObserver = session.observe(\.outputVolume, options: [.new]) { [weak self] _, change in
+                guard let self, let val = change.newValue else { return }
+                self.forwardVolume(val)
+            }
+
+            attachSliderTarget(in: container)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self, weak container] in
+                if let container { self?.attachSliderTarget(in: container) }
+            }
+        }
+
+        func attachSliderTarget(in container: StyledVolumeContainer) {
+            guard let slider = container.volumeView.subviews.compactMap({ $0 as? UISlider }).first else { return }
+            if observedSlider !== slider {
+                observedSlider?.removeTarget(self, action: #selector(sliderValueChanged(_:)), for: .valueChanged)
+                slider.addTarget(self, action: #selector(sliderValueChanged(_:)), for: .valueChanged)
+                observedSlider = slider
+            }
+        }
+
+        @objc private func sliderValueChanged(_ sender: UISlider) {
+            forwardVolume(sender.value)
+        }
+
+        private func forwardVolume(_ val: Float) {
+            guard abs(val - lastForwarded) > 0.004 else { return }
+            lastForwarded = val
+            Task { @MainActor in
+                guard CastManager.shared.isAirPlayActive || PlaybackEngine.shared.isExternalDisplayActive else { return }
+                CastManager.shared.setAirPlayAndTvVolume(val)
+            }
+        }
+
+        func stop() {
+            volumeObserver?.invalidate()
+            volumeObserver = nil
+            observedSlider?.removeTarget(self, action: #selector(sliderValueChanged(_:)), for: .valueChanged)
+            observedSlider = nil
+        }
+    }
+
     final class StyledVolumeContainer: UIView {
         let volumeView = MPVolumeView(frame: .zero)
+        var onSliderAvailable: ((StyledVolumeContainer) -> Void)?
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -143,6 +197,7 @@ struct NativeAirPlayVolumeSlider: UIViewRepresentable {
         override func layoutSubviews() {
             super.layoutSubviews()
             applyMonochromeStyle()
+            onSliderAvailable?(self)
         }
 
         private func applyMonochromeStyle() {
@@ -154,11 +209,24 @@ struct NativeAirPlayVolumeSlider: UIViewRepresentable {
         }
     }
 
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeUIView(context: Context) -> StyledVolumeContainer {
-        StyledVolumeContainer()
+        let container = StyledVolumeContainer()
+        container.onSliderAvailable = { [weak coord = context.coordinator] c in
+            coord?.attachSliderTarget(in: c)
+        }
+        context.coordinator.start(container: container)
+        return container
     }
 
-    func updateUIView(_ uiView: StyledVolumeContainer, context: Context) {}
+    func updateUIView(_ uiView: StyledVolumeContainer, context: Context) {
+        context.coordinator.attachSliderTarget(in: uiView)
+    }
+
+    static func dismantleUIView(_ uiView: StyledVolumeContainer, coordinator: Coordinator) {
+        coordinator.stop()
+    }
 }
 
 struct KinoPlayerView: View {
@@ -218,8 +286,15 @@ struct KinoPlayerView: View {
     }
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
+        let dragProgress = min(max(dragDownOffset / 260.0, 0), 1)
+        let cardCornerRadius: CGFloat = dragDownOffset > 1 ? min(44.0, dragProgress * 44.0) : 0
+
+        return ZStack {
+            // Dynamic live-reveal scrim: fades smoothly from dark to transparent so Home/previous page reveals cleanly behind the dragging player
+            Color.black
+                .opacity(max(0.0, 0.78 * (1.0 - Double(dragProgress))))
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
 
             // Hidden system volume slider bridge (local phone playback only; never mounted during AirPlay/Cast)
             if !isCastingMode {
@@ -234,6 +309,8 @@ struct KinoPlayerView: View {
             } else {
                 GeometryReader { geo in
                     ZStack {
+                        Color.black.ignoresSafeArea()
+
                         // Portrait Cinema Ambient Glow (soft YouTube-style ambient glow behind portrait letterbox bars)
                         if settings.ambientGlowEnabled && geo.size.height > geo.size.width,
                            let posterUrl = playback.currentMovie?.displayBackdropUrl.isEmpty == false
@@ -559,8 +636,10 @@ struct KinoPlayerView: View {
                                 .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)))
                         }
                     }
+                    .clipShape(RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous))
+                    .shadow(color: .black.opacity(dragDownOffset > 4 ? 0.55 : 0), radius: 26, y: 12)
+                    .scaleEffect(max(0.84, 1.0 - (dragDownOffset / 1100.0)))
                     .offset(y: dragDownOffset)
-                    .scaleEffect(max(0.86, 1.0 - (dragDownOffset / 1100.0)))
                 }
             }
         }
@@ -601,6 +680,7 @@ struct KinoPlayerView: View {
             if open { hideControlsTask?.cancel() } else { scheduleHideControls() }
         }
         .onAppear {
+            dragDownOffset = 0
             currentBrightness = UIScreen.main.brightness
             currentVolume = AVAudioSession.sharedInstance().outputVolume
             scheduleHideControls()
@@ -701,8 +781,14 @@ struct KinoPlayerView: View {
         } else if gestureAxis == .minimizeDown {
             if dragDownOffset > 95 || value.predictedEndTranslation.height > 180 {
                 impactHaptic.impactOccurred()
-                dragDownOffset = 0
-                playback.minimizeToMiniPlayer()
+                let offscreenY = UIScreen.main.bounds.height + 80
+                KinoPlayerWindowManager.shared.skipNextHideAnimation = true
+                withAnimation(.easeIn(duration: 0.21)) {
+                    dragDownOffset = offscreenY
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.20) {
+                    playback.minimizeToMiniPlayer()
+                }
             } else {
                 withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                     dragDownOffset = 0
@@ -932,7 +1018,19 @@ struct KinoPlayerView: View {
 
                 Spacer()
 
-                // Center Transport Controls
+                // Bottom Sleek Scrubber + Evenly Spaced Matte Frosted Action Bar
+                VStack(spacing: 14) {
+                    scrubberBar
+                        .padding(.horizontal, 20)
+
+                    bottomActionDock
+                        .padding(.horizontal, 18)
+                }
+                .padding(.bottom, 16)
+            }
+
+            // Dead-Center Transport Controls (anchored strictly to full-screen geometric center in Portrait & Landscape)
+            Group {
                 if playback.isResolving {
                     VStack(spacing: 12) {
                         ProgressView()
@@ -1011,19 +1109,9 @@ struct KinoPlayerView: View {
                         }
                     }
                 }
-
-                Spacer()
-
-                // Bottom Sleek Scrubber + Evenly Spaced Matte Frosted Action Bar
-                VStack(spacing: 14) {
-                    scrubberBar
-                        .padding(.horizontal, 20)
-
-                    bottomActionDock
-                        .padding(.horizontal, 18)
-                }
-                .padding(.bottom, 16)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            .ignoresSafeArea()
         }
     }
 
@@ -1338,12 +1426,33 @@ struct KinoPlayerView: View {
                 }
                 .ignoresSafeArea()
             }
+            .clipShape(RoundedRectangle(cornerRadius: dragDownOffset > 1 ? min(44.0, (dragDownOffset / 260.0) * 44.0) : 0, style: .continuous))
+            .scaleEffect(max(0.86, 1.0 - (dragDownOffset / 1200.0)))
+            .offset(y: dragDownOffset)
             .gesture(
-                DragGesture(minimumDistance: 24)
+                DragGesture(minimumDistance: 16)
+                    .onChanged { value in
+                        guard !showCastMoreMenu else { return }
+                        if value.translation.height > 0 && abs(value.translation.height) > abs(value.translation.width) {
+                            dragDownOffset = value.translation.height
+                        }
+                    }
                     .onEnded { value in
-                        if !showCastMoreMenu && value.translation.height > 80 && abs(value.translation.height) > abs(value.translation.width) {
+                        guard !showCastMoreMenu else { return }
+                        if dragDownOffset > 90 || value.predictedEndTranslation.height > 180 {
                             impactHaptic.impactOccurred()
-                            playback.minimizeToMiniPlayer()
+                            let offscreenY = UIScreen.main.bounds.height + 80
+                            KinoPlayerWindowManager.shared.skipNextHideAnimation = true
+                            withAnimation(.easeIn(duration: 0.21)) {
+                                dragDownOffset = offscreenY
+                            }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.20) {
+                                playback.minimizeToMiniPlayer()
+                            }
+                        } else {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                dragDownOffset = 0
+                            }
                         }
                     }
             )

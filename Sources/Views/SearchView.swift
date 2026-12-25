@@ -97,7 +97,7 @@ struct SearchView: View {
             .navigationTitle("Search")
             .toolbarBackground(.hidden, for: .navigationBar)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Movies, Series, Cast, Year")
-            .sheet(item: $selectedEntry) { entry in
+            .fullScreenCover(item: $selectedEntry) { entry in
                 switch entry {
                 case .movie(let m):
                     MovieDetailView(movie: m)

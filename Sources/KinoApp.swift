@@ -76,6 +76,7 @@ final class KinoPlayerWindowManager {
 
     private var playerWindow: UIWindow?
     private var cancellable: AnyCancellable?
+    var skipNextHideAnimation: Bool = false
 
     private init() {
         cancellable = PlaybackEngine.shared.$isPresented
@@ -123,7 +124,8 @@ final class KinoPlayerWindowManager {
                 .fontDesign(.rounded)
                 .preferredColorScheme(.dark)
         )
-        hosting.view.backgroundColor = .black
+        hosting.view.backgroundColor = .clear
+        hosting.view.isOpaque = false
         window.rootViewController = hosting
         window.isHidden = false
         window.makeKeyAndVisible()
@@ -145,15 +147,8 @@ final class KinoPlayerWindowManager {
     private func hidePlayerWindow() {
         guard let window = playerWindow else { return }
         let scene = window.windowScene ?? KinoOrientationHelper.activeWindowScene
-        let endHeight = max(window.bounds.height, UIScreen.main.bounds.height)
 
-        UIView.animate(
-            withDuration: 0.26,
-            delay: 0,
-            options: [.curveEaseInOut, .beginFromCurrentState]
-        ) {
-            window.rootViewController?.view.transform = CGAffineTransform(translationX: 0, y: endHeight)
-        } completion: { [weak self] _ in
+        let finishTearDown: () -> Void = { [weak self] in
             Task { @MainActor in
                 guard let self, !PlaybackEngine.shared.isPresented else { return }
                 window.isHidden = true
@@ -164,6 +159,23 @@ final class KinoPlayerWindowManager {
                     mainWindow.makeKeyAndVisible()
                 }
             }
+        }
+
+        if skipNextHideAnimation {
+            skipNextHideAnimation = false
+            finishTearDown()
+            return
+        }
+
+        let endHeight = max(window.bounds.height, UIScreen.main.bounds.height)
+        UIView.animate(
+            withDuration: 0.26,
+            delay: 0,
+            options: [.curveEaseInOut, .beginFromCurrentState]
+        ) {
+            window.rootViewController?.view.transform = CGAffineTransform(translationX: 0, y: endHeight)
+        } completion: { _ in
+            finishTearDown()
         }
     }
 }

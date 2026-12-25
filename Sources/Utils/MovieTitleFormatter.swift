@@ -10,7 +10,7 @@ enum MovieTitleFormatter {
     private static let seasonOnlyRegex = try! NSRegularExpression(pattern: "(?:^|[\\s._\\-(\\[])(?:Season|Vol(?:ume)?)[\\s._-]*(\\d{1,2})(?=$|[\\s._\\-)\\]])", options: [.caseInsensitive])
     private static let epOnlyRegex = try! NSRegularExpression(pattern: "(?:^|[\\s._\\-(\\[])(?:Ep(?:isode)?)[\\s._-]*(\\d{1,3})(?=$|[\\s._\\-)\\]])", options: [.caseInsensitive])
     private static let releaseTagRegex = try! NSRegularExpression(
-        pattern: "(?:^|[\\s.\\-_\\[(])(2160p|1080p|720p|480p|4K|UHD|BluRay|Blu-Ray|BDRip|BRRip|WEB-DL|WEBRip|WEB|HDRip|DVDRip|REMUX|HDR10Plus|HDR10\\+|HDR10|HDR|DoVi|DV|x265|x264|H\\.?265|H\\.?264|HEVC|AVC|10bit|8bit|TrueHD|Atmos|DDP\\d?\\.?\\d?|DD\\+?5\\.?1|DTS-?HD|DTS|AAC|FLAC|Multi[\\s.]?Audio|Dual[\\s.]?Audio|Hindi|English|Tamil|Telugu|ESub|ESubs|IMAX|PROPER|REPACK|EXTENDED|UNRATED|DIRECTORS[\\s.]CUT|NF|AMZN|DSNP|ATVP|HC|CAMRip|HDTC|HDTS)(?=$|[\\s.\\-_\\])])",
+        pattern: "(?:^|[\\s.\\-_\\[(])(2160p|1080p|720p|480p|4K|UHD|Blu[\\s.\\-_]?Ray|BDRip|BRRip|WEB[\\s.\\-_]?DL|WEB[\\s.\\-_]?Rip|WEB|HDRip|DVDRip|REMUX|HDR10Plus|HDR10\\+|HDR10|HDR|DoVi|DV|x265|x264|H\\.?265|H\\.?264|HEVC|AVC|10bit|8bit|TrueHD|Atmos|DDP\\d?\\.?\\d?|DD\\+?5\\.?1|DTS-?HD|DTS|AAC\\d?\\.?\\d?|FLAC|Multi[\\s.\\-_]?Audio|Dual[\\s.\\-_]?Audio|Hindi|English|Tamil|Telugu|Japanese|Korean|E[\\s.\\-_]?Subs?|Subbed|Dubbed|IMAX|PROPER|REPACK|EXTENDED|UNRATED|DIRECTORS[\\s.]CUT|NF|AMZN|DSNP|ATVP|HC|CAMRip|HDTC|HDTS|HMAX|JC|ZEE5|VOOT|SONYLIV)(?=$|[\\s.\\-_\\])])",
         options: [.caseInsensitive]
     )
     private static let standaloneYearRegex = try! NSRegularExpression(pattern: "(?<=\\s)(19\\d{2}|20\\d{2})(?=\\s|$)")
@@ -128,6 +128,31 @@ enum MovieTitleFormatter {
         q = replaceRegex(multiSpaceRegex, in: q, with: " ")
             .trimmingCharacters(in: CharacterSet(charactersIn: "- :").union(.whitespaces))
         return q
+    }
+
+    /// Cleans the tail after SxxExx in an episode filename, stripping release/codec/rip/sub tags even at index 0.
+    static func cleanEpisodeSubtitle(_ rawTail: String) -> String {
+        var t = replaceRegex(videoExtRegex, in: rawTail, with: "")
+        t = t.replacingOccurrences(of: "_", with: " ")
+        t = t.replacingOccurrences(of: ".", with: " ")
+        t = replaceRegex(squareBracketRegex, in: t, with: " ")
+        t = replaceRegex(parenTagRegex, in: t, with: " ")
+        t = replaceRegex(bracketYearRegex, in: t, with: " ")
+        t = replaceRegex(multiSpaceRegex, in: t, with: " ")
+            .trimmingCharacters(in: CharacterSet(charactersIn: " -_:•|").union(.whitespaces))
+        if let tag = firstMatch(releaseTagRegex, in: t),
+           let r = Range(tag.range, in: t) {
+            t = String(t[..<r.lowerBound])
+        }
+        t = replaceRegex(standaloneYearRegex, in: t, with: " ")
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: " :'&!-"))
+        t = t.unicodeScalars.map { allowed.contains($0) ? Character($0) : " " }.reduce(into: "") { $0.append($1) }
+        t = replaceRegex(multiSpaceRegex, in: t, with: " ")
+            .trimmingCharacters(in: CharacterSet(charactersIn: " -_:•|").union(.whitespaces))
+        // Reject junk fragments like single letters, pure numbers, or leftover codec tokens
+        if t.count < 2 { return "" }
+        if t.range(of: "^[0-9\s]+$", options: .regularExpression) != nil { return "" }
+        return t
     }
 
     static func extractYear(_ text: String) -> String {

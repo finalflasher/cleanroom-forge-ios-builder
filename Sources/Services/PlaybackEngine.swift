@@ -906,6 +906,9 @@ final class PlaybackEngine: NSObject, ObservableObject {
 
     func handleAirPlayRouteChanged(isAirPlayActive: Bool) {
         isExternalDisplayActive = isAirPlayActive || (externalWindow != nil)
+        if !isAirPlayActive {
+            player.volume = 1.0
+        }
         guard CastManager.shared.activeCastDevice == nil,
               let stream = currentStream else {
             updateNowPlayingInfo()

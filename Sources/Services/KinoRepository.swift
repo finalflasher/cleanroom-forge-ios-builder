@@ -232,6 +232,8 @@ final class KinoRepository: ObservableObject {
         for idx in updatedMain.indices {
             if let raw = updatedMain[idx].rawFilename, !raw.isEmpty {
                 updatedMain[idx].title = MovieTitleFormatter.formatDisplayTitle(raw)
+            } else {
+                updatedMain[idx].title = MovieTitleFormatter.formatDisplayTitle(updatedMain[idx].title)
             }
             updatedMain[idx].meta.category = MovieCategorizer.categoryFor(updatedMain[idx])
         }
@@ -241,6 +243,8 @@ final class KinoRepository: ObservableObject {
         for idx in updatedVault.indices {
             if let raw = updatedVault[idx].rawFilename, !raw.isEmpty {
                 updatedVault[idx].title = MovieTitleFormatter.formatDisplayTitle(raw)
+            } else {
+                updatedVault[idx].title = MovieTitleFormatter.formatDisplayTitle(updatedVault[idx].title)
             }
             updatedVault[idx].meta.category = MovieCategorizer.categoryFor(updatedVault[idx])
         }
