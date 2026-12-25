@@ -371,7 +371,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
                 } catch {
                     self.isSwitchingToDash = false
                     let target = CMTime(seconds: clamped, preferredTimescale: 600)
-                    self.player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+                    _ = await self.player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
                 }
             }
             return
