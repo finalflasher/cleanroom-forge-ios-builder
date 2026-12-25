@@ -35,7 +35,7 @@ struct SettingsView: View {
                                 Spacer()
                                 Toggle("", isOn: $settings.showArchivesTab)
                                     .labelsHidden()
-                                    .tint(.green)
+                                    .tint(Color.white.opacity(0.42))
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
@@ -55,7 +55,7 @@ struct SettingsView: View {
                                 Spacer()
                                 Toggle("", isOn: $settings.includeArchivesInSearch)
                                     .labelsHidden()
-                                    .tint(.green)
+                                    .tint(Color.white.opacity(0.42))
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
@@ -75,7 +75,7 @@ struct SettingsView: View {
                                 Spacer()
                                 Toggle("", isOn: $settings.ambientGlowEnabled)
                                     .labelsHidden()
-                                    .tint(.green)
+                                    .tint(Color.white.opacity(0.42))
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
@@ -161,7 +161,7 @@ struct SettingsView: View {
                                 Spacer()
                                 Toggle("", isOn: $settings.nightModeEnabled)
                                     .labelsHidden()
-                                    .tint(.green)
+                                    .tint(Color.white.opacity(0.42))
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
@@ -181,7 +181,7 @@ struct SettingsView: View {
                                 Spacer()
                                 Toggle("", isOn: $settings.autoNextEpisode)
                                     .labelsHidden()
-                                    .tint(.green)
+                                    .tint(Color.white.opacity(0.42))
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
@@ -201,7 +201,7 @@ struct SettingsView: View {
                                 Spacer()
                                 Toggle("", isOn: $settings.lockScreenCastKeepAlive)
                                     .labelsHidden()
-                                    .tint(.green)
+                                    .tint(Color.white.opacity(0.42))
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
@@ -221,7 +221,7 @@ struct SettingsView: View {
                                 Spacer()
                                 Toggle("", isOn: $settings.autoPiP)
                                     .labelsHidden()
-                                    .tint(.green)
+                                    .tint(Color.white.opacity(0.42))
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
@@ -253,7 +253,7 @@ struct SettingsView: View {
                                     }
                                 ))
                                 .labelsHidden()
-                                .tint(.green)
+                                .tint(Color.white.opacity(0.42))
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)

@@ -454,11 +454,11 @@ struct HomeView: View {
                 CastSheetView()
                     .fontDesign(.rounded)
             }
-            .sheet(isPresented: $showSettingsSheet) {
+            .fullScreenCover(isPresented: $showSettingsSheet) {
                 SettingsView()
                     .fontDesign(.rounded)
             }
-            .sheet(isPresented: $showArchivesSheet) {
+            .fullScreenCover(isPresented: $showArchivesSheet) {
                 Vault4KView()
                     .fontDesign(.rounded)
             }

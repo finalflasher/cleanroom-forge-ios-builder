@@ -528,6 +528,11 @@ final class KinoRepository: ObservableObject {
             if let cached = metaCache[item.mediaKey] {
                 copy.meta = cached
             }
+            if let raw = copy.rawFilename, !raw.isEmpty {
+                copy.title = MovieTitleFormatter.formatDisplayTitle(raw)
+            } else if !copy.title.isEmpty {
+                copy.title = MovieTitleFormatter.formatDisplayTitle(copy.title)
+            }
             return copy
         }
     }

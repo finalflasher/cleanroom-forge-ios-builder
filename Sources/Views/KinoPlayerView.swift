@@ -308,8 +308,12 @@ struct KinoPlayerView: View {
                 castRemoteView
             } else {
                 GeometryReader { geo in
+                    let safeInsets = geo.safeAreaInsets
+                    let fullWidth = geo.size.width + safeInsets.leading + safeInsets.trailing
+                    let fullHeight = geo.size.height + safeInsets.top + safeInsets.bottom
+
                     ZStack {
-                        Color.black.ignoresSafeArea()
+                        Color.black
 
                         // Portrait Cinema Ambient Glow (soft YouTube-style ambient glow behind portrait letterbox bars)
                         if settings.ambientGlowEnabled && geo.size.height > geo.size.width,
@@ -321,7 +325,7 @@ struct KinoPlayerView: View {
                                     urlString: posterUrl,
                                     fallbackUrlString: playback.currentMovie?.displayPosterUrl ?? ""
                                 )
-                                .frame(width: geo.size.width * 1.18, height: geo.size.height * 1.12)
+                                .frame(width: fullWidth * 1.18, height: fullHeight * 1.12)
                                 .clipped()
                                 .saturation(1.45)
                                 .blur(radius: 68)
@@ -338,8 +342,7 @@ struct KinoPlayerView: View {
                                     endPoint: .bottom
                                 )
                             }
-                            .frame(width: geo.size.width, height: geo.size.height)
-                            .ignoresSafeArea()
+                            .frame(width: fullWidth, height: fullHeight)
                             .allowsHitTesting(false)
                         }
 
@@ -353,7 +356,7 @@ struct KinoPlayerView: View {
                             .contentShape(Rectangle())
                             .ignoresSafeArea()
                             .gesture(
-                                DragGesture(minimumDistance: 12)
+                                DragGesture(minimumDistance: 12, coordinateSpace: .global)
                                     .onChanged { value in
                                         guard !isScreenLocked else { return }
                                         longPressTask?.cancel()
@@ -628,18 +631,28 @@ struct KinoPlayerView: View {
 
                         if !isScreenLocked && (showControls || showMoreMenu || playback.isResolving || playback.errorMessage != nil) {
                             localOverlayControls
+                                .padding(.top, safeInsets.top)
+                                .padding(.bottom, safeInsets.bottom)
+                                .padding(.leading, safeInsets.leading)
+                                .padding(.trailing, safeInsets.trailing)
                                 .transition(.opacity)
                         }
 
                         if showMoreMenu && !isScreenLocked {
                             moreMenuOverlay(in: geo.size)
+                                .padding(.top, safeInsets.top)
+                                .padding(.bottom, safeInsets.bottom)
+                                .padding(.leading, safeInsets.leading)
+                                .padding(.trailing, safeInsets.trailing)
                                 .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)))
                         }
                     }
+                    .frame(width: fullWidth, height: fullHeight)
                     .clipShape(RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous))
                     .shadow(color: .black.opacity(dragDownOffset > 4 ? 0.55 : 0), radius: 26, y: 12)
                     .scaleEffect(max(0.84, 1.0 - (dragDownOffset / 1100.0)))
                     .offset(y: dragDownOffset)
+                    .ignoresSafeArea()
                 }
             }
         }
@@ -742,7 +755,9 @@ struct KinoPlayerView: View {
                 }
             }
             hudHideTask?.cancel()
-            if gestureAxis != .minimizeDown {
+            if gestureAxis == .minimizeDown {
+                hudVisibleType = .none
+            } else {
                 hudVisibleType = gestureAxis
             }
         }
@@ -781,12 +796,12 @@ struct KinoPlayerView: View {
         } else if gestureAxis == .minimizeDown {
             if dragDownOffset > 95 || value.predictedEndTranslation.height > 180 {
                 impactHaptic.impactOccurred()
-                let offscreenY = UIScreen.main.bounds.height + 80
+                let offscreenY = UIScreen.main.bounds.height + 60
                 KinoPlayerWindowManager.shared.skipNextHideAnimation = true
-                withAnimation(.easeIn(duration: 0.21)) {
+                withAnimation(.easeIn(duration: 0.16)) {
                     dragDownOffset = offscreenY
                 }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.20) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.13) {
                     playback.minimizeToMiniPlayer()
                 }
             } else {
@@ -1406,7 +1421,9 @@ struct KinoPlayerView: View {
                 .padding(.horizontal, 34)
                 .padding(.bottom, 16)
             }
-            .frame(width: pageWidth, height: pageHeight, alignment: .top)
+            .padding(.top, proxy.safeAreaInsets.top)
+            .padding(.bottom, proxy.safeAreaInsets.bottom)
+            .frame(width: pageWidth, height: pageHeight + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom, alignment: .top)
             .background {
                 ZStack {
                     Color(red: 0.04, green: 0.045, blue: 0.06)
@@ -1429,8 +1446,9 @@ struct KinoPlayerView: View {
             .clipShape(RoundedRectangle(cornerRadius: dragDownOffset > 1 ? min(44.0, (dragDownOffset / 260.0) * 44.0) : 0, style: .continuous))
             .scaleEffect(max(0.86, 1.0 - (dragDownOffset / 1200.0)))
             .offset(y: dragDownOffset)
+            .ignoresSafeArea()
             .gesture(
-                DragGesture(minimumDistance: 16)
+                DragGesture(minimumDistance: 16, coordinateSpace: .global)
                     .onChanged { value in
                         guard !showCastMoreMenu else { return }
                         if value.translation.height > 0 && abs(value.translation.height) > abs(value.translation.width) {
@@ -1441,12 +1459,12 @@ struct KinoPlayerView: View {
                         guard !showCastMoreMenu else { return }
                         if dragDownOffset > 90 || value.predictedEndTranslation.height > 180 {
                             impactHaptic.impactOccurred()
-                            let offscreenY = UIScreen.main.bounds.height + 80
+                            let offscreenY = UIScreen.main.bounds.height + 60
                             KinoPlayerWindowManager.shared.skipNextHideAnimation = true
-                            withAnimation(.easeIn(duration: 0.21)) {
+                            withAnimation(.easeIn(duration: 0.16)) {
                                 dragDownOffset = offscreenY
                             }
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.20) {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.13) {
                                 playback.minimizeToMiniPlayer()
                             }
                         } else {
