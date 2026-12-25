@@ -904,13 +904,22 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/kino_icon.png?v=2",
       "tintColor": "#1C1C1E",
       "category": "entertainment",
-      "version": "1.4.0",
-      "versionDate": "2026-12-25T04:39:23Z",
-      "versionDescription": "v1.4.0 (Build 5):\n\u2022 Clean Apple TV+ Player redesign with full readable movie title, live HDR/HDR10/DV badge, custom thin frosted scrubber & bottom action dock\n\u2022 YouTube-style Live Video Mini Player (minimize via top button or swipe-down, tap to expand, \u00d7 to close)\n\u2022 Auto-restore full-screen playback from Picture-in-Picture on returning to Kino\n\u2022 Minimal 3-tab concentric capsule bar (Home \u00b7 4K \u00b7 Settings) + inline Home Search Bar & 1-Tap Surprise Me picker\n\u2022 Upgraded Cinemeta + Metahub + interleaved 4K Vault poster engine with 3 background workers, on-demand priority loading & 1-Tap Refresh Poster\n\u2022 Manual Landscape/Portrait Rotate button (overrides iOS Orientation Lock), Long-Press 2x speed, Dual-Audio track switcher, In-Player Episodes drawer, Subtitle Appearance controls, Live Stream Info/Buffer Health, Recently Watched history & 100% unified SF Pro Rounded font",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.4.0/Kino.ipa",
-      "size": 1834760,
+      "version": "1.5.0",
+      "versionDate": "2026-12-25T05:08:17Z",
+      "versionDescription": "v1.5.0 (Build 6): Fixed Movie & Series Detail horizontal clipping; replaced raw filename & file size with clean Year, Duration, Rating, Genres & Cast; matte Frosted Glass buttons over blurred poster backdrop; Apple concentric 5pt 3-tab capsule & Mini Player; generous hero Play/Dots gap & 6.5s auto-slide; auto-hiding top Kino/Cast header on scroll; Home quick filter pills; More Like This shelf; Resume \u00b7 Xm left + Start Over; minimalist monochrome frosted Settings icons; zero Home-screen flash player window; instant .mkv DASH playback + 6s stall fallback; clean Lock Screen without duplicate notification.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.5.0/Kino.ipa",
+      "size": 1918257,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.5.0",
+          "buildVersion": "6",
+          "date": "2026-12-25T05:08:17Z",
+          "localizedDescription": "v1.5.0 (Build 6): Fixed Movie & Series Detail horizontal clipping; replaced raw filename & file size with clean Year, Duration, Rating, Genres & Cast; matte Frosted Glass buttons over blurred poster backdrop; Apple concentric 5pt 3-tab capsule & Mini Player; generous hero Play/Dots gap & 6.5s auto-slide; auto-hiding top Kino/Cast header on scroll; Home quick filter pills; More Like This shelf; Resume \u00b7 Xm left + Start Over; minimalist monochrome frosted Settings icons; zero Home-screen flash player window; instant .mkv DASH playback + 6s stall fallback; clean Lock Screen without duplicate notification.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.5.0/Kino.ipa",
+          "size": 1918257,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "1.4.0",
           "buildVersion": "5",
