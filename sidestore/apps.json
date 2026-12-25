@@ -896,12 +896,12 @@
       "size": 2326423
     },
     {
-      "name": "Kino",
+      "name": "Cinemon",
       "bundleIdentifier": "com.finalflasher.kino",
       "developerName": "finalflasher",
-      "subtitle": "Apple TV-Style Cinema & Cast App",
+      "subtitle": "Personal Cinema & TV Casting",
       "localizedDescription": "Native Apple TV-style cinema app for iPhone & iPad synced with your Kino Google Photos Main Library and isolated 4K Vault. Features zero-key IMDb/Wikipedia posters, AirPlay 2 + Chromecast + DLNA Smart TV + USB-C/HDMI External Display casting, and Lock-Screen / Screen-Off continuous playback.",
-      "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/kino_icon.png?v=2",
+      "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/cinemon_icon.png?v=8",
       "tintColor": "#1C1C1E",
       "category": "entertainment",
       "version": "1.6.0",
@@ -911,6 +911,15 @@
       "size": 2021086,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.7.0",
+          "buildVersion": "8",
+          "date": "2026-12-25T08:04:00Z",
+          "localizedDescription": "Cinemon v1.7.0 (Build 8): Rebranded to Cinemon with a flat minimal Apple-style icon, removed bottom sliding tab bar (Cast top-left, Settings top-right, Archives shortcut when enabled), rebuilt matte frosted player options menu (no landscape clipping, no scroll reset, pauses auto-hide), clean quality labels, fixed Portrait Cinema Ambient Glow, fixed South misclassification on multi-audio Hollywood movies, and added clean Available Versions & Audio Languages on detail pages.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.7.0/Kino.ipa",
+          "size": 2891554,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "1.6.0",
           "buildVersion": "7",
