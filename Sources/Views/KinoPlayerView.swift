@@ -1049,26 +1049,18 @@ struct KinoPlayerView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: - Cast Remote Mode UI (Redesigned Apple TV+ Matte Frosted Glass Remote)
+    // MARK: - Cast Remote Mode UI (Native Apple Music / Apple TV Now Playing Architecture)
 
     private var castRemoteView: some View {
         GeometryReader { proxy in
             let pageWidth = max(proxy.size.width, 320)
+            let pageHeight = max(proxy.size.height, 640)
+            let posterHeight = min(max(pageHeight * 0.36, 210), 295)
+            let posterWidth = posterHeight * 0.68
+            let isRemotePlaying = castManager.activeCastDevice != nil ? castManager.castIsPlaying : playback.isPlaying
+            let destLabel = castManager.activeDestinationName.isEmpty ? "AirPlay" : castManager.activeDestinationName
 
-            ZStack {
-                Color(red: 0.03, green: 0.035, blue: 0.05).ignoresSafeArea()
-
-                if let poster = playback.currentMovie?.displayPosterUrl ?? playback.currentMovie?.displayBackdropUrl {
-                    KinoCachedImage(urlString: poster)
-                        .frame(width: pageWidth, height: proxy.size.height + 120)
-                        .clipped()
-                        .blur(radius: 64)
-                        .opacity(0.36)
-                        .overlay(Color.black.opacity(0.48))
-                        .ignoresSafeArea()
-                        .allowsHitTesting(false)
-                }
-
+            VStack(spacing: 0) {
                 // Hardware volume button bridge for Chromecast/DLNA TV volume control
                 if castManager.activeCastDevice != nil {
                     CastHardwareVolumeBridge()
@@ -1077,206 +1069,83 @@ struct KinoPlayerView: View {
                         .allowsHitTesting(false)
                 }
 
-                VStack(spacing: 0) {
-                // Top Bar: Clear Back button (returns to Home while TV keeps playing) + Monochrome TV Pill + Close button
-                HStack(spacing: 10) {
-                    Button {
+                // Native Apple Sheet Grabber (tap or swipe down to minimize to Mini Player; zero top clutter)
+                Capsule()
+                    .fill(Color.white.opacity(0.32))
+                    .frame(width: 38, height: 5)
+                    .padding(.top, 10)
+                    .padding(.bottom, 18)
+                    .contentShape(Rectangle().size(width: 120, height: 34))
+                    .onTapGesture {
                         impactHaptic.impactOccurred()
                         playback.minimizeToMiniPlayer()
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "chevron.left")
-                                .font(.system(size: 13.5, weight: .bold))
-                            Text("Back")
-                                .font(.system(size: 14, weight: .semibold, design: .rounded))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 13)
-                        .frame(height: 36)
-                        .frostedCapsule(strokeOpacity: 0.14)
                     }
-                    .buttonStyle(.plain)
 
-                    Spacer(minLength: 4)
+                Spacer(minLength: 4)
 
-                    Button {
-                        showCastSheet = true
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "tv.fill")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.88))
-                            Text(castManager.activeDestinationName.isEmpty ? "TV Display" : castManager.activeDestinationName)
-                                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(height: 36)
-                        .frostedCapsule(strokeOpacity: 0.16)
-                    }
-                    .buttonStyle(.plain)
-
-                    Spacer(minLength: 4)
-
-                    Button {
-                        impactHaptic.impactOccurred()
-                        playback.closePlayer()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.9))
-                            .frame(width: 36, height: 36)
-                            .frostedCircle(strokeOpacity: 0.14)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Stop & Close")
+                // Hero Artwork (Apple TV / Apple Music generous proportions & deep ambient shadow)
+                if let movie = playback.currentMovie {
+                    KinoCachedImage(urlString: movie.displayPosterUrl, fallbackUrlString: movie.thumbnailUrl)
+                        .frame(width: posterWidth, height: posterHeight)
+                        .clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                .strokeBorder(.white.opacity(0.14), lineWidth: 0.6)
+                        )
+                        .shadow(color: .black.opacity(0.55), radius: 28, y: 14)
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 4)
-                .padding(.bottom, 6)
 
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 12) {
-                        if let movie = playback.currentMovie {
-                            KinoCachedImage(urlString: movie.displayPosterUrl, fallbackUrlString: movie.thumbnailUrl)
-                                .frame(width: 134, height: 196)
-                                .clipped()
-                                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                        .strokeBorder(.white.opacity(0.15), lineWidth: 0.6)
-                                )
-                                .shadow(color: .black.opacity(0.55), radius: 20, y: 10)
-                                .padding(.top, 2)
+                Spacer(minLength: 18)
 
-                            VStack(spacing: 4) {
-                                Text(movie.title)
-                                    .font(.system(size: 20, weight: .bold, design: .rounded))
-                                    .foregroundStyle(.white)
-                                    .multilineTextAlignment(.center)
-                                    .lineLimit(2)
+                // Left-Aligned Title & Metadata + Right-Aligned Native Apple `⋯` More Circle
+                if let movie = playback.currentMovie {
+                    HStack(alignment: .center, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(movie.title)
+                                .font(.system(size: 20, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .lineLimit(2)
 
-                                HStack(spacing: 6) {
-                                    if !movie.meta.year.isEmpty {
-                                        Text(movie.meta.year)
-                                    }
-                                    if !movie.category.isEmpty {
-                                        if !movie.meta.year.isEmpty { Text("·") }
-                                        Text(movie.category)
-                                    }
-                                    if playback.audioDelayMs != 0 {
-                                        Text("· \(playback.audioDelayMs > 0 ? "+" : "")\(playback.audioDelayMs)ms")
-                                            .foregroundStyle(.white.opacity(0.9))
-                                    }
-                                    if playback.aspectMode != .fit {
-                                        Text("· \(playback.aspectMode.rawValue)")
-                                            .foregroundStyle(.white.opacity(0.88))
-                                    }
+                            HStack(spacing: 5) {
+                                if !movie.meta.year.isEmpty {
+                                    Text(movie.meta.year)
                                 }
-                                .font(.system(size: 12.5, weight: .medium, design: .rounded))
-                                .foregroundStyle(.white.opacity(0.65))
-                                .lineLimit(1)
+                                if !movie.category.isEmpty {
+                                    if !movie.meta.year.isEmpty { Text("·") }
+                                    Text(movie.category)
+                                }
+                                if playback.audioDelayMs != 0 {
+                                    Text("· \(playback.audioDelayMs > 0 ? "+" : "")\(playback.audioDelayMs)ms")
+                                }
                             }
-                            .padding(.horizontal, 24)
+                            .font(.system(size: 14, weight: .medium, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.60))
+                            .lineLimit(1)
                         }
 
-                        // Sleek Frosted Scrubber
-                        scrubberBar
-                            .padding(.horizontal, 22)
+                        Spacer(minLength: 4)
 
-                        // Primary Transport Controls (Pure Matte Frosted Glass)
-                        HStack(spacing: 32) {
+                        Menu {
                             Button {
-                                impactHaptic.impactOccurred()
-                                playback.seek(by: -10)
-                            } label: {
-                                Image(systemName: "gobackward.10")
-                                    .font(.system(size: 21, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 50, height: 50)
-                                    .frostedCircle(strokeOpacity: 0.14)
-                            }
-                            .buttonStyle(.plain)
-
-                            Button {
-                                impactHaptic.impactOccurred()
-                                playback.togglePlayPause()
-                            } label: {
-                                let remotePlaying = castManager.activeCastDevice != nil ? castManager.castIsPlaying : playback.isPlaying
-                                Image(systemName: remotePlaying ? "pause.fill" : "play.fill")
-                                    .font(.system(size: 26, weight: .bold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 66, height: 66)
-                                    .background(
-                                        ZStack {
-                                            Circle().fill(.ultraThinMaterial)
-                                            Circle().fill(Color.white.opacity(0.18))
-                                        }
-                                    )
-                                    .overlay(
-                                        Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.75)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-
-                            Button {
-                                impactHaptic.impactOccurred()
-                                playback.seek(by: 10)
-                            } label: {
-                                Image(systemName: "goforward.10")
-                                    .font(.system(size: 21, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 50, height: 50)
-                                    .frostedCircle(strokeOpacity: 0.14)
-                            }
-                            .buttonStyle(.plain)
-                        }
-
-                        // Full TV Player Tools Dock (Audio Sync, Video Ratio/Crop, Subtitles, Speed, Episodes, AirPlay)
-                        HStack(spacing: 0) {
-                            dockButton(
-                                icon: "waveform",
-                                label: "Audio",
-                                tint: (playback.audioDelayMs != 0 || playback.nightModeEnabled) ? .cyan : .white
-                            ) {
                                 showToolsSheet = true
+                            } label: {
+                                Label("Audio Sync & Night Mode", systemImage: "waveform")
                             }
 
-                            Menu {
+                            Menu("Video Fit") {
                                 ForEach(VideoAspectMode.allCases) { mode in
                                     Button {
                                         impactHaptic.impactOccurred()
                                         playback.aspectMode = mode
                                         playback.updateLayerGravity()
-                                        playback.showToast("Video Ratio: \(mode.rawValue)")
                                     } label: {
                                         Label(mode.rawValue, systemImage: playback.aspectMode == mode ? "checkmark" : "")
                                     }
                                 }
-                            } label: {
-                                VStack(spacing: 3) {
-                                    Image(systemName: "aspectratio")
-                                        .font(.system(size: 15, weight: .semibold))
-                                    Text("Ratio")
-                                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                                        .lineLimit(1)
-                                }
-                                .foregroundStyle(playback.aspectMode == .fit ? .white : .cyan)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 3)
-                                .contentShape(Rectangle())
                             }
 
-                            dockButton(
-                                icon: playback.activeSubtitleLabel == "Off" ? "captions.bubble" : "captions.bubble.fill",
-                                label: "Subtitles",
-                                tint: playback.activeSubtitleLabel == "Off" ? .white : .cyan
-                            ) {
-                                showSubtitlesSheet = true
-                            }
-
-                            Menu {
+                            Menu("Playback Speed") {
                                 ForEach([Float(0.75), 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
                                     Button {
                                         playback.setRate(rate)
@@ -1284,138 +1153,197 @@ struct KinoPlayerView: View {
                                         Label("\(String(format: "%.2gx", rate))", systemImage: playback.playbackRate == rate ? "checkmark" : "")
                                     }
                                 }
-                            } label: {
-                                VStack(spacing: 3) {
-                                    Image(systemName: "gauge.with.needle")
-                                        .font(.system(size: 15, weight: .semibold))
-                                    Text("\(String(format: "%.2gx", playback.playbackRate))")
-                                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                                        .lineLimit(1)
-                                }
-                                .foregroundStyle(playback.playbackRate == 1.0 ? .white : .cyan)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 3)
-                                .contentShape(Rectangle())
                             }
 
                             if playback.currentSeriesGroup != nil {
-                                dockButton(icon: "list.bullet.rectangle", label: "Episodes", tint: .white) {
+                                Button {
                                     showEpisodesSheet = true
+                                } label: {
+                                    Label("Episodes", systemImage: "list.bullet.rectangle")
                                 }
                             }
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 10)
-                        .frostedCapsule(strokeOpacity: 0.13)
-                        .padding(.horizontal, 20)
 
-                        // Quick Audio Delay Stepper + AirPlay Picker (distinct icon, zero duplicate waveform)
-                        HStack(spacing: 10) {
-                            HStack(spacing: 8) {
-                                Image(systemName: "clock.arrow.2.circlepath")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(playback.audioDelayMs == 0 ? .white.opacity(0.75) : .white)
+                            Divider()
 
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text("Audio Sync")
-                                        .font(.system(size: 12, weight: .semibold, design: .rounded))
-                                        .foregroundStyle(.white)
-                                    let sign = playback.audioDelayMs > 0 ? "+" : ""
-                                    Text("\(sign)\(playback.audioDelayMs) ms")
-                                        .font(.system(size: 11, weight: .medium, design: .rounded).monospacedDigit())
-                                        .foregroundStyle(playback.audioDelayMs == 0 ? .white.opacity(0.55) : .white)
-                                }
-
-                                Spacer()
-
-                                Button {
-                                    impactHaptic.impactOccurred()
-                                    playback.adjustAudioDelay(by: -50)
-                                } label: {
-                                    Image(systemName: "minus")
-                                        .font(.system(size: 12, weight: .bold))
-                                        .foregroundStyle(.white)
-                                        .frame(width: 28, height: 28)
-                                        .frostedCircle(strokeOpacity: 0.14)
-                                }
-                                .buttonStyle(.plain)
-
-                                Button {
-                                    impactHaptic.impactOccurred()
-                                    playback.adjustAudioDelay(by: 50)
-                                } label: {
-                                    Image(systemName: "plus")
-                                        .font(.system(size: 12, weight: .bold))
-                                        .foregroundStyle(.white)
-                                        .frame(width: 28, height: 28)
-                                        .frostedCircle(strokeOpacity: 0.14)
-                                }
-                                .buttonStyle(.plain)
+                            Button(role: .destructive) {
+                                impactHaptic.impactOccurred()
+                                playback.closePlayer()
+                            } label: {
+                                Label("Stop & Close", systemImage: "xmark.circle")
                             }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 9)
-                            .frostedSurface(cornerRadius: 16, strokeOpacity: 0.11)
-
-                            AirPlayPickerView(tintColor: .white, activeTintColor: .white)
-                                .frame(width: 46, height: 46)
-                                .frostedSurface(cornerRadius: 16, strokeOpacity: 0.11)
-                        }
-                        .padding(.horizontal, 20)
-
-                        // Unified TV Volume Slider (Chromecast/DLNA + AirPlay)
-                        HStack(spacing: 12) {
-                            Image(systemName: "speaker.fill")
-                                .font(.system(size: 13))
-                                .foregroundStyle(.white.opacity(0.7))
-                            Slider(
-                                value: Binding(
-                                    get: {
-                                        castManager.activeCastDevice != nil
-                                            ? Double(castManager.castVolume)
-                                            : Double(currentVolume)
-                                    },
-                                    set: { newVal in
-                                        if castManager.activeCastDevice != nil {
-                                            castManager.setVolume(Float(newVal))
-                                        } else {
-                                            currentVolume = Float(newVal)
-                                            volumeUpdateTick += 1
-                                        }
-                                    }
-                                ),
-                                in: 0...1
-                            )
-                            .tint(.white)
-                            Image(systemName: "speaker.wave.3.fill")
-                                .font(.system(size: 13))
-                                .foregroundStyle(.white.opacity(0.7))
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                        .frostedSurface(cornerRadius: 16, strokeOpacity: 0.11)
-                        .padding(.horizontal, 20)
-
-                        Button {
-                            impactHaptic.impactOccurred()
-                            playback.stopCastingAndResumeLocal()
                         } label: {
-                            Label("Play Back on iPhone", systemImage: "iphone")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 20)
-                                .padding(.vertical, 10)
-                                .frostedCapsule(strokeOpacity: 0.15)
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(.white.opacity(0.92))
+                                .frame(width: 34, height: 34)
+                                .frostedCircle(strokeOpacity: 0.14)
                         }
-                        .buttonStyle(.plain)
-
-                        Spacer(minLength: 10)
                     }
-                    .frame(width: pageWidth)
+                    .padding(.horizontal, 28)
                 }
-                .frame(width: pageWidth)
+
+                // Clean Apple Scrubber
+                scrubberBar
+                    .padding(.horizontal, 28)
+                    .padding(.top, 20)
+
+                // Spacious Borderless Apple Transport Controls (Apple Music / Apple TV style)
+                HStack(spacing: 48) {
+                    Button {
+                        impactHaptic.impactOccurred()
+                        playback.seek(by: -10)
+                    } label: {
+                        Image(systemName: "gobackward.10")
+                            .font(.system(size: 28, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.92))
+                            .frame(width: 48, height: 48)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        impactHaptic.impactOccurred()
+                        playback.togglePlayPause()
+                    } label: {
+                        Image(systemName: isRemotePlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 44, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 64, height: 64)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        impactHaptic.impactOccurred()
+                        playback.seek(by: 10)
+                    } label: {
+                        Image(systemName: "goforward.10")
+                            .font(.system(size: 28, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.92))
+                            .frame(width: 48, height: 48)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.top, 22)
+
+                // Borderless Apple Volume Slider
+                HStack(spacing: 12) {
+                    Image(systemName: "speaker.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.55))
+
+                    Slider(
+                        value: Binding(
+                            get: {
+                                castManager.activeCastDevice != nil
+                                    ? Double(castManager.castVolume)
+                                    : Double(currentVolume)
+                            },
+                            set: { newVal in
+                                if castManager.activeCastDevice != nil {
+                                    castManager.setVolume(Float(newVal))
+                                } else {
+                                    currentVolume = Float(newVal)
+                                    volumeUpdateTick += 1
+                                }
+                            }
+                        ),
+                        in: 0...1
+                    )
+                    .tint(.white)
+
+                    Image(systemName: "speaker.wave.3.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+                .padding(.horizontal, 28)
+                .padding(.top, 22)
+
+                Spacer(minLength: 16)
+
+                // Minimal Apple Music-Style 3-Action Footer (Subtitles · AirPlay/Cast Destination · Play on iPhone)
+                HStack(alignment: .center) {
+                    Button {
+                        impactHaptic.impactOccurred()
+                        showSubtitlesSheet = true
+                    } label: {
+                        Image(systemName: playback.activeSubtitleLabel == "Off" ? "captions.bubble" : "captions.bubble.fill")
+                            .font(.system(size: 19, weight: .medium))
+                            .foregroundStyle(playback.activeSubtitleLabel == "Off" ? .white.opacity(0.68) : .white)
+                            .frame(width: 48, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer()
+
+                    Button {
+                        impactHaptic.impactOccurred()
+                        showCastSheet = true
+                    } label: {
+                        VStack(spacing: 4) {
+                            Image(systemName: castManager.activeCastDevice != nil ? "tv.fill" : "airplayvideo")
+                                .font(.system(size: 19, weight: .medium))
+                                .foregroundStyle(.white)
+                            Text(destLabel)
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.75))
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer()
+
+                    Button {
+                        impactHaptic.impactOccurred()
+                        playback.stopCastingAndResumeLocal()
+                    } label: {
+                        Image(systemName: "iphone")
+                            .font(.system(size: 19, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.68))
+                            .frame(width: 48, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Play Back on iPhone")
+                }
+                .padding(.horizontal, 34)
+                .padding(.bottom, 16)
             }
-            .frame(width: pageWidth, height: proxy.size.height)
+            .frame(width: pageWidth, height: pageHeight, alignment: .top)
+            .background {
+                ZStack {
+                    Color(red: 0.04, green: 0.045, blue: 0.06)
+                    if let poster = playback.currentMovie?.displayPosterUrl ?? playback.currentMovie?.displayBackdropUrl {
+                        KinoCachedImage(urlString: poster)
+                            .scaledToFill()
+                            .frame(width: pageWidth, height: pageHeight + 160)
+                            .clipped()
+                            .blur(radius: 75)
+                            .opacity(0.42)
+                    }
+                    LinearGradient(
+                        colors: [.black.opacity(0.32), .black.opacity(0.58)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+                .ignoresSafeArea()
             }
+            .gesture(
+                DragGesture(minimumDistance: 24)
+                    .onEnded { value in
+                        if value.translation.height > 80 && abs(value.translation.height) > abs(value.translation.width) {
+                            impactHaptic.impactOccurred()
+                            playback.minimizeToMiniPlayer()
+                        }
+                    }
+            )
         }
     }
 

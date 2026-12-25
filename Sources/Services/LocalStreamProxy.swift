@@ -2,26 +2,55 @@ import Foundation
 import Network
 import Darwin
 
-final class LocalStreamProxy {
+/// Production-grade LAN HTTP/1.1 Range Proxy for Apple AirPlay 2, Chromecast & DLNA.
+/// - Serves both offline/cached local files (via instant FileHandle 206 Range I/O)
+///   and remote Google Photos streams (via high-throughput URLSessionDataDelegate chunk streaming).
+/// - Normalizes Content-Type to video/mp4 and strictly satisfies AirPlay 2's bytes=0-1 probe & parallel Range requests.
+final class LocalStreamProxy: NSObject {
     static let shared = LocalStreamProxy()
 
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "com.finalflasher.kino.proxy", qos: .userInitiated)
     private var activeStream: ResolvedStream?
     private(set) var port: UInt16 = 0
+    private var streamNonce: Int = 0
 
-    private let upstreamSession: URLSession = {
+    private lazy var upstreamSession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 25
         cfg.timeoutIntervalForResource = 60 * 60 * 4
         cfg.httpShouldSetCookies = false
-        return URLSession(configuration: cfg)
+        cfg.httpMaximumConnectionsPerHost = 8
+        let opQueue = OperationQueue()
+        opQueue.maxConcurrentOperationCount = 8
+        opQueue.qualityOfService = .userInitiated
+        return URLSession(configuration: cfg, delegate: self, delegateQueue: opQueue)
     }()
 
-    private init() {}
+    private final class ProxyTaskContext {
+        let conn: NWConnection
+        let requestedRange: String?
+        let fallbackLength: Int64
+        var headersSent = false
+        var isCancelled = false
+
+        init(conn: NWConnection, requestedRange: String?, fallbackLength: Int64) {
+            self.conn = conn
+            self.requestedRange = requestedRange
+            self.fallbackLength = fallbackLength
+        }
+    }
+
+    private let tasksLock = NSLock()
+    private var activeTasks: [Int: ProxyTaskContext] = [:]
+
+    private override init() {
+        super.init()
+    }
 
     func start(for stream: ResolvedStream) -> URL? {
         activeStream = stream
+        streamNonce += 1
         if listener == nil || port == 0 {
             do {
                 let params = NWParameters.tcp
@@ -47,10 +76,21 @@ final class LocalStreamProxy {
             }
         }
         guard port > 0, let ip = Self.wifiIPv4Address() else { return nil }
-        return URL(string: "http://\(ip):\(port)/kino_stream.mp4")
+        return URL(string: "http://\(ip):\(port)/cinemon_\(streamNonce).mp4")
     }
 
     func stop() {
+        tasksLock.lock()
+        let contexts = Array(activeTasks.values)
+        activeTasks.removeAll()
+        tasksLock.unlock()
+        for ctx in contexts {
+            ctx.isCancelled = true
+            ctx.conn.cancel()
+        }
+        upstreamSession.getAllTasks { tasks in
+            tasks.forEach { $0.cancel() }
+        }
         listener?.cancel()
         listener = nil
         port = 0
@@ -59,9 +99,26 @@ final class LocalStreamProxy {
 
     private func handleConnection(_ conn: NWConnection) {
         conn.start(queue: queue)
-        conn.receive(minimumIncompleteLength: 1, maximumLength: 16384) { [weak self] data, _, _, error in
-            guard let self, let data, error == nil,
-                  let reqText = String(data: data, encoding: .utf8),
+        receiveHTTPRequest(on: conn, accumulated: Data())
+    }
+
+    private func receiveHTTPRequest(on conn: NWConnection, accumulated: Data) {
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 16384) { [weak self] data, _, isComplete, error in
+            guard let self else { conn.cancel(); return }
+            if error != nil {
+                conn.cancel()
+                return
+            }
+            var buf = accumulated
+            if let data { buf.append(data) }
+
+            let headerEnd = Data("\r\n\r\n".utf8)
+            if buf.range(of: headerEnd) == nil && !isComplete && buf.count < 32768 {
+                self.receiveHTTPRequest(on: conn, accumulated: buf)
+                return
+            }
+
+            guard let reqText = String(data: buf, encoding: .utf8),
                   let stream = self.activeStream else {
                 conn.cancel()
                 return
@@ -76,16 +133,79 @@ final class LocalStreamProxy {
             for line in lines.dropFirst() {
                 if line.lowercased().hasPrefix("range:") {
                     rangeHeader = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
+                    break
                 }
             }
 
-            Task {
-                await self.proxyToUpstream(conn: conn, method: method, rangeHeader: rangeHeader, stream: stream)
+            if stream.isOfflineLocal && stream.url.isFileURL {
+                self.serveLocalFile(conn: conn, method: method, rangeHeader: rangeHeader, fileURL: stream.url)
+            } else {
+                self.startRemoteProxy(conn: conn, method: method, rangeHeader: rangeHeader, stream: stream)
             }
         }
     }
 
-    private func proxyToUpstream(conn: NWConnection, method: String, rangeHeader: String?, stream: ResolvedStream) async {
+    // MARK: - Instant LAN File Serving (Cached / Offline Videos for AirPlay 2 & Chromecast)
+
+    private func serveLocalFile(conn: NWConnection, method: String, rangeHeader: String?, fileURL: URL) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+                  let fileSize = (attrs[.size] as? NSNumber)?.int64Value,
+                  fileSize > 0 else {
+                self.sendAndClose(conn: conn, data: Data("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n".utf8))
+                return
+            }
+
+            let (start, end, isPartial) = Self.parseRange(rangeHeader, totalSize: fileSize)
+            let length = max(0, end - start + 1)
+
+            var h = isPartial ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n"
+            h += "Content-Type: video/mp4\r\n"
+            h += "Accept-Ranges: bytes\r\n"
+            h += "Access-Control-Allow-Origin: *\r\n"
+            if isPartial {
+                h += "Content-Range: bytes \(start)-\(end)/\(fileSize)\r\n"
+            }
+            h += "Content-Length: \(length)\r\n"
+            h += "Connection: close\r\n\r\n"
+
+            if method == "HEAD" {
+                self.sendAndClose(conn: conn, data: Data(h.utf8))
+                return
+            }
+
+            guard let handle = try? FileHandle(forReadingFrom: fileURL) else {
+                conn.cancel()
+                return
+            }
+            defer { try? handle.close() }
+
+            guard self.sendSync(conn: conn, data: Data(h.utf8)) else {
+                conn.cancel()
+                return
+            }
+
+            do {
+                try handle.seek(toOffset: UInt64(start))
+                var remaining = length
+                let chunkSize = 262_144 // 256 KB chunks for instant LAN AirPlay streaming
+                while remaining > 0 {
+                    let toRead = Int(min(Int64(chunkSize), remaining))
+                    guard let chunk = try handle.read(upToCount: toRead), !chunk.isEmpty else { break }
+                    if !self.sendSync(conn: conn, data: chunk) {
+                        conn.cancel()
+                        return
+                    }
+                    remaining -= Int64(chunk.count)
+                }
+            } catch {}
+            conn.cancel()
+        }
+    }
+
+    // MARK: - High-Throughput Remote Proxy (Google Photos -> AirPlay 2 / Chromecast)
+
+    private func startRemoteProxy(conn: NWConnection, method: String, rangeHeader: String?, stream: ResolvedStream) {
         var req = URLRequest(url: stream.url)
         req.httpMethod = method == "HEAD" ? "HEAD" : "GET"
         for (k, v) in stream.headers {
@@ -95,50 +215,49 @@ final class LocalStreamProxy {
             req.setValue(rangeHeader, forHTTPHeaderField: "Range")
         }
 
-        do {
-            if method == "HEAD" {
-                let (_, resp) = try await upstreamSession.data(for: req)
-                guard let http = resp as? HTTPURLResponse else { conn.cancel(); return }
-                let headerStr = buildResponseHeaders(http: http, fallbackLength: stream.contentLength)
-                sendAndClose(conn: conn, data: Data(headerStr.utf8))
-                return
-            }
+        let task = upstreamSession.dataTask(with: req)
+        let ctx = ProxyTaskContext(conn: conn, requestedRange: rangeHeader, fallbackLength: stream.contentLength)
+        tasksLock.lock()
+        activeTasks[task.taskIdentifier] = ctx
+        tasksLock.unlock()
 
-            let (bytes, resp) = try await upstreamSession.bytes(for: req)
-            guard let http = resp as? HTTPURLResponse else { conn.cancel(); return }
-            let headerStr = buildResponseHeaders(http: http, fallbackLength: stream.contentLength)
-            guard await sendAsync(conn: conn, data: Data(headerStr.utf8)) else {
-                conn.cancel()
-                return
-            }
-
-            var buffer = Data()
-            buffer.reserveCapacity(65536)
-            for try await byte in bytes {
-                buffer.append(byte)
-                if buffer.count >= 65536 {
-                    let chunk = buffer
-                    buffer.removeAll(keepingCapacity: true)
-                    if !(await sendAsync(conn: conn, data: chunk)) {
-                        conn.cancel()
-                        return
-                    }
+        conn.stateUpdateHandler = { [weak self, weak task] state in
+            if case .cancelled = state {
+                ctx.isCancelled = true
+                task?.cancel()
+                if let tid = task?.taskIdentifier {
+                    self?.removeTask(tid)
+                }
+            } else if case .failed = state {
+                ctx.isCancelled = true
+                task?.cancel()
+                if let tid = task?.taskIdentifier {
+                    self?.removeTask(tid)
                 }
             }
-            if !buffer.isEmpty {
-                _ = await sendAsync(conn: conn, data: buffer)
-            }
-            conn.cancel()
-        } catch {
-            conn.cancel()
         }
+        task.resume()
+    }
+
+    private func removeTask(_ id: Int) {
+        tasksLock.lock()
+        activeTasks.removeValue(forKey: id)
+        tasksLock.unlock()
+    }
+
+    private func normalizedContentType(from http: HTTPURLResponse) -> String {
+        let raw = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+        if raw.contains("mpegurl") || raw.contains("m3u8") { return raw }
+        if raw.contains("video/mp4") || raw.contains("video/quicktime") { return raw }
+        // AirPlay 2 strictly requires video/mp4 (rejects application/octet-stream from Google Photos =dv)
+        return "video/mp4"
     }
 
     private func buildResponseHeaders(http: HTTPURLResponse, fallbackLength: Int64) -> String {
         let status = http.statusCode
         let statusText = status == 206 ? "Partial Content" : "OK"
         var h = "HTTP/1.1 \(status) \(statusText)\r\n"
-        h += "Content-Type: \(http.value(forHTTPHeaderField: "Content-Type") ?? "video/mp4")\r\n"
+        h += "Content-Type: \(normalizedContentType(from: http))\r\n"
         h += "Accept-Ranges: bytes\r\n"
         h += "Access-Control-Allow-Origin: *\r\n"
         if let cr = http.value(forHTTPHeaderField: "Content-Range") {
@@ -153,12 +272,33 @@ final class LocalStreamProxy {
         return h
     }
 
-    private func sendAsync(conn: NWConnection, data: Data) async -> Bool {
-        await withCheckedContinuation { cont in
-            conn.send(content: data, completion: .contentProcessed { err in
-                cont.resume(returning: err == nil)
-            })
+    private static func parseRange(_ header: String?, totalSize: Int64) -> (Int64, Int64, Bool) {
+        guard let header, header.lowercased().hasPrefix("bytes=") else {
+            return (0, totalSize - 1, false)
         }
+        let spec = header.dropFirst(6).split(separator: ",").first.map(String.init) ?? ""
+        let parts = spec.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return (0, totalSize - 1, false) }
+        let sStr = parts[0].trimmingCharacters(in: .whitespaces)
+        let eStr = parts[1].trimmingCharacters(in: .whitespaces)
+        if sStr.isEmpty, let suffix = Int64(eStr) {
+            let start = max(0, totalSize - suffix)
+            return (start, totalSize - 1, true)
+        }
+        let start = min(max(Int64(sStr) ?? 0, 0), totalSize - 1)
+        let end = eStr.isEmpty ? (totalSize - 1) : min(max(Int64(eStr) ?? (totalSize - 1), start), totalSize - 1)
+        return (start, end, true)
+    }
+
+    private func sendSync(conn: NWConnection, data: Data) -> Bool {
+        let sema = DispatchSemaphore(value: 0)
+        var ok = false
+        conn.send(content: data, completion: .contentProcessed { err in
+            ok = (err == nil)
+            sema.signal()
+        })
+        _ = sema.wait(timeout: .now() + 15)
+        return ok
     }
 
     private func sendAndClose(conn: NWConnection, data: Data) {
@@ -197,5 +337,57 @@ final class LocalStreamProxy {
             ptr = interface.ifa_next
         }
         return address
+    }
+}
+
+extension LocalStreamProxy: URLSessionDataDelegate {
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        tasksLock.lock()
+        let ctx = activeTasks[dataTask.taskIdentifier]
+        tasksLock.unlock()
+
+        guard let ctx, !ctx.isCancelled, let http = response as? HTTPURLResponse else {
+            completionHandler(.cancel)
+            return
+        }
+
+        let headerStr = buildResponseHeaders(http: http, fallbackLength: ctx.fallbackLength)
+        ctx.headersSent = true
+        if !sendSync(conn: ctx.conn, data: Data(headerStr.utf8)) {
+            ctx.isCancelled = true
+            ctx.conn.cancel()
+            completionHandler(.cancel)
+            return
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        tasksLock.lock()
+        let ctx = activeTasks[dataTask.taskIdentifier]
+        tasksLock.unlock()
+
+        guard let ctx, !ctx.isCancelled else {
+            dataTask.cancel()
+            return
+        }
+        if !sendSync(conn: ctx.conn, data: data) {
+            ctx.isCancelled = true
+            ctx.conn.cancel()
+            dataTask.cancel()
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        tasksLock.lock()
+        let ctx = activeTasks.removeValue(forKey: task.taskIdentifier)
+        tasksLock.unlock()
+
+        ctx?.conn.cancel()
     }
 }

@@ -121,7 +121,11 @@ final class PlaybackEngine: NSObject, ObservableObject {
 
     func configureAudioSession() {
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .moviePlayback, options: [.allowAirPlay, .allowBluetoothA2DP])
+        do {
+            try session.setCategory(.playback, mode: .moviePlayback, policy: .longFormVideo)
+        } catch {
+            try? session.setCategory(.playback, mode: .moviePlayback, options: [.allowAirPlay, .allowBluetoothA2DP])
+        }
         try? session.setActive(true)
     }
 
@@ -379,10 +383,16 @@ final class PlaybackEngine: NSObject, ObservableObject {
 
         let asset: AVURLAsset
         if stream.isOfflineLocal {
-            isUsingLocalProxyForAirPlay = false
-            asset = AVURLAsset(url: stream.url)
-        } else if isAirPlay, let proxyUrl = LocalStreamProxy.shared.start(for: stream) {
-            // Route AirPlay 2 through LAN LocalStreamProxy (no custom headers needed; TV fetches cleanly over Wi-Fi)
+            // Offline/cached local video: stream via LAN proxy when AirPlay is active so TV plays instantly, else direct file://
+            if isAirPlay, let proxyUrl = LocalStreamProxy.shared.start(for: stream) {
+                isUsingLocalProxyForAirPlay = true
+                asset = AVURLAsset(url: proxyUrl)
+            } else {
+                isUsingLocalProxyForAirPlay = false
+                asset = AVURLAsset(url: stream.url)
+            }
+        } else if let proxyUrl = LocalStreamProxy.shared.start(for: stream) {
+            // Always serve remote streams via LAN proxy on Wi-Fi so AirPlay 2 TV handoff works on frame 1 without stripped headers
             isUsingLocalProxyForAirPlay = true
             asset = AVURLAsset(url: proxyUrl)
         } else {
@@ -392,8 +402,8 @@ final class PlaybackEngine: NSObject, ObservableObject {
         let item = AVPlayerItem(asset: asset)
         item.preferredForwardBufferDuration = stream.isOriginal ? 18.0 : 12.0
 
-        // Skip local MTAudioProcessingTap during AirPlay 2 (Apple blocks external video handoff when audioMix tap is attached)
-        if !isAirPlay {
+        // Only attach MTAudioProcessingTap when user actually enabled Audio Delay or Night Mode (never during AirPlay 2)
+        if !isAirPlay && (audioDelayMs != 0 || nightModeEnabled) {
             let tapCtx = audioTapContext
             Task {
                 if !CastManager.shared.isAirPlayActive,
@@ -895,19 +905,18 @@ final class PlaybackEngine: NSObject, ObservableObject {
     func handleAirPlayRouteChanged(isAirPlayActive: Bool) {
         isExternalDisplayActive = isAirPlayActive || (externalWindow != nil)
         guard CastManager.shared.activeCastDevice == nil,
-              let stream = currentStream,
-              !stream.isOfflineLocal else {
+              let stream = currentStream else {
             updateNowPlayingInfo()
             return
         }
         if isAirPlayActive {
-            // Drop MTAudioProcessingTap immediately and re-route through LAN LocalStreamProxy so TV gets stream
+            // Drop MTAudioProcessingTap immediately and ensure both cached local & remote videos stream via LAN proxy
             player.currentItem?.audioMix = nil
             if !isUsingLocalProxyForAirPlay {
                 let pos = currentTime
                 startAVPlayer(stream: stream, resumeSec: pos)
             }
-        } else if isUsingLocalProxyForAirPlay {
+        } else if stream.isOfflineLocal && isUsingLocalProxyForAirPlay {
             let pos = currentTime
             startAVPlayer(stream: stream, resumeSec: pos)
         }
