@@ -175,6 +175,7 @@ struct NativeAirPlayVolumeSlider: UIViewRepresentable {
     final class StyledVolumeContainer: UIView {
         let volumeView = MPVolumeView(frame: .zero)
         var onSliderAvailable: ((StyledVolumeContainer) -> Void)?
+        private weak var styledSlider: UISlider?
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -201,11 +202,12 @@ struct NativeAirPlayVolumeSlider: UIViewRepresentable {
         }
 
         private func applyMonochromeStyle() {
-            if let slider = volumeView.subviews.compactMap({ $0 as? UISlider }).first {
-                slider.minimumTrackTintColor = .white
-                slider.maximumTrackTintColor = UIColor.white.withAlphaComponent(0.24)
-                slider.tintColor = .white
-            }
+            guard let slider = volumeView.subviews.compactMap({ $0 as? UISlider }).first,
+                  styledSlider !== slider else { return }
+            styledSlider = slider
+            slider.minimumTrackTintColor = .white
+            slider.maximumTrackTintColor = UIColor.white.withAlphaComponent(0.24)
+            slider.tintColor = .white
         }
     }
 

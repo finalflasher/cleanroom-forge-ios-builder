@@ -33,6 +33,9 @@ final class CastManager: ObservableObject {
     private var isPlayerExternalVideoActive: Bool = false
     private var lastTvVolumeSentAt: Date = .distantPast
     private var pendingTvVolumeTask: Task<Void, Never>?
+    private var isSsdpScanning: Bool = false
+    private var lastSsdpScanAt: Date = .distantPast
+    private var pendingAirPlayVolumeAfterScan: Float? = nil
 
     private init() {
         refreshAirPlayAndExternalStatus()
@@ -97,9 +100,7 @@ final class CastManager: ObservableObject {
         if wasAirPlay != isAirPlayActive {
             PlaybackEngine.shared.handleAirPlayRouteChanged(isAirPlayActive: isAirPlayActive)
             if isAirPlayActive && !discoveredDevices.contains(where: { $0.renderingControlURL != nil }) {
-                Task.detached { [weak self] in
-                    await self?.runSsdpDiscovery()
-                }
+                triggerSsdpScanIfNeeded(force: false)
             }
         }
     }
@@ -109,9 +110,7 @@ final class CastManager: ObservableObject {
     func startDiscovery() {
         isScanning = true
         startChromecastBonjourDiscovery()
-        Task.detached { [weak self] in
-            await self?.runSsdpDiscovery()
-        }
+        triggerSsdpScanIfNeeded(force: true)
         DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) { [weak self] in
             self?.isScanning = false
         }
@@ -184,46 +183,76 @@ final class CastManager: ObservableObject {
         return raw
     }
 
-    private func runSsdpDiscovery() async {
-        let sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
-        guard sock >= 0 else { return }
-        defer { close(sock) }
-
-        var tv = timeval(tv_sec: 2, tv_usec: 500_000)
-        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-
-        var dest = sockaddr_in()
-        dest.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        dest.sin_family = sa_family_t(AF_INET)
-        dest.sin_port = in_port_t(1900).bigEndian
-        inet_pton(AF_INET, "239.255.255.250", &dest.sin_addr)
-
-        let targets = [
-            "urn:schemas-upnp-org:service:AVTransport:1",
-            "urn:schemas-upnp-org:service:RenderingControl:1"
-        ]
-        for st in targets {
-            let msearch = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: \(st)\r\n\r\n"
-            let reqBytes = Array(msearch.utf8)
-            withUnsafePointer(to: &dest) { ptr in
-                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
-                    _ = sendto(sock, reqBytes, reqBytes.count, 0, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+    private func triggerSsdpScanIfNeeded(force: Bool) {
+        let now = Date()
+        if isSsdpScanning { return }
+        if !force && now.timeIntervalSince(lastSsdpScanAt) < 12.0 { return }
+        isSsdpScanning = true
+        lastSsdpScanAt = now
+        Task.detached(priority: .utility) { [weak self] in
+            guard let self else { return }
+            await self.runSsdpDiscovery()
+            await MainActor.run {
+                self.isSsdpScanning = false
+                if let pendingVol = self.pendingAirPlayVolumeAfterScan,
+                   let tv = self.matchedLanTvForVolume() {
+                    self.pendingAirPlayVolumeAfterScan = nil
+                    self.sendThrottledDlnaVolume(device: tv, level: pendingVol)
                 }
             }
         }
+    }
 
-        var locations = Set<String>()
-        var buf = [UInt8](repeating: 0, count: 4096)
-        let deadline = Date().addingTimeInterval(2.8)
-        while Date() < deadline {
-            let n = recv(sock, &buf, buf.count, 0)
-            if n <= 0 { break }
-            let resp = String(decoding: buf[0..<n], as: UTF8.self)
-            for line in resp.components(separatedBy: "\r\n") {
-                if line.lowercased().hasPrefix("location:") {
-                    let loc = line.dropFirst(9).trimmingCharacters(in: .whitespacesAndNewlines)
-                    if loc.hasPrefix("http") { locations.insert(loc) }
+    private nonisolated func runSsdpDiscovery() async {
+        // Run blocking UDP SSDP socket strictly on a background GCD utility queue (NEVER on MainActor!)
+        let locations: Set<String> = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                var found = Set<String>()
+                let sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+                guard sock >= 0 else {
+                    continuation.resume(returning: found)
+                    return
                 }
+                defer { close(sock) }
+
+                var tv = timeval(tv_sec: 1, tv_usec: 600_000)
+                setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+                var dest = sockaddr_in()
+                dest.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+                dest.sin_family = sa_family_t(AF_INET)
+                dest.sin_port = in_port_t(1900).bigEndian
+                inet_pton(AF_INET, "239.255.255.250", &dest.sin_addr)
+
+                let targets = [
+                    "urn:schemas-upnp-org:service:RenderingControl:1",
+                    "urn:schemas-upnp-org:service:AVTransport:1",
+                    "urn:schemas-upnp-org:device:MediaRenderer:1"
+                ]
+                for st in targets {
+                    let msearch = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: \(st)\r\n\r\n"
+                    let reqBytes = Array(msearch.utf8)
+                    withUnsafePointer(to: &dest) { ptr in
+                        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                            _ = sendto(sock, reqBytes, reqBytes.count, 0, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+                        }
+                    }
+                }
+
+                var buf = [UInt8](repeating: 0, count: 4096)
+                let deadline = Date().addingTimeInterval(2.0)
+                while Date() < deadline {
+                    let n = recv(sock, &buf, buf.count, 0)
+                    if n <= 0 { break }
+                    let resp = String(decoding: buf[0..<n], as: UTF8.self)
+                    for line in resp.components(separatedBy: "\r\n") {
+                        if line.lowercased().hasPrefix("location:") {
+                            let loc = line.dropFirst(9).trimmingCharacters(in: .whitespacesAndNewlines)
+                            if loc.hasPrefix("http") { found.insert(loc) }
+                        }
+                    }
+                }
+                continuation.resume(returning: found)
             }
         }
 
@@ -234,7 +263,7 @@ final class CastManager: ObservableObject {
         }
     }
 
-    private func fetchDlnaDeviceDescription(location: String) async -> DiscoveredCastDevice? {
+    private nonisolated func fetchDlnaDeviceDescription(location: String) async -> DiscoveredCastDevice? {
         guard let url = URL(string: location),
               let (data, _) = try? await URLSession.shared.data(from: url),
               let xml = String(data: data, encoding: .utf8) else { return nil }
@@ -271,7 +300,7 @@ final class CastManager: ObservableObject {
         )
     }
 
-    private func extractXmlTag(_ tag: String, in xml: String) -> String? {
+    private nonisolated func extractXmlTag(_ tag: String, in xml: String) -> String? {
         guard let start = xml.range(of: "<\(tag)>"),
               let end = xml.range(of: "</\(tag)>", range: start.upperBound..<xml.endIndex) else { return nil }
         return String(xml[start.upperBound..<end.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -381,20 +410,18 @@ final class CastManager: ObservableObject {
     /// AVPlayer stream volume and the LAN Smart TV's UPnP RenderingControl:1 hardware volume.
     func setAirPlayAndTvVolume(_ level: Float) {
         let clamped = min(max(level, 0), 1)
-        castVolume = clamped
+        if abs(castVolume - clamped) > 0.004 {
+            castVolume = clamped
+        }
         PlaybackEngine.shared.player.volume = clamped
 
         if let tv = matchedLanTvForVolume() {
+            pendingAirPlayVolumeAfterScan = nil
             sendThrottledDlnaVolume(device: tv, level: clamped)
         } else {
-            // Trigger one-shot SSDP discovery in case the TV wasn't scanned yet
-            Task.detached { [weak self] in
-                await self?.runSsdpDiscovery()
-                await MainActor.run {
-                    guard let self, let tv = self.matchedLanTvForVolume() else { return }
-                    self.sendThrottledDlnaVolume(device: tv, level: clamped)
-                }
-            }
+            // Remember latest desired volume and trigger deduplicated off-main-thread SSDP scan
+            pendingAirPlayVolumeAfterScan = clamped
+            triggerSsdpScanIfNeeded(force: false)
         }
     }
 
@@ -422,10 +449,12 @@ final class CastManager: ObservableObject {
         pendingTvVolumeTask?.cancel()
         if elapsed >= 0.08 {
             lastTvVolumeSentAt = now
-            Task { await sendDlnaSetVolume(device: device, level: level) }
+            Task.detached(priority: .userInitiated) { [weak self] in
+                await self?.sendDlnaSetVolume(device: device, level: level)
+            }
         } else {
             let waitNs = UInt64((0.08 - elapsed) * 1_000_000_000)
-            pendingTvVolumeTask = Task { [weak self] in
+            pendingTvVolumeTask = Task.detached(priority: .userInitiated) { [weak self] in
                 try? await Task.sleep(nanoseconds: waitNs)
                 guard !Task.isCancelled else { return }
                 await MainActor.run { self?.lastTvVolumeSentAt = Date() }
@@ -686,7 +715,7 @@ final class CastManager: ObservableObject {
         _ = try? await URLSession.shared.data(for: req)
     }
 
-    private func sendDlnaSetVolume(device: DiscoveredCastDevice, level: Float) async {
+    private nonisolated func sendDlnaSetVolume(device: DiscoveredCastDevice, level: Float) async {
         guard let url = device.renderingControlURL else { return }
         let desiredVol = Int(round(min(max(level, 0), 1) * 100.0))
         let soap = """
