@@ -20,26 +20,67 @@ final class PlaybackEngine: NSObject, ObservableObject {
     @Published var playbackRate: Float = 1.0
     @Published var aspectMode: VideoAspectMode = .fit
     @Published var errorMessage: String? = nil
+    @Published var statusToast: String? = nil
     @Published var isExternalDisplayActive = false
     @Published var isPiPActive = false
     @Published var isPiPPossible = false
 
+    // Kino v1.3.0 Controls State
+    @Published var audioDelayMs: Int = 0
+    @Published var nightModeEnabled: Bool = false
+    @Published var sleepTimerOption: SleepTimerOption = .off
+    @Published var sleepTimerRemainingSec: Int = 0
+
+    // Subtitles & Skip Intro
+    @Published var embeddedSubtitleNames: [String] = []
+    @Published var selectedEmbeddedSubtitleIndex: Int? = nil
+    @Published var externalSubtitleCues: [SubtitleCue] = []
+    @Published var activeSubtitleText: String = ""
+    @Published var activeSubtitleLabel: String = "Off"
+    @Published var introInterval: IntroInterval? = nil
+    @Published var showSkipIntro = false
+    private var dismissedIntroForCurrentMovie = false
+
+    // Auto-Next Episode Countdown
+    @Published var nextEpisodeCandidate: MovieItem? = nil
+    @Published var showNextEpisodeCard = false
+    @Published var nextEpisodeCountdown = 10
+    private var dismissedNextEpisodeForCurrentMovie = false
+
     let player = AVPlayer()
+    private let audioTapContext = AudioProcessorTapContext()
     private var timeObserver: Any?
     private var statusObserver: NSKeyValueObservation?
     private var externalPlaybackObserver: NSKeyValueObservation?
     private var timeControlObserver: NSKeyValueObservation?
     private var pipPossibleObserver: NSKeyValueObservation?
     private var autoPiPCancellable: AnyCancellable?
+    private var sleepTimerTask: Task<Void, Never>?
+    private var toastTask: Task<Void, Never>?
     private weak var phonePlayerLayer: AVPlayerLayer?
     private var externalWindow: UIWindow?
     private var externalPlayerLayer: AVPlayerLayer?
     private var pipController: AVPictureInPictureController?
     private var artworkImage: UIImage?
     private var didFallbackToMP4 = false
+    private var isSwitchingToDash = false
 
     private var keepAliveEngine: AVAudioEngine?
     private var keepAliveNode: AVAudioPlayerNode?
+
+    private static let endTimeFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "h:mm a"
+        return df
+    }()
+
+    var estimatedEndTimeText: String {
+        guard duration > 5 else { return "" }
+        let remain = max(0, duration - currentTime)
+        let rate = max(Double(playbackRate), 0.25)
+        let finishDate = Date().addingTimeInterval(remain / rate)
+        return "Ends at \(Self.endTimeFormatter.string(from: finishDate))"
+    }
 
     private override init() {
         super.init()
@@ -47,6 +88,8 @@ final class PlaybackEngine: NSObject, ObservableObject {
         configurePlayerDefaults()
         configureRemoteCommands()
         observeLifecycleAndScreens()
+        nightModeEnabled = KinoSettings.shared.nightModeEnabled
+        audioTapContext.nightModeEnabled = nightModeEnabled
         autoPiPCancellable = KinoSettings.shared.$autoPiP.sink { [weak self] enabled in
             self?.pipController?.canStartPictureInPictureAutomaticallyFromInline = enabled
         }
@@ -101,6 +144,27 @@ final class PlaybackEngine: NSObject, ObservableObject {
                         self.duration = d
                     }
                 }
+
+                // Update external SRT subtitle cue
+                self.updateActiveSubtitleCue()
+
+                // Update Skip Intro pill
+                if let intro = self.introInterval, !self.dismissedIntroForCurrentMovie {
+                    self.showSkipIntro = (self.currentTime >= intro.startSec && self.currentTime <= intro.endSec)
+                } else {
+                    self.showSkipIntro = false
+                }
+
+                // Auto-Next Episode countdown in final 15 seconds
+                self.evaluateAutoNextEpisode()
+
+                // End-of-movie Sleep Timer
+                if self.sleepTimerOption == .endOfMovie, self.duration > 30, (self.duration - self.currentTime) <= 1.5, self.isPlaying {
+                    self.player.pause()
+                    self.sleepTimerOption = .off
+                    self.showToast("Sleep Timer paused playback")
+                }
+
                 if let movie = self.currentMovie, self.duration > 15, Int(self.currentTime) % 5 == 0 {
                     KinoSettings.shared.saveProgress(mediaKey: movie.mediaKey, positionSec: self.currentTime, durationSec: self.duration)
                 }
@@ -110,17 +174,38 @@ final class PlaybackEngine: NSObject, ObservableObject {
         }
     }
 
-    func play(movie: MovieItem, qualityOverride: StreamQualityPreference? = nil) {
+    func play(movie: MovieItem, qualityOverride: StreamQualityPreference? = nil, forceStartPosition: Double? = nil) {
         currentMovie = movie
         isPresented = true
         isResolving = true
         errorMessage = nil
         artworkImage = nil
+        isSwitchingToDash = false
         didFallbackToMP4 = (qualityOverride == .auto1080p || qualityOverride == .hd720p)
+        dismissedIntroForCurrentMovie = false
+        dismissedNextEpisodeForCurrentMovie = false
+        showNextEpisodeCard = false
+        showSkipIntro = false
+        introInterval = nil
+        externalSubtitleCues = []
+        activeSubtitleText = ""
+        activeSubtitleLabel = "Off"
+        embeddedSubtitleNames = []
+        selectedEmbeddedSubtitleIndex = nil
+
+        // Load per-movie audio delay & night mode
+        let savedDelay = KinoSettings.shared.audioDelayMs(for: movie.mediaKey)
+        audioDelayMs = savedDelay
+        audioTapContext.delayMs = savedDelay
+        nightModeEnabled = KinoSettings.shared.nightModeEnabled
+        audioTapContext.nightModeEnabled = nightModeEnabled
+
+        nextEpisodeCandidate = KinoRepository.shared.nextEpisode(after: movie)
         configureAudioSession()
 
+        // Background artwork & intro lookup
         if let url = URL(string: movie.displayPosterUrl) {
-            Task.detached { [weak self] in
+            Task.detached(priority: .background) { [weak self] in
                 if let (data, _) = try? await URLSession.shared.data(from: url),
                    let img = UIImage(data: data) {
                     await MainActor.run {
@@ -130,14 +215,59 @@ final class PlaybackEngine: NSObject, ObservableObject {
                 }
             }
         }
+        Task.detached(priority: .utility) { [weak self] in
+            if let intro = await SubtitleAndIntroService.shared.fetchIntroInterval(for: movie) {
+                await MainActor.run {
+                    if self?.currentMovie?.id == movie.id {
+                        self?.introInterval = intro
+                    }
+                }
+            }
+        }
+
+        let resumeSec: Double
+        if let forced = forceStartPosition {
+            resumeSec = forced
+        } else {
+            resumeSec = KinoSettings.shared.progressMap[movie.mediaKey].flatMap { $0.isFinished ? nil : $0.positionSec } ?? 0
+        }
+
+        // Priority 0: Offline Downloaded Local File!
+        if qualityOverride == nil, let localURL = OfflineDownloadManager.shared.localFileURL(for: movie.mediaKey) {
+            let offlineStream = ResolvedStream(
+                url: localURL,
+                titleHint: movie.rawFilename,
+                isOriginal: false,
+                qualityLabel: "Offline Saved",
+                headers: [:],
+                contentLength: -1,
+                supportsRange: true,
+                isDashFastSeek: true,
+                isOfflineLocal: true
+            )
+            currentStream = offlineStream
+            isResolving = false
+            startAVPlayer(stream: offlineStream, resumeSec: resumeSec)
+            startLiveActivity(for: movie, stream: offlineStream)
+            return
+        }
+
+        // Smart Auto-4K -> DASH Resume Rule:
+        // Start from 0:00 in Original 4K (=dv); if resuming mid-movie (> 30s), start directly in Fast-Seek DASH 1080p!
+        let basePref = qualityOverride ?? KinoSettings.shared.preferredQuality
+        let effectivePref: StreamQualityPreference
+        if basePref == .smartAuto4K && resumeSec > 30 {
+            effectivePref = .auto1080p
+            showToast("Resuming in DASH Fast-Seek")
+        } else {
+            effectivePref = basePref
+        }
 
         Task {
             do {
-                let stream = try await KinoRepository.shared.resolveStream(for: movie, qualityOverride: qualityOverride)
+                let stream = try await KinoRepository.shared.resolveStream(for: movie, qualityOverride: effectivePref)
                 self.currentStream = stream
                 self.isResolving = false
-
-                let resumeSec = KinoSettings.shared.progressMap[movie.mediaKey].flatMap { $0.isFinished ? nil : $0.positionSec } ?? 0
 
                 if let castDev = CastManager.shared.activeCastDevice {
                     self.player.pause()
@@ -160,27 +290,42 @@ final class PlaybackEngine: NSObject, ObservableObject {
     private func startAVPlayer(stream: ResolvedStream, resumeSec: Double) {
         stopBackgroundCastKeepAlive()
         configureAudioSession()
-        let asset = AVURLAsset(url: stream.url, options: ["AVURLAssetHTTPHeaderFieldsKey": stream.headers])
+
+        let asset: AVURLAsset
+        if stream.isOfflineLocal {
+            asset = AVURLAsset(url: stream.url)
+        } else {
+            asset = AVURLAsset(url: stream.url, options: ["AVURLAssetHTTPHeaderFieldsKey": stream.headers])
+        }
         let item = AVPlayerItem(asset: asset)
-        item.preferredForwardBufferDuration = 12.0
+        item.preferredForwardBufferDuration = stream.isOriginal ? 18.0 : 12.0
+
+        // Attach real-time Audio Delay + Night Mode processing tap
+        let tapCtx = audioTapContext
+        Task {
+            if let mix = await AudioProcessorTapFactory.makeAudioMix(for: item, context: tapCtx) {
+                item.audioMix = mix
+            }
+        }
 
         statusObserver = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
             Task { @MainActor in
                 guard let self else { return }
                 if observed.status == .failed {
-                    // If an Original (=dv) MKV file isn't supported natively by AVPlayer, transparently fall back to 1080p MP4!
                     if stream.isOriginal && !self.didFallbackToMP4, let movie = self.currentMovie {
                         self.didFallbackToMP4 = true
-                        self.play(movie: movie, qualityOverride: .auto1080p)
+                        self.showToast("Switching to 1080p DASH…")
+                        self.play(movie: movie, qualityOverride: .auto1080p, forceStartPosition: max(resumeSec, self.currentTime))
                         return
                     }
                     self.errorMessage = observed.error?.localizedDescription ?? "Video playback failed."
                 } else if observed.status == .readyToPlay {
                     if resumeSec > 5 {
-                        await self.player.seek(to: CMTime(seconds: resumeSec, preferredTimescale: 600))
+                        await self.player.seek(to: CMTime(seconds: resumeSec, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
                     }
                     self.player.rate = self.playbackRate
                     self.pipController?.canStartPictureInPictureAutomaticallyFromInline = KinoSettings.shared.autoPiP
+                    self.discoverEmbeddedSubtitles(for: observed)
                     self.attachExternalDisplayIfConnected()
                     self.updateNowPlayingInfo()
                     self.syncLiveActivity(force: true)
@@ -193,6 +338,221 @@ final class PlaybackEngine: NSObject, ObservableObject {
         attachExternalDisplayIfConnected()
         updateNowPlayingInfo()
     }
+
+    // MARK: - Smart Auto-4K -> DASH Seek Switch
+
+    func seek(by deltaSeconds: Double) {
+        seek(to: max(0, min(duration > 0 ? duration : currentTime + deltaSeconds, currentTime + deltaSeconds)))
+    }
+
+    func seek(to seconds: Double) {
+        let clamped = max(0, seconds)
+        let jumpDistance = abs(clamped - currentTime)
+
+        // Kino Smart Auto-4K -> DASH Seek Switch:
+        // If playing Original 4K (=dv) and user seeks far (> 60s), switch seamlessly to DASH 1080p for instant <1s seeking!
+        if CastManager.shared.activeCastDevice == nil,
+           let stream = currentStream,
+           let movie = currentMovie,
+           stream.isOriginal,
+           !stream.isOfflineLocal,
+           !isSwitchingToDash,
+           KinoSettings.shared.preferredQuality == .smartAuto4K,
+           jumpDistance > 60 {
+            isSwitchingToDash = true
+            currentTime = clamped
+            showToast("Switched to DASH Fast-Seek")
+            Task {
+                do {
+                    let dashStream = try await KinoRepository.shared.resolveStream(for: movie, qualityOverride: .auto1080p)
+                    self.currentStream = dashStream
+                    self.isSwitchingToDash = false
+                    self.startAVPlayer(stream: dashStream, resumeSec: clamped)
+                } catch {
+                    self.isSwitchingToDash = false
+                    let target = CMTime(seconds: clamped, preferredTimescale: 600)
+                    self.player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+                }
+            }
+            return
+        }
+
+        currentTime = clamped
+        if CastManager.shared.activeCastDevice != nil {
+            CastManager.shared.seek(to: clamped)
+            updateNowPlayingInfo()
+            syncLiveActivity(force: true)
+            return
+        }
+        let target = CMTime(seconds: clamped, preferredTimescale: 600)
+        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+        updateNowPlayingInfo()
+        syncLiveActivity(force: true)
+    }
+
+    // MARK: - Audio Delay, Night Mode, Sleep Timer
+
+    func adjustAudioDelay(by deltaMs: Int) {
+        setAudioDelay(audioDelayMs + deltaMs)
+    }
+
+    func setAudioDelay(_ ms: Int) {
+        let clamped = min(max(ms, -500), 1000)
+        audioDelayMs = clamped
+        audioTapContext.delayMs = max(0, clamped)
+        if let movie = currentMovie {
+            KinoSettings.shared.setAudioDelayMs(clamped, for: movie.mediaKey)
+        }
+        let sign = clamped > 0 ? "+" : ""
+        showToast("Audio Delay: \(sign)\(clamped) ms")
+    }
+
+    func toggleNightMode() {
+        nightModeEnabled.toggle()
+        audioTapContext.nightModeEnabled = nightModeEnabled
+        KinoSettings.shared.nightModeEnabled = nightModeEnabled
+        showToast(nightModeEnabled ? "Night Mode ON (Dialogue Boost)" : "Night Mode OFF")
+    }
+
+    func setSleepTimer(_ option: SleepTimerOption) {
+        sleepTimerTask?.cancel()
+        sleepTimerOption = option
+        if option == .off {
+            sleepTimerRemainingSec = 0
+            showToast("Sleep Timer Off")
+            return
+        }
+        if option == .endOfMovie {
+            sleepTimerRemainingSec = 0
+            showToast("Sleep Timer: End of Movie")
+            return
+        }
+        sleepTimerRemainingSec = option.rawValue * 60
+        showToast("Sleep Timer: \(option.label)")
+        sleepTimerTask = Task { [weak self] in
+            while let self, !Task.isCancelled, self.sleepTimerRemainingSec > 0 {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if Task.isCancelled { break }
+                self.sleepTimerRemainingSec -= 1
+                if self.sleepTimerRemainingSec <= 0 {
+                    if self.isPlaying { self.togglePlayPause() }
+                    self.sleepTimerOption = .off
+                    self.showToast("Sleep Timer paused playback")
+                }
+            }
+        }
+    }
+
+    // MARK: - Subtitles, Skip Intro & Auto-Next Episode
+
+    private func discoverEmbeddedSubtitles(for item: AVPlayerItem) {
+        Task {
+            guard let group = try? await item.asset.loadMediaSelectionGroup(for: .legible) else { return }
+            let names = group.options.map { $0.displayName }
+            await MainActor.run {
+                self.embeddedSubtitleNames = names
+            }
+        }
+    }
+
+    func selectEmbeddedSubtitle(index: Int?) {
+        externalSubtitleCues = []
+        activeSubtitleText = ""
+        selectedEmbeddedSubtitleIndex = index
+        guard let item = player.currentItem else { return }
+        Task {
+            guard let group = try? await item.asset.loadMediaSelectionGroup(for: .legible) else { return }
+            await MainActor.run {
+                if let idx = index, idx >= 0, idx < group.options.count {
+                    item.select(group.options[idx], in: group)
+                    self.activeSubtitleLabel = group.options[idx].displayName
+                } else {
+                    item.select(nil, in: group)
+                    self.activeSubtitleLabel = "Off"
+                }
+            }
+        }
+    }
+
+    func loadExternalSubtitles(cues: [SubtitleCue], label: String) {
+        selectEmbeddedSubtitle(index: nil)
+        externalSubtitleCues = cues
+        activeSubtitleLabel = label
+        updateActiveSubtitleCue()
+        showToast("Subtitles: \(label)")
+    }
+
+    func disableSubtitles() {
+        selectEmbeddedSubtitle(index: nil)
+        externalSubtitleCues = []
+        activeSubtitleText = ""
+        activeSubtitleLabel = "Off"
+    }
+
+    private func updateActiveSubtitleCue() {
+        guard !externalSubtitleCues.isEmpty else {
+            if !activeSubtitleText.isEmpty { activeSubtitleText = "" }
+            return
+        }
+        let t = currentTime
+        if let cue = externalSubtitleCues.first(where: { t >= $0.startSec && t <= $0.endSec }) {
+            if activeSubtitleText != cue.text { activeSubtitleText = cue.text }
+        } else if !activeSubtitleText.isEmpty {
+            activeSubtitleText = ""
+        }
+    }
+
+    func skipIntro() {
+        guard let intro = introInterval else { return }
+        dismissedIntroForCurrentMovie = true
+        showSkipIntro = false
+        seek(to: intro.endSec + 0.5)
+        showToast("Skipped Intro")
+    }
+
+    private func evaluateAutoNextEpisode() {
+        guard KinoSettings.shared.autoNextEpisode,
+              let next = nextEpisodeCandidate,
+              !dismissedNextEpisodeForCurrentMovie,
+              duration > 60 else {
+            if showNextEpisodeCard { showNextEpisodeCard = false }
+            return
+        }
+        let remaining = duration - currentTime
+        if remaining <= 15 && remaining > 0.5 {
+            showNextEpisodeCard = true
+            nextEpisodeCountdown = max(1, Int(ceil(remaining)))
+        } else if remaining <= 0.5 && showNextEpisodeCard {
+            showNextEpisodeCard = false
+            play(movie: next)
+        } else if showNextEpisodeCard && remaining > 18 {
+            showNextEpisodeCard = false
+        }
+    }
+
+    func playNextEpisodeNow() {
+        guard let next = nextEpisodeCandidate else { return }
+        showNextEpisodeCard = false
+        play(movie: next)
+    }
+
+    func dismissNextEpisodeCard() {
+        dismissedNextEpisodeForCurrentMovie = true
+        showNextEpisodeCard = false
+    }
+
+    func showToast(_ message: String) {
+        toastTask?.cancel()
+        statusToast = message
+        toastTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_400_000_000)
+            if !Task.isCancelled {
+                await MainActor.run { self?.statusToast = nil }
+            }
+        }
+    }
+
+    // MARK: - Casting, Play/Pause, Rate & Close
 
     func switchToCastDevice(_ device: DiscoveredCastDevice) {
         guard let movie = currentMovie, let stream = currentStream else { return }
@@ -232,25 +592,6 @@ final class PlaybackEngine: NSObject, ObservableObject {
         syncLiveActivity(force: true)
     }
 
-    func seek(by deltaSeconds: Double) {
-        seek(to: max(0, min(duration > 0 ? duration : currentTime + deltaSeconds, currentTime + deltaSeconds)))
-    }
-
-    func seek(to seconds: Double) {
-        let clamped = max(0, seconds)
-        currentTime = clamped
-        if CastManager.shared.activeCastDevice != nil {
-            CastManager.shared.seek(to: clamped)
-            updateNowPlayingInfo()
-            syncLiveActivity(force: true)
-            return
-        }
-        let target = CMTime(seconds: clamped, preferredTimescale: 600)
-        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
-        updateNowPlayingInfo()
-        syncLiveActivity(force: true)
-    }
-
     func setRate(_ rate: Float) {
         playbackRate = rate
         if player.timeControlStatus == .playing {
@@ -259,6 +600,9 @@ final class PlaybackEngine: NSObject, ObservableObject {
     }
 
     func closePlayer() {
+        sleepTimerTask?.cancel()
+        sleepTimerOption = .off
+        sleepTimerRemainingSec = 0
         if let movie = currentMovie, duration > 15 {
             KinoSettings.shared.saveProgress(mediaKey: movie.mediaKey, positionSec: currentTime, durationSec: duration)
         }
@@ -282,7 +626,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
         let sub = (se.season > 0 && se.episode > 0)
             ? String(format: "S%02d · E%02d", se.season, se.episode)
             : (movie.meta.year.isEmpty ? movie.category : "\(movie.category) · \(movie.meta.year)")
-        let qShort = movie.is4K ? "4K" : (stream.qualityLabel.contains("720") ? "720p" : "1080p")
+        let qShort = stream.isOfflineLocal ? "Offline" : (stream.isOriginal ? "4K" : (stream.qualityLabel.contains("720") ? "720p" : "DASH"))
         LiveActivityManager.shared.start(
             mediaKey: movie.mediaKey,
             title: movie.title,
@@ -297,8 +641,9 @@ final class PlaybackEngine: NSObject, ObservableObject {
     }
 
     private func syncLiveActivity(force: Bool) {
-        guard let movie = currentMovie else { return }
-        let qShort = movie.is4K ? "4K" : ((currentStream?.qualityLabel.contains("720") == true) ? "720p" : "1080p")
+        guard currentMovie != nil else { return }
+        let qShort = (currentStream?.isOfflineLocal == true) ? "Offline"
+            : ((currentStream?.isOriginal == true) ? "4K" : ((currentStream?.qualityLabel.contains("720") == true) ? "720p" : "DASH"))
         LiveActivityManager.shared.update(
             isPlaying: isPlaying,
             isCasting: CastManager.shared.isAnyRemoteCasting || isExternalDisplayActive,
@@ -443,8 +788,6 @@ final class PlaybackEngine: NSObject, ObservableObject {
     private func handleEnteredBackground() {
         let isRemoteOrExternal = player.isExternalPlaybackActive || externalWindow != nil || CastManager.shared.activeCastDevice != nil
 
-        // CRITICAL: Never detach phonePlayerLayer when Auto-PiP is active/enabled for local playback,
-        // because iOS needs the attached AVPlayerLayer to transition smoothly into Picture-in-Picture!
         if isRemoteOrExternal {
             if !isPiPActive {
                 phonePlayerLayer?.player = nil
@@ -458,7 +801,6 @@ final class PlaybackEngine: NSObject, ObservableObject {
                 }
             }
         } else if !KinoSettings.shared.autoPiP && KinoSettings.shared.lockScreenCastKeepAlive {
-            // Audio-only background continuation when Auto-PiP is turned off
             if !isPiPActive {
                 phonePlayerLayer?.player = nil
             }

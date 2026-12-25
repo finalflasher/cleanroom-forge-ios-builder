@@ -4,13 +4,24 @@ import UIKit
 final class KinoImageMemoryCache {
     static let shared = KinoImageMemoryCache()
     private let cache = NSCache<NSString, UIImage>()
+
+    static let lowPrioritySession: URLSession = {
+        let cfg = URLSessionConfiguration.default
+        cfg.urlCache = URLCache(memoryCapacity: 32 * 1024 * 1024, diskCapacity: 200 * 1024 * 1024)
+        cfg.requestCachePolicy = .returnCacheDataElseLoad
+        cfg.httpMaximumConnectionsPerHost = 4
+        return URLSession(configuration: cfg)
+    }()
+
     private init() {
-        cache.countLimit = 240
+        cache.countLimit = 260
         cache.totalCostLimit = 140 * 1024 * 1024
     }
+
     func image(for url: String) -> UIImage? {
         cache.object(forKey: url as NSString)
     }
+
     func set(_ image: UIImage, for url: String) {
         cache.setObject(image, forKey: url as NSString)
     }
@@ -44,13 +55,22 @@ struct KinoCachedImage: View {
                 return
             }
             guard let url = URL(string: urlString) else { return }
-            var req = URLRequest(url: url)
-            req.cachePolicy = .returnCacheDataElseLoad
-            req.setValue(GooglePhotosClient.userAgent, forHTTPHeaderField: "User-Agent")
-            if let (data, _) = try? await URLSession.shared.data(for: req),
-               let uiImg = UIImage(data: data) {
-                KinoImageMemoryCache.shared.set(uiImg, for: urlString)
-                await MainActor.run { loadedImage = uiImg }
+
+            // Strictly low-priority background fetch + off-main-thread image decode for 120fps scrolling
+            let decoded: UIImage? = await Task.detached(priority: .background) {
+                var req = URLRequest(url: url)
+                req.cachePolicy = .returnCacheDataElseLoad
+                req.setValue(GooglePhotosClient.userAgent, forHTTPHeaderField: "User-Agent")
+                guard let (data, _) = try? await KinoImageMemoryCache.lowPrioritySession.data(for: req),
+                      let uiImg = UIImage(data: data) else {
+                    return nil
+                }
+                return uiImg.preparingForDisplay() ?? uiImg
+            }.value
+
+            if let decoded, !Task.isCancelled {
+                KinoImageMemoryCache.shared.set(decoded, for: urlString)
+                loadedImage = decoded
             }
         }
     }
@@ -60,6 +80,8 @@ struct CatalogCardView: View {
     let entry: CatalogEntry
     var width: CGFloat = 124
     var showTitle: Bool = true
+    @ObservedObject var settings = KinoSettings.shared
+    @ObservedObject var downloads = OfflineDownloadManager.shared
 
     private var height: CGFloat { width * 1.48 }
     private var movie: MovieItem { entry.representative }
@@ -99,6 +121,20 @@ struct CatalogCardView: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2.5)
                             .frostedCapsule(strokeOpacity: 0.14)
+                    }
+
+                    if !entry.isSeries && downloads.isDownloaded(movie.mediaKey) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.cyan)
+                            .padding(3)
+                            .frostedCircle(strokeOpacity: 0.12)
+                    } else if !entry.isSeries && settings.isWatched(movie.mediaKey) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.green)
+                            .padding(3)
+                            .frostedCircle(strokeOpacity: 0.12)
                     }
                 }
                 .padding(6)
@@ -141,6 +177,43 @@ struct PosterCardView: View {
 
     var body: some View {
         CatalogCardView(entry: .movie(movie), width: width, showTitle: showTitle)
+    }
+}
+
+struct FranchiseCardView: View {
+    let franchise: FranchiseGroup
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            KinoCachedImage(urlString: franchise.representative.displayBackdropUrl)
+                .frame(width: 224, height: 126)
+                .clipped()
+
+            LinearGradient(
+                colors: [.clear, .black.opacity(0.84)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("\(franchise.movies.count) MOVIES")
+                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                    .tracking(0.8)
+                    .foregroundStyle(.white.opacity(0.75))
+                Text(franchise.name)
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+            }
+            .padding(12)
+        }
+        .frame(width: 224, height: 126)
+        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .strokeBorder(.white.opacity(0.11), lineWidth: 0.5)
+        )
+        .shadow(color: .black.opacity(0.4), radius: 10, y: 5)
     }
 }
 

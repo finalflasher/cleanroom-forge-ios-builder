@@ -5,8 +5,10 @@ struct HomeView: View {
     @ObservedObject var settings = KinoSettings.shared
     @ObservedObject var playback = PlaybackEngine.shared
     @ObservedObject var castManager = CastManager.shared
+    @ObservedObject var downloads = OfflineDownloadManager.shared
 
     @State private var selectedEntry: CatalogEntry?
+    @State private var selectedFranchise: FranchiseGroup?
     @State private var showCastSheet = false
     @State private var heroIndex = 0
 
@@ -19,7 +21,9 @@ struct HomeView: View {
                     } else {
                         heroCarousel
                         continueWatchingShelf
+                        offlineDownloadsShelf
                         recentlyAddedShelf
+                        franchiseCollectionsShelf
                         ForEach(MovieCategorizer.subCategories, id: \.self) { cat in
                             let items = repo.entries(forCategory: cat)
                             if !items.isEmpty {
@@ -79,6 +83,15 @@ struct HomeView: View {
                     SeriesDetailView(series: s)
                         .fontDesign(.rounded)
                 }
+            }
+            .sheet(item: $selectedFranchise) { franchise in
+                FranchiseDetailSheet(franchise: franchise) { movie in
+                    selectedFranchise = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                        selectedEntry = .movie(movie)
+                    }
+                }
+                .fontDesign(.rounded)
             }
             .sheet(isPresented: $showCastSheet) {
                 CastSheetView()
@@ -225,6 +238,46 @@ struct HomeView: View {
         }
     }
 
+    @ViewBuilder
+    private var offlineDownloadsShelf: some View {
+        let dlMovies = repo.downloadedMovies
+        if !dlMovies.isEmpty {
+            categoryShelf(title: "Downloaded Offline", entries: dlMovies.map { .movie($0) })
+        }
+    }
+
+    @ViewBuilder
+    private var franchiseCollectionsShelf: some View {
+        if !repo.franchises.isEmpty {
+            VStack(alignment: .leading, spacing: 11) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Collections & Franchises")
+                        .font(.system(size: 19, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Text("\(repo.franchises.count)")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.4))
+                }
+                .padding(.horizontal, 18)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 12) {
+                        ForEach(repo.franchises) { franchise in
+                            Button {
+                                selectedFranchise = franchise
+                            } label: {
+                                FranchiseCardView(franchise: franchise)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                }
+            }
+        }
+    }
+
     private var recentlyAddedShelf: some View {
         categoryShelf(title: "Recently Added", entries: Array(repo.groupedMainCatalog.prefix(18)))
     }
@@ -299,5 +352,45 @@ struct HomeView: View {
             }
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+struct FranchiseDetailSheet: View {
+    let franchise: FranchiseGroup
+    let onSelectMovie: (MovieItem) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    private let columns = [
+        GridItem(.adaptive(minimum: 110, maximum: 150), spacing: 14)
+    ]
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                KinoAmbientBackdrop(accent: Color(red: 0.14, green: 0.16, blue: 0.26))
+                ScrollView(.vertical, showsIndicators: false) {
+                    LazyVGrid(columns: columns, spacing: 18) {
+                        ForEach(franchise.movies) { movie in
+                            Button {
+                                onSelectMovie(movie)
+                            } label: {
+                                PosterCardView(movie: movie, width: 112)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(16)
+                }
+            }
+            .navigationTitle(franchise.name)
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                        .fontWeight(.semibold)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
     }
 }

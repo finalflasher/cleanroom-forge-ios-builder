@@ -37,38 +37,39 @@ struct ContentView: View {
     @ObservedObject var castManager = CastManager.shared
 
     @State private var activeTab: KinoTab = .home
+    @State private var hoveredTabDuringDrag: KinoTab? = nil
     @State private var dragIndex: CGFloat? = nil
     @State private var isDraggingTabBar = false
-    @Namespace private var tabHighlightNS
 
     private let selectionHaptic = UISelectionFeedbackGenerator()
 
     var body: some View {
         ZStack(alignment: .bottom) {
+            // Keep all 5 tabs alive in memory so switching tabs never destroys/rebuilds ScrollViews!
             ZStack {
-                switch activeTab {
-                case .home:
-                    HomeView()
-                        .transition(.opacity)
-                case .vault:
-                    Vault4KView()
-                        .transition(.opacity)
-                case .library:
-                    LibraryView()
-                        .transition(.opacity)
-                case .search:
-                    SearchView()
-                        .transition(.opacity)
-                case .settings:
-                    SettingsView()
-                        .transition(.opacity)
-                }
+                HomeView()
+                    .opacity(activeTab == .home ? 1 : 0)
+                    .allowsHitTesting(activeTab == .home)
+
+                Vault4KView()
+                    .opacity(activeTab == .vault ? 1 : 0)
+                    .allowsHitTesting(activeTab == .vault)
+
+                LibraryView()
+                    .opacity(activeTab == .library ? 1 : 0)
+                    .allowsHitTesting(activeTab == .library)
+
+                SearchView()
+                    .opacity(activeTab == .search ? 1 : 0)
+                    .allowsHitTesting(activeTab == .search)
+
+                SettingsView()
+                    .opacity(activeTab == .settings ? 1 : 0)
+                    .allowsHitTesting(activeTab == .settings)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(.easeOut(duration: 0.18), value: activeTab)
 
             VStack(spacing: 10) {
-                // Floating Frosted Glass Mini Cast Bar when casting in background
                 if !playback.isPresented, let movie = playback.currentMovie, castManager.isAnyRemoteCasting {
                     Button {
                         playback.isPresented = true
@@ -108,7 +109,7 @@ struct ContentView: View {
                     .padding(.horizontal, 16)
                 }
 
-                // Floating Matte Frosted Glass Tab Bar with Interactive Swipe-to-Switch Animation
+                // 120fps Butter-Smooth Matte Frosted Glass Swipeable Bottom Tab Bar
                 frostedSwipeableTabBar
             }
             .padding(.bottom, 6)
@@ -127,6 +128,7 @@ struct ContentView: View {
     private var frostedSwipeableTabBar: some View {
         let tabs = KinoTab.allCases
         let count = CGFloat(tabs.count)
+        let visualSelectedTab = hoveredTabDuringDrag ?? activeTab
 
         return GeometryReader { geo in
             let innerWidth = max(1, geo.size.width - 12)
@@ -135,7 +137,7 @@ struct ContentView: View {
             let clampedPos = min(max(currentPos, 0), count - 1)
 
             ZStack(alignment: .leading) {
-                // Smooth sliding matte frosted glass highlight pill
+                // Zero-lag 120fps sliding frosted pill: tracks finger 1:1 during drag, snaps smoothly on release
                 Capsule()
                     .fill(Color.white.opacity(isDraggingTabBar ? 0.18 : 0.13))
                     .overlay(
@@ -145,21 +147,19 @@ struct ContentView: View {
                     .frame(width: slotWidth - 4, height: geo.size.height - 10)
                     .scaleEffect(isDraggingTabBar ? 1.03 : 1.0)
                     .offset(x: 6 + clampedPos * slotWidth + 2)
-                    .animation(
-                        isDraggingTabBar
-                            ? .interactiveSpring(response: 0.18, dampingFraction: 0.86)
-                            : .spring(response: 0.32, dampingFraction: 0.80),
-                        value: clampedPos
-                    )
-                    .animation(.easeOut(duration: 0.16), value: isDraggingTabBar)
+                    .transaction { tx in
+                        if isDraggingTabBar {
+                            tx.animation = nil
+                        }
+                    }
 
                 HStack(spacing: 0) {
                     ForEach(tabs) { tab in
-                        let isSelected = activeTab == tab
+                        let isSelected = visualSelectedTab == tab
                         Button {
                             guard activeTab != tab else { return }
                             selectionHaptic.selectionChanged()
-                            withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
+                            withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
                                 activeTab = tab
                             }
                         } label: {
@@ -193,19 +193,21 @@ struct ContentView: View {
                         let bounded = min(max(rawIdx, 0), count - 1)
                         dragIndex = bounded
 
+                        // Update only lightweight hoveredTab highlight during drag (never rebuild full pages mid-swipe!)
                         let nearestInt = Int(bounded.rounded())
-                        if let targetTab = KinoTab(rawValue: nearestInt), targetTab != activeTab {
+                        if let targetTab = KinoTab(rawValue: nearestInt), targetTab != hoveredTabDuringDrag {
                             selectionHaptic.selectionChanged()
-                            activeTab = targetTab
+                            hoveredTabDuringDrag = targetTab
                         }
                     }
                     .onEnded { value in
                         let rawIdx = (value.location.x - 6) / slotWidth - 0.5
                         let nearestInt = Int(min(max(rawIdx, 0), count - 1).rounded())
-                        withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
-                            if let targetTab = KinoTab(rawValue: nearestInt) {
-                                activeTab = targetTab
-                            }
+                        let finalTab = KinoTab(rawValue: nearestInt) ?? activeTab
+
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                            activeTab = finalTab
+                            hoveredTabDuringDrag = nil
                             dragIndex = nil
                             isDraggingTabBar = false
                         }

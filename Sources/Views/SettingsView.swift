@@ -3,7 +3,14 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var settings = KinoSettings.shared
     @ObservedObject var repo = KinoRepository.shared
+    @ObservedObject var downloads = OfflineDownloadManager.shared
+
     @State private var showResetConfirm = false
+    @State private var showDeleteDownloadsConfirm = false
+    @State private var showPinSetupAlert = false
+    @State private var showPinUnlockAlert = false
+    @State private var pinInput = ""
+    @State private var pinError: String? = nil
 
     var body: some View {
         NavigationStack {
@@ -12,13 +19,18 @@ struct SettingsView: View {
 
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 20) {
-                        // Playback & Casting
-                        settingsGroup("PLAYBACK & CASTING") {
+                        // Playback & Audio
+                        settingsGroup("PLAYBACK & AUDIO") {
                             HStack(spacing: 12) {
                                 settingsIcon("sparkles.tv.fill", color: Color(red: 0.25, green: 0.52, blue: 0.96))
-                                Text("Default Quality")
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.white)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Stream Mode")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.white)
+                                    Text("4K from start, DASH on seek/resume")
+                                        .font(.caption2)
+                                        .foregroundStyle(.white.opacity(0.5))
+                                }
                                 Spacer()
                                 Picker("", selection: $settings.preferredQuality) {
                                     ForEach(StreamQualityPreference.allCases) { q in
@@ -27,6 +39,88 @@ struct SettingsView: View {
                                 }
                                 .labelsHidden()
                                 .tint(.white.opacity(0.85))
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+
+                            frostedDivider
+
+                            // Default Audio Delay (-500ms to +1000ms in 50ms steps)
+                            HStack(spacing: 12) {
+                                settingsIcon("waveform.path.ecg", color: .cyan)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Default Audio Delay")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.white)
+                                    let sign = settings.defaultAudioDelayMs > 0 ? "+" : ""
+                                    Text("\(sign)\(settings.defaultAudioDelayMs) ms (Bluetooth / Soundbar sync)")
+                                        .font(.caption)
+                                        .foregroundStyle(settings.defaultAudioDelayMs == 0 ? .white.opacity(0.55) : .cyan)
+                                }
+                                Spacer()
+                                HStack(spacing: 6) {
+                                    Button {
+                                        settings.defaultAudioDelayMs = max(-500, settings.defaultAudioDelayMs - 50)
+                                    } label: {
+                                        Image(systemName: "minus")
+                                            .font(.caption.bold())
+                                            .foregroundStyle(.white)
+                                            .frame(width: 28, height: 28)
+                                            .background(Color.white.opacity(0.12), in: Circle())
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    Button {
+                                        settings.defaultAudioDelayMs = min(1000, settings.defaultAudioDelayMs + 50)
+                                    } label: {
+                                        Image(systemName: "plus")
+                                            .font(.caption.bold())
+                                            .foregroundStyle(.white)
+                                            .frame(width: 28, height: 28)
+                                            .background(Color.white.opacity(0.12), in: Circle())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+
+                            frostedDivider
+
+                            HStack(spacing: 12) {
+                                settingsIcon("moon.stars.fill", color: .orange)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Night Mode (Dialogue Boost)")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.white)
+                                    Text("Clarifies voices & softens loud explosions")
+                                        .font(.caption)
+                                        .foregroundStyle(.white.opacity(0.55))
+                                }
+                                Spacer()
+                                Toggle("", isOn: $settings.nightModeEnabled)
+                                    .labelsHidden()
+                                    .tint(.orange)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+
+                            frostedDivider
+
+                            HStack(spacing: 12) {
+                                settingsIcon("forward.end.fill", color: .teal)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Auto-Next Episode")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.white)
+                                    Text("10s countdown before playing next episode")
+                                        .font(.caption)
+                                        .foregroundStyle(.white.opacity(0.55))
+                                }
+                                Spacer()
+                                Toggle("", isOn: $settings.autoNextEpisode)
+                                    .labelsHidden()
+                                    .tint(.green)
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
@@ -72,7 +166,7 @@ struct SettingsView: View {
                             .padding(.vertical, 10)
                         }
 
-                        // Content & Safety
+                        // Content & Safety (with 4-digit 18+ PIN Lock)
                         settingsGroup("CONTENT & SAFETY") {
                             HStack(spacing: 12) {
                                 settingsIcon("hand.raised.fill", color: Color(red: 0.88, green: 0.28, blue: 0.28))
@@ -80,17 +174,82 @@ struct SettingsView: View {
                                     Text("Restrict 18+ Content")
                                         .font(.subheadline.weight(.medium))
                                         .foregroundStyle(.white)
-                                    Text("Hides adult titles across Home, Library & Search")
+                                    Text(settings.kidsPin.isEmpty ? "Hides adult titles across Home, Library & Search" : "Protected by 4-digit PIN lock")
                                         .font(.caption)
                                         .foregroundStyle(.white.opacity(0.55))
                                 }
                                 Spacer()
-                                Toggle("", isOn: $settings.restrict18Plus)
-                                    .labelsHidden()
-                                    .tint(.green)
+                                Toggle("", isOn: Binding(
+                                    get: { settings.restrict18Plus },
+                                    set: { newValue in
+                                        if !newValue && !settings.kidsPin.isEmpty {
+                                            pinInput = ""
+                                            pinError = nil
+                                            showPinUnlockAlert = true
+                                        } else {
+                                            settings.restrict18Plus = newValue
+                                        }
+                                    }
+                                ))
+                                .labelsHidden()
+                                .tint(.green)
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
+
+                            frostedDivider
+
+                            Button {
+                                pinInput = ""
+                                pinError = nil
+                                showPinSetupAlert = true
+                            } label: {
+                                HStack(spacing: 12) {
+                                    settingsIcon("lock.fill", color: .indigo)
+                                    Text(settings.kidsPin.isEmpty ? "Set 4-Digit 18+ PIN Lock" : "Change / Remove 18+ PIN Lock")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.white)
+                                    Spacer()
+                                    Text(settings.kidsPin.isEmpty ? "Off" : "Active")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(settings.kidsPin.isEmpty ? .white.opacity(0.45) : .green)
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 12)
+                            }
+                        }
+
+                        // Offline Downloads Storage
+                        settingsGroup("OFFLINE DOWNLOADS") {
+                            HStack(spacing: 12) {
+                                settingsIcon("arrow.down.circle.fill", color: .cyan)
+                                Text("Downloaded Titles")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.white)
+                                Spacer()
+                                Text("\(downloads.downloads.count) · \(MovieTitleFormatter.formatSize(downloads.totalDownloadedBytes))")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.white.opacity(0.55))
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+
+                            if !downloads.downloads.isEmpty {
+                                frostedDivider
+                                Button {
+                                    showDeleteDownloadsConfirm = true
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        settingsIcon("trash.fill", color: .red)
+                                        Text("Delete All Offline Downloads")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(.red)
+                                        Spacer()
+                                    }
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 12)
+                                }
+                            }
                         }
 
                         // Kino Google Photos Albums
@@ -171,6 +330,21 @@ struct SettingsView: View {
                                     .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
                             .padding(14)
+
+                            frostedDivider
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("OpenSubtitles API Key (Optional for faster .srt downloads)")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.white.opacity(0.62))
+                                TextField("OpenSubtitles REST API key", text: $settings.openSubtitlesApiKey)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .font(.footnote)
+                                    .padding(10)
+                                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                            .padding(14)
                         }
 
                         // Library Status & Actions
@@ -242,7 +416,7 @@ struct SettingsView: View {
                         // Version Footer
                         HStack {
                             Spacer()
-                            Text("Kino · v1.2.0 (Build 3)")
+                            Text("Kino · v1.3.0 (Build 4)")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.white.opacity(0.36))
                             Spacer()
@@ -263,6 +437,42 @@ struct SettingsView: View {
                 }
             } message: {
                 Text("This will refresh all movie titles, nested series, and multi-source posters from your Kino albums.")
+            }
+            .alert("Delete All Offline Downloads?", isPresented: $showDeleteDownloadsConfirm) {
+                Button("Cancel", role: .cancel) {}
+                Button("Delete All", role: .destructive) {
+                    downloads.deleteAllDownloads()
+                }
+            } message: {
+                Text("This will free up \(MovieTitleFormatter.formatSize(downloads.totalDownloadedBytes)) of storage on your iPhone.")
+            }
+            .alert("18+ PIN Lock", isPresented: $showPinSetupAlert) {
+                SecureField("Enter 4-digit PIN (or leave empty to remove)", text: $pinInput)
+                    .keyboardType(.numberPad)
+                Button("Cancel", role: .cancel) {}
+                Button("Save PIN") {
+                    let digits = pinInput.filter { $0.isNumber }
+                    if digits.isEmpty {
+                        settings.kidsPin = ""
+                    } else if digits.count == 4 {
+                        settings.kidsPin = digits
+                        settings.restrict18Plus = true
+                    }
+                }
+            } message: {
+                Text("Enter a 4-digit PIN to lock the 18+ restriction toggle. Leave blank and tap Save to remove PIN.")
+            }
+            .alert("Enter 4-Digit PIN", isPresented: $showPinUnlockAlert) {
+                SecureField("PIN", text: $pinInput)
+                    .keyboardType(.numberPad)
+                Button("Cancel", role: .cancel) {}
+                Button("Unlock") {
+                    if pinInput == settings.kidsPin {
+                        settings.restrict18Plus = false
+                    }
+                }
+            } message: {
+                Text("Enter your 18+ PIN to turn off content restriction.")
             }
         }
     }

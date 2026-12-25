@@ -137,13 +137,14 @@ actor GooglePhotosClient {
         let baseClean = movie.baseMediaUrl.components(separatedBy: "=").first ?? movie.baseMediaUrl
 
         let suffixes: [(String, String, Bool)]
+        let isFastSeekMode = (preference == .auto1080p || preference == .hd720p)
         switch preference {
-        case .original4K:
-            suffixes = [("=dv", "Original 4K", true), ("=m37", "1080p MP4", false), ("=m22", "720p MP4", false), ("=m18", "360p MP4", false)]
+        case .smartAuto4K, .original4K:
+            suffixes = [("=dv", "Original 4K", true), ("=m37", "DASH 1080p", false), ("=m22", "720p MP4", false), ("=m18", "360p MP4", false)]
         case .hd720p:
-            suffixes = [("=m22", "720p MP4", false), ("=m37", "1080p MP4", false), ("=m18", "360p MP4", false), ("=dv", "Original", true)]
+            suffixes = [("=m22", "720p MP4", false), ("=m37", "DASH 1080p", false), ("=m18", "360p MP4", false), ("=dv", "Original", true)]
         case .auto1080p:
-            suffixes = [("=m37", "1080p MP4", false), ("=m22", "720p MP4", false), ("=m18", "360p MP4", false), ("=dv", "Original", true)]
+            suffixes = [("=m37", "DASH 1080p", false), ("=m22", "720p MP4", false), ("=m18", "360p MP4", false), ("=dv", "Original", true)]
         }
 
         // Tier 1: Direct Google Photos FIFE URLs (header-only bytes(for:) probe so multi-GB bodies never buffer!)
@@ -235,7 +236,8 @@ actor GooglePhotosClient {
 
         // Tier 4: Direct FIFE fallback (lets AVPlayer follow redirects directly if edge rejected probe)
         if baseClean.hasPrefix("http") {
-            let fallbackSuffix = (preference == .original4K) ? "=dv" : "=m37"
+            let wantOrig = (preference == .original4K || preference == .smartAuto4K)
+            let fallbackSuffix = wantOrig ? "=dv" : "=m37"
             if let url = URL(string: "\(baseClean)\(fallbackSuffix)") {
                 var headers = [
                     "User-Agent": Self.userAgent,
@@ -245,11 +247,12 @@ actor GooglePhotosClient {
                 return ResolvedStream(
                     url: url,
                     titleHint: movie.rawFilename,
-                    isOriginal: preference == .original4K,
-                    qualityLabel: preference == .original4K ? "Original" : "1080p MP4",
+                    isOriginal: wantOrig,
+                    qualityLabel: wantOrig ? "Original 4K" : "DASH 1080p",
                     headers: headers,
                     contentLength: -1,
-                    supportsRange: true
+                    supportsRange: true,
+                    isDashFastSeek: !wantOrig
                 )
             }
         }
@@ -420,7 +423,8 @@ actor GooglePhotosClient {
                                 qualityLabel: qualityLabel,
                                 headers: headers,
                                 contentLength: contentLen,
-                                supportsRange: supportsRange
+                                supportsRange: supportsRange,
+                                isDashFastSeek: !isOriginal && supportsRange
                             )
                         }
                     }

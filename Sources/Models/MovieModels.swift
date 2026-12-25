@@ -91,12 +91,15 @@ struct ResolvedStream: Equatable {
     let headers: [String: String]
     let contentLength: Int64
     let supportsRange: Bool
+    var isDashFastSeek: Bool = false
+    var isOfflineLocal: Bool = false
 }
 
 enum StreamQualityPreference: String, CaseIterable, Identifiable, Codable {
-    case auto1080p = "Auto 1080p MP4"
+    case smartAuto4K = "Smart Auto (4K → DASH)"
+    case auto1080p = "Fast-Seek 1080p / DASH"
     case hd720p = "720p MP4"
-    case original4K = "Original 4K (=dv)"
+    case original4K = "Always Original 4K (=dv)"
 
     var id: String { rawValue }
 }
@@ -131,6 +134,54 @@ struct WatchProgress: Codable, Equatable {
 
     var isFinished: Bool {
         fraction >= 0.93
+    }
+}
+
+struct SceneBookmark: Identifiable, Codable, Equatable, Hashable {
+    var id: String = UUID().uuidString
+    var mediaKey: String
+    var positionSec: Double
+    var label: String
+    var createdAt: Date = Date()
+}
+
+struct SubtitleCue: Equatable {
+    let startSec: Double
+    let endSec: Double
+    let text: String
+}
+
+struct SubtitleTrackOption: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let language: String
+    let isEmbedded: Bool
+    let downloadUrl: String?
+    let fileId: Int?
+}
+
+struct IntroInterval: Equatable {
+    let startSec: Double
+    let endSec: Double
+}
+
+enum SleepTimerOption: Int, CaseIterable, Identifiable {
+    case off = 0
+    case min15 = 15
+    case min30 = 30
+    case min60 = 60
+    case endOfMovie = -1
+
+    var id: Int { rawValue }
+
+    var label: String {
+        switch self {
+        case .off: return "Off"
+        case .min15: return "15 Minutes"
+        case .min30: return "30 Minutes"
+        case .min60: return "60 Minutes"
+        case .endOfMovie: return "End of Movie"
+        }
     }
 }
 

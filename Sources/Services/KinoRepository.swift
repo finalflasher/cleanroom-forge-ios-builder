@@ -5,17 +5,33 @@ import Combine
 final class KinoRepository: ObservableObject {
     static let shared = KinoRepository()
 
-    @Published var mainMovies: [MovieItem] = []
-    @Published var vault4KMovies: [MovieItem] = []
+    @Published var mainMovies: [MovieItem] = [] {
+        didSet { rebuildCatalogCaches() }
+    }
+    @Published var vault4KMovies: [MovieItem] = [] {
+        didSet { rebuildCatalogCaches() }
+    }
     @Published var isLoadingMain = false
     @Published var isLoadingVault = false
     @Published var statusMessage: String = ""
     @Published var errorMessage: String? = nil
 
+    // Pre-computed cached catalog views so SwiftUI never recomputes regex grouping during scrolling or tab swipes!
+    @Published private(set) var visibleMainMovies: [MovieItem] = []
+    @Published private(set) var visibleVaultMovies: [MovieItem] = []
+    @Published private(set) var allVisibleMovies: [MovieItem] = []
+    @Published private(set) var groupedMainCatalog: [CatalogEntry] = []
+    @Published private(set) var groupedVaultCatalog: [CatalogEntry] = []
+    @Published private(set) var groupedAllCatalog: [CatalogEntry] = []
+    @Published private(set) var heroEntries: [CatalogEntry] = []
+    @Published private(set) var franchises: [FranchiseGroup] = []
+    private var categoryCache: [String: [CatalogEntry]] = [:]
+
     private let photosClient = GooglePhotosClient()
     private let metadataClient = MetadataClient()
     private var metaCache: [String: EnrichedMeta] = [:]
     private var enrichTask: Task<Void, Never>?
+    private var restrictCancellable: AnyCancellable?
 
     private var cacheDir: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -26,32 +42,44 @@ final class KinoRepository: ObservableObject {
 
     private init() {
         loadCachesFromDisk()
+        rebuildCatalogCaches()
+        restrictCancellable = KinoSettings.shared.$restrict18Plus
+            .dropFirst()
+            .sink { [weak self] _ in
+                self?.rebuildCatalogCaches()
+            }
     }
 
-    var visibleMainMovies: [MovieItem] {
+    private func rebuildCatalogCaches() {
         let restrict = KinoSettings.shared.restrict18Plus
-        return mainMovies.filter { !restrict || !MovieCategorizer.isMatureContent($0) }
-    }
+        let visMain = mainMovies.filter { !restrict || !MovieCategorizer.isMatureContent($0) }
+        let visVault = vault4KMovies.filter { !restrict || !MovieCategorizer.isMatureContent($0) }
+        let visAll = visMain + visVault
 
-    var visibleVaultMovies: [MovieItem] {
-        let restrict = KinoSettings.shared.restrict18Plus
-        return vault4KMovies.filter { !restrict || !MovieCategorizer.isMatureContent($0) }
-    }
+        let gMain = SeriesGrouper.groupCatalog(visMain)
+        let gVault = SeriesGrouper.groupCatalog(visVault)
+        let gAll = SeriesGrouper.groupCatalog(visAll)
 
-    var allVisibleMovies: [MovieItem] {
-        visibleMainMovies + visibleVaultMovies
-    }
+        visibleMainMovies = visMain
+        visibleVaultMovies = visVault
+        allVisibleMovies = visAll
+        groupedMainCatalog = gMain
+        groupedVaultCatalog = gVault
+        groupedAllCatalog = gAll
 
-    var groupedMainCatalog: [CatalogEntry] {
-        SeriesGrouper.groupCatalog(visibleMainMovies)
-    }
+        let withPosters = gMain.filter { !$0.representative.meta.posterUrl.isEmpty }
+        let heroSrc = withPosters.count >= 5 ? withPosters : gMain
+        heroEntries = Array(heroSrc.prefix(7))
 
-    var groupedVaultCatalog: [CatalogEntry] {
-        SeriesGrouper.groupCatalog(visibleVaultMovies)
-    }
+        franchises = FranchiseAndVersionGrouper.detectFranchises(from: visAll)
 
-    var groupedAllCatalog: [CatalogEntry] {
-        SeriesGrouper.groupCatalog(allVisibleMovies)
+        var catMap: [String: [CatalogEntry]] = [:]
+        catMap[MovieCategorizer.catAll] = gMain
+        catMap[MovieCategorizer.catWebSeries] = gMain.filter { $0.isSeries }
+        for cat in MovieCategorizer.subCategories where cat != MovieCategorizer.catWebSeries {
+            catMap[cat] = gMain.filter { !$0.isSeries && $0.category == cat }
+        }
+        categoryCache = catMap
     }
 
     var continueWatchingMovies: [MovieItem] {
@@ -65,15 +93,12 @@ final class KinoRepository: ObservableObject {
         }
     }
 
-    var heroEntries: [CatalogEntry] {
-        let all = groupedMainCatalog
-        let withPosters = all.filter { !$0.representative.meta.posterUrl.isEmpty }
-        let source = withPosters.count >= 5 ? withPosters : all
-        return Array(source.prefix(7))
+    var downloadedMovies: [MovieItem] {
+        let dl = OfflineDownloadManager.shared.downloads
+        return allVisibleMovies.filter { dl[$0.mediaKey] != nil }
     }
 
     func entries(forCategory category: String) -> [CatalogEntry] {
-        if category == MovieCategorizer.catAll { return groupedMainCatalog }
         if category == MovieCategorizer.catWatchlist {
             return groupedAllCatalog.filter { entry in
                 switch entry {
@@ -84,16 +109,32 @@ final class KinoRepository: ObservableObject {
                 }
             }
         }
-        if category == MovieCategorizer.catWebSeries {
-            return groupedMainCatalog.filter { $0.isSeries }
+        if category == "Downloads" {
+            return downloadedMovies.map { .movie($0) }
         }
-        return groupedMainCatalog.filter { !$0.isSeries && $0.category == category }
+        return categoryCache[category] ?? []
+    }
+
+    func nextEpisode(after movie: MovieItem) -> MovieItem? {
+        for entry in groupedAllCatalog {
+            if case .series(let group) = entry {
+                let sorted = group.allEpisodesSorted
+                if let idx = sorted.firstIndex(where: { $0.id == movie.id || $0.mediaKey == movie.mediaKey }),
+                   idx + 1 < sorted.count {
+                    return sorted[idx + 1]
+                }
+            }
+        }
+        return nil
+    }
+
+    func alternateVersions(for movie: MovieItem) -> [MovieItem] {
+        FranchiseAndVersionGrouper.alternateVersions(for: movie, in: allVisibleMovies)
     }
 
     func refreshAll(force: Bool = false) async {
         await refreshMainLibrary(force: force)
         await refreshVault4K(force: force)
-        // Always check for missing posters on launch
         startBackgroundMetadataEnrichment()
     }
 
@@ -115,38 +156,43 @@ final class KinoRepository: ObservableObject {
             )
             var merged = applyCachedMeta(to: result.movies, existing: mainMovies)
             mainMovies = merged
-            saveMovies(merged, to: mainCacheURL)
+            saveMoviesInBackground(merged, to: mainCacheURL)
             statusMessage = "Loaded \(merged.count) titles"
             isLoadingMain = false
 
-            Task {
+            Task.detached(priority: .utility) { [weak self] in
+                guard let self else { return }
                 let missingNames = merged.filter { $0.rawFilename == nil || $0.title.hasPrefix("Movie #") }
                 if !missingNames.isEmpty {
-                    let resolvedNames = await photosClient.fetchFilenamesBatch(
+                    let resolvedNames = await self.photosClient.fetchFilenamesBatch(
                         albumUrl: albumUrl,
                         albumId: KinoSettings.albumIdMain,
                         movies: missingNames,
                         cookie: cookie
                     )
                     if !resolvedNames.isEmpty {
-                        for idx in merged.indices {
-                            let key = merged[idx].mediaKey
-                            if let info = resolvedNames[key] {
-                                merged[idx].rawFilename = info.rawFilename
-                                merged[idx].title = MovieTitleFormatter.formatDisplayTitle(info.rawFilename)
-                                if info.sizeBytes > 0 { merged[idx].fileSizeBytes = info.sizeBytes }
-                                if let dl = info.downloadUrl { merged[idx].cachedDownloadUrl = dl }
-                                let se = MovieTitleFormatter.parseSeasonEpisode(info.rawFilename)
-                                merged[idx].seasonNum = se.0
-                                merged[idx].episodeNum = se.1
+                        await MainActor.run {
+                            for idx in merged.indices {
+                                let key = merged[idx].mediaKey
+                                if let info = resolvedNames[key] {
+                                    merged[idx].rawFilename = info.rawFilename
+                                    merged[idx].title = MovieTitleFormatter.formatDisplayTitle(info.rawFilename)
+                                    if info.sizeBytes > 0 { merged[idx].fileSizeBytes = info.sizeBytes }
+                                    if let dl = info.downloadUrl { merged[idx].cachedDownloadUrl = dl }
+                                    let se = MovieTitleFormatter.parseSeasonEpisode(info.rawFilename)
+                                    merged[idx].seasonNum = se.0
+                                    merged[idx].episodeNum = se.1
+                                }
                             }
+                            merged = self.applyCachedMeta(to: merged, existing: self.mainMovies)
+                            self.mainMovies = merged
+                            self.saveMoviesInBackground(merged, to: self.mainCacheURL)
                         }
-                        merged = applyCachedMeta(to: merged, existing: mainMovies)
-                        mainMovies = merged
-                        saveMovies(merged, to: mainCacheURL)
                     }
                 }
-                startBackgroundMetadataEnrichment()
+                await MainActor.run {
+                    self.startBackgroundMetadataEnrichment()
+                }
             }
         } catch {
             isLoadingMain = false
@@ -171,37 +217,42 @@ final class KinoRepository: ObservableObject {
             )
             var merged = applyCachedMeta(to: result.movies, existing: vault4KMovies)
             vault4KMovies = merged
-            saveMovies(merged, to: vaultCacheURL)
+            saveMoviesInBackground(merged, to: vaultCacheURL)
             isLoadingVault = false
 
-            Task {
+            Task.detached(priority: .utility) { [weak self] in
+                guard let self else { return }
                 let missingNames = merged.filter { $0.rawFilename == nil || $0.title.hasPrefix("Movie #") }
                 if !missingNames.isEmpty {
-                    let resolvedNames = await photosClient.fetchFilenamesBatch(
+                    let resolvedNames = await self.photosClient.fetchFilenamesBatch(
                         albumUrl: albumUrl,
                         albumId: KinoSettings.albumId4KVault,
                         movies: missingNames,
                         cookie: cookie
                     )
                     if !resolvedNames.isEmpty {
-                        for idx in merged.indices {
-                            let key = merged[idx].mediaKey
-                            if let info = resolvedNames[key] {
-                                merged[idx].rawFilename = info.rawFilename
-                                merged[idx].title = MovieTitleFormatter.formatDisplayTitle(info.rawFilename)
-                                if info.sizeBytes > 0 { merged[idx].fileSizeBytes = info.sizeBytes }
-                                if let dl = info.downloadUrl { merged[idx].cachedDownloadUrl = dl }
-                                let se = MovieTitleFormatter.parseSeasonEpisode(info.rawFilename)
-                                merged[idx].seasonNum = se.0
-                                merged[idx].episodeNum = se.1
+                        await MainActor.run {
+                            for idx in merged.indices {
+                                let key = merged[idx].mediaKey
+                                if let info = resolvedNames[key] {
+                                    merged[idx].rawFilename = info.rawFilename
+                                    merged[idx].title = MovieTitleFormatter.formatDisplayTitle(info.rawFilename)
+                                    if info.sizeBytes > 0 { merged[idx].fileSizeBytes = info.sizeBytes }
+                                    if let dl = info.downloadUrl { merged[idx].cachedDownloadUrl = dl }
+                                    let se = MovieTitleFormatter.parseSeasonEpisode(info.rawFilename)
+                                    merged[idx].seasonNum = se.0
+                                    merged[idx].episodeNum = se.1
+                                }
                             }
+                            merged = self.applyCachedMeta(to: merged, existing: self.vault4KMovies)
+                            self.vault4KMovies = merged
+                            self.saveMoviesInBackground(merged, to: self.vaultCacheURL)
                         }
-                        merged = applyCachedMeta(to: merged, existing: vault4KMovies)
-                        vault4KMovies = merged
-                        saveMovies(merged, to: vaultCacheURL)
                     }
                 }
-                startBackgroundMetadataEnrichment()
+                await MainActor.run {
+                    self.startBackgroundMetadataEnrichment()
+                }
             }
         } catch {
             isLoadingVault = false
@@ -212,7 +263,7 @@ final class KinoRepository: ObservableObject {
         let albumUrl = movie.albumId == KinoSettings.albumId4KVault
             ? KinoSettings.shared.vault4KAlbumUrl
             : KinoSettings.shared.mainAlbumUrl
-        let pref = qualityOverride ?? (movie.albumId == KinoSettings.albumId4KVault ? .original4K : KinoSettings.shared.preferredQuality)
+        let pref = qualityOverride ?? (movie.albumId == KinoSettings.albumId4KVault ? .smartAuto4K : KinoSettings.shared.preferredQuality)
         return try await photosClient.resolvePlayableStream(
             albumUrl: albumUrl,
             movie: movie,
@@ -231,50 +282,81 @@ final class KinoRepository: ObservableObject {
         await refreshAll(force: true)
     }
 
+    /// Strict LOWEST priority (.background QoS) poster & metadata enrichment.
+    /// Pauses automatically while video player is open and batches UI commits so 120fps scrolling never hitches.
     private func startBackgroundMetadataEnrichment() {
         enrichTask?.cancel()
-        enrichTask = Task {
-            let tmdbKey = KinoSettings.shared.tmdbApiKey
-            // Re-enrich any movie missing cache OR missing a real posterUrl
-            let targets = (mainMovies + vault4KMovies).filter { m in
-                guard !m.title.hasPrefix("Movie #") else { return false }
-                guard let cached = metaCache[m.mediaKey] else { return true }
-                return cached.posterUrl.isEmpty
-            }
-            guard !targets.isEmpty else { return }
+        let tmdbKey = KinoSettings.shared.tmdbApiKey
+        let targets = (mainMovies + vault4KMovies).filter { m in
+            guard !m.title.hasPrefix("Movie #") else { return false }
+            guard let cached = metaCache[m.mediaKey] else { return true }
+            return cached.posterUrl.isEmpty
+        }
+        guard !targets.isEmpty else { return }
 
-            var updatedCount = 0
+        let client = metadataClient
+        enrichTask = Task.detached(priority: .background) { [weak self] in
+            // Gentle startup delay so initial UI & tab interactions stay 100% butter-smooth
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+
+            var batch: [(String, EnrichedMeta)] = []
             for movie in targets {
                 if Task.isCancelled { break }
-                if let meta = await metadataClient.fetchMetadata(
+
+                // Pause poster fetching while user is watching a movie
+                while await MainActor.run(body: { PlaybackEngine.shared.isPresented }) {
+                    if Task.isCancelled { return }
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                }
+
+                if let meta = await client.fetchMetadata(
                     displayTitle: movie.title,
                     rawFilename: movie.rawFilename,
                     tmdbApiKey: tmdbKey
                 ) {
-                    metaCache[movie.mediaKey] = meta
-                    applyMetaToLists(mediaKey: movie.mediaKey, meta: meta)
-                    updatedCount += 1
-                    if updatedCount % 4 == 0 {
-                        saveMetaCache()
-                        saveMovies(mainMovies, to: mainCacheURL)
-                        saveMovies(vault4KMovies, to: vaultCacheURL)
-                    }
+                    batch.append((movie.mediaKey, meta))
                 }
+
+                // Batch-commit every 6 items so SwiftUI doesn't re-render on every single poster
+                if batch.count >= 6 {
+                    let toCommit = batch
+                    batch.removeAll(keepingCapacity: true)
+                    await self?.commitMetadataBatch(toCommit)
+                }
+
+                // Yield politely to UI thread
+                try? await Task.sleep(nanoseconds: 180_000_000)
             }
-            if updatedCount > 0 {
-                saveMetaCache()
-                saveMovies(mainMovies, to: mainCacheURL)
-                saveMovies(vault4KMovies, to: vaultCacheURL)
+
+            if !batch.isEmpty {
+                await self?.commitMetadataBatch(batch)
             }
         }
     }
 
-    private func applyMetaToLists(mediaKey: String, meta: EnrichedMeta) {
-        if let idx = mainMovies.firstIndex(where: { $0.mediaKey == mediaKey }) {
-            mainMovies[idx].meta = meta
+    private func commitMetadataBatch(_ batch: [(String, EnrichedMeta)]) {
+        var mainCopy = mainMovies
+        var vaultCopy = vault4KMovies
+        var changed = false
+
+        for (mediaKey, meta) in batch {
+            metaCache[mediaKey] = meta
+            if let idx = mainCopy.firstIndex(where: { $0.mediaKey == mediaKey }) {
+                mainCopy[idx].meta = meta
+                changed = true
+            }
+            if let idx = vaultCopy.firstIndex(where: { $0.mediaKey == mediaKey }) {
+                vaultCopy[idx].meta = meta
+                changed = true
+            }
         }
-        if let idx = vault4KMovies.firstIndex(where: { $0.mediaKey == mediaKey }) {
-            vault4KMovies[idx].meta = meta
+
+        if changed {
+            mainMovies = mainCopy
+            vault4KMovies = vaultCopy
+            saveMetaCacheInBackground()
+            saveMoviesInBackground(mainCopy, to: mainCacheURL)
+            saveMoviesInBackground(vaultCopy, to: vaultCacheURL)
         }
     }
 
@@ -314,15 +396,21 @@ final class KinoRepository: ObservableObject {
         }
     }
 
-    private func saveMovies(_ movies: [MovieItem], to url: URL) {
-        if let data = try? JSONEncoder().encode(movies) {
-            try? data.write(to: url, options: .atomic)
+    private func saveMoviesInBackground(_ movies: [MovieItem], to url: URL) {
+        Task.detached(priority: .background) {
+            if let data = try? JSONEncoder().encode(movies) {
+                try? data.write(to: url, options: .atomic)
+            }
         }
     }
 
-    private func saveMetaCache() {
-        if let data = try? JSONEncoder().encode(metaCache) {
-            try? data.write(to: metaCacheURL, options: .atomic)
+    private func saveMetaCacheInBackground() {
+        let snapshot = metaCache
+        let url = metaCacheURL
+        Task.detached(priority: .background) {
+            if let data = try? JSONEncoder().encode(snapshot) {
+                try? data.write(to: url, options: .atomic)
+            }
         }
     }
 }

@@ -13,7 +13,8 @@ struct LibraryView: View {
         MovieCategorizer.catHollywood,
         MovieCategorizer.catSouth,
         MovieCategorizer.catAnimation,
-        MovieCategorizer.catWatchlist
+        MovieCategorizer.catWatchlist,
+        "Downloads"
     ]
 
     private let columns = [

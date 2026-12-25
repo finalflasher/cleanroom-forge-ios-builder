@@ -5,6 +5,7 @@ struct MovieDetailView: View {
     @ObservedObject var settings = KinoSettings.shared
     @ObservedObject var repo = KinoRepository.shared
     @ObservedObject var playback = PlaybackEngine.shared
+    @ObservedObject var downloads = OfflineDownloadManager.shared
     @Environment(\.dismiss) private var dismiss
 
     @State private var showCastSheet = false
@@ -18,8 +19,16 @@ struct MovieDetailView: View {
             .sorted { ($0.seasonNum, $0.episodeNum) < ($1.seasonNum, $1.episodeNum) }
     }
 
+    private var alternateVersions: [MovieItem] {
+        repo.alternateVersions(for: movie)
+    }
+
     private var progress: WatchProgress? {
         settings.progressMap[movie.mediaKey]
+    }
+
+    private var bookmarks: [SceneBookmark] {
+        settings.bookmarks(for: movie.mediaKey)
     }
 
     var body: some View {
@@ -64,6 +73,15 @@ struct MovieDetailView: View {
                                             .padding(.vertical, 3)
                                             .frostedCapsule(strokeOpacity: 0.12)
                                     }
+
+                                    if downloads.isDownloaded(movie.mediaKey) {
+                                        Label("Offline", systemImage: "arrow.down.circle.fill")
+                                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                                            .foregroundStyle(.cyan)
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 3)
+                                            .frostedCapsule(strokeOpacity: 0.12)
+                                    }
                                 }
 
                                 Text(movie.title)
@@ -95,14 +113,14 @@ struct MovieDetailView: View {
                         }
 
                         // Primary Actions
-                        VStack(spacing: 12) {
+                        VStack(spacing: 10) {
                             Button {
                                 dismiss()
                                 playback.play(movie: movie)
                             } label: {
                                 HStack(spacing: 8) {
                                     Image(systemName: "play.fill")
-                                    Text(progress != nil && !(progress!.isFinished) ? "Resume · \(MovieTitleFormatter.formatTimeSeconds(progress!.positionSec))" : "Play")
+                                    Text(progress != nil && !(progress!.isFinished) ? "Resume · \(MovieTitleFormatter.formatTimeSeconds(progress!.positionSec))" : (downloads.isDownloaded(movie.mediaKey) ? "Play Offline" : "Play"))
                                 }
                                 .font(.headline)
                                 .foregroundStyle(.black)
@@ -115,7 +133,7 @@ struct MovieDetailView: View {
                                 Button {
                                     showCastSheet = true
                                 } label: {
-                                    Label("Cast to TV", systemImage: "tv.badge.wifi")
+                                    Label("Cast", systemImage: "tv.badge.wifi")
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(.white)
                                         .frame(maxWidth: .infinity)
@@ -127,7 +145,7 @@ struct MovieDetailView: View {
                                     settings.toggleWatchlist(movie.mediaKey)
                                 } label: {
                                     let saved = settings.isInWatchlist(movie.mediaKey)
-                                    Label(saved ? "In Watchlist" : "Watchlist", systemImage: saved ? "checkmark" : "plus")
+                                    Label(saved ? "Saved" : "Watchlist", systemImage: saved ? "checkmark" : "plus")
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(.white)
                                         .frame(maxWidth: .infinity)
@@ -135,11 +153,57 @@ struct MovieDetailView: View {
                                         .frostedSurface(cornerRadius: 13, strokeOpacity: 0.10)
                                 }
                             }
+
+                            // Offline Download + Mark as Watched Row
+                            HStack(spacing: 10) {
+                                offlineDownloadButton
+
+                                Button {
+                                    settings.toggleWatched(movie.mediaKey)
+                                } label: {
+                                    let watched = settings.isWatched(movie.mediaKey)
+                                    Label(watched ? "Watched" : "Mark Watched", systemImage: watched ? "checkmark.circle.fill" : "checkmark.circle")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(watched ? .green : .white)
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 44)
+                                        .frostedSurface(cornerRadius: 13, strokeOpacity: 0.10)
+                                }
+                            }
+
+                            // Multi-Version Switcher (1080p vs 4K Vault)
+                            if !alternateVersions.isEmpty {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("OTHER VERSIONS IN LIBRARY")
+                                        .font(.caption2.weight(.bold))
+                                        .tracking(0.8)
+                                        .foregroundStyle(.white.opacity(0.45))
+                                        .padding(.top, 4)
+
+                                    HStack(spacing: 8) {
+                                        ForEach(alternateVersions) { alt in
+                                            Button {
+                                                dismiss()
+                                                playback.play(movie: alt)
+                                            } label: {
+                                                Label(alt.is4K ? "Play 4K Vault Copy" : "Play 1080p Copy", systemImage: alt.is4K ? "4k.tv.fill" : "film")
+                                                    .font(.caption.weight(.bold))
+                                                    .foregroundStyle(.white)
+                                                    .padding(.horizontal, 12)
+                                                    .padding(.vertical, 9)
+                                                    .frostedSurface(cornerRadius: 12, strokeOpacity: 0.12)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
                         }
                         .padding(.horizontal, 20)
                         .padding(.top, 4)
 
-                        // Overview, Genres & Cast inside subtle Frosted Panel
+                        // Overview, Genres, Cast & Scene Bookmarks
                         VStack(alignment: .leading, spacing: 14) {
                             if !movie.meta.overview.isEmpty || !movie.meta.genres.isEmpty || !movie.meta.cast.isEmpty {
                                 VStack(alignment: .leading, spacing: 10) {
@@ -173,6 +237,44 @@ struct MovieDetailView: View {
                                 .padding(16)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .frostedSurface(cornerRadius: 18, strokeOpacity: 0.08)
+                            }
+
+                            if !bookmarks.isEmpty {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Text("Scene Bookmarks")
+                                        .font(.headline)
+                                        .foregroundStyle(.white)
+
+                                    ForEach(bookmarks) { bm in
+                                        HStack {
+                                            Button {
+                                                dismiss()
+                                                playback.play(movie: movie, forceStartPosition: bm.positionSec)
+                                            } label: {
+                                                HStack(spacing: 10) {
+                                                    Image(systemName: "bookmark.fill")
+                                                        .foregroundStyle(.cyan)
+                                                    Text(MovieTitleFormatter.formatTimeSeconds(bm.positionSec))
+                                                        .font(.caption.monospacedDigit().bold())
+                                                        .foregroundStyle(.cyan)
+                                                    Text(bm.label)
+                                                        .font(.subheadline.weight(.medium))
+                                                        .foregroundStyle(.white)
+                                                }
+                                            }
+                                            Spacer()
+                                            Button {
+                                                settings.removeBookmark(mediaKey: movie.mediaKey, id: bm.id)
+                                            } label: {
+                                                Image(systemName: "trash")
+                                                    .font(.caption)
+                                                    .foregroundStyle(.red.opacity(0.8))
+                                            }
+                                        }
+                                        .padding(12)
+                                        .frostedSurface(cornerRadius: 13, strokeOpacity: 0.09)
+                                    }
+                                }
                             }
 
                             if relatedEpisodes.count > 1 {
@@ -251,6 +353,47 @@ struct MovieDetailView: View {
         .sheet(isPresented: $showCastSheet) {
             CastSheetView(movieToCast: movie)
                 .fontDesign(.rounded)
+        }
+    }
+
+    @ViewBuilder
+    private var offlineDownloadButton: some View {
+        if let prog = downloads.activeProgress[movie.mediaKey] {
+            Button {
+                downloads.cancelDownload(mediaKey: movie.mediaKey)
+            } label: {
+                HStack(spacing: 6) {
+                    ProgressView().tint(.cyan).scaleEffect(0.75)
+                    Text("\(Int(prog * 100))% · Cancel")
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.cyan)
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .frostedSurface(cornerRadius: 13, strokeOpacity: 0.12)
+            }
+        } else if downloads.isDownloaded(movie.mediaKey) {
+            Button {
+                downloads.deleteDownload(mediaKey: movie.mediaKey)
+            } label: {
+                Label("Remove Offline", systemImage: "trash")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.red.opacity(0.9))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .frostedSurface(cornerRadius: 13, strokeOpacity: 0.10)
+            }
+        } else {
+            Button {
+                downloads.startDownload(movie: movie)
+            } label: {
+                Label("Download", systemImage: "arrow.down.circle")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .frostedSurface(cornerRadius: 13, strokeOpacity: 0.10)
+            }
         }
     }
 }
