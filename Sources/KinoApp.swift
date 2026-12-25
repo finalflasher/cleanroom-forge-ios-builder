@@ -96,7 +96,14 @@ final class KinoPlayerWindowManager {
         if let existing = playerWindow {
             existing.isHidden = false
             existing.makeKeyAndVisible()
-            UIView.animate(withDuration: 0.20, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+            UIView.animate(
+                withDuration: 0.36,
+                delay: 0,
+                usingSpringWithDamping: 0.90,
+                initialSpringVelocity: 0.4,
+                options: [.curveEaseOut, .beginFromCurrentState]
+            ) {
+                existing.transform = .identity
                 existing.alpha = 1.0
             }
             return
@@ -113,26 +120,40 @@ final class KinoPlayerWindowManager {
         )
         hosting.view.backgroundColor = .black
         window.rootViewController = hosting
-        window.alpha = 0.0
+        let startHeight = max(window.bounds.height, UIScreen.main.bounds.height)
+        window.transform = CGAffineTransform(translationX: 0, y: startHeight)
+        window.alpha = 1.0
         window.isHidden = false
         window.makeKeyAndVisible()
         self.playerWindow = window
 
-        UIView.animate(withDuration: 0.20, delay: 0, options: [.curveEaseOut]) {
-            window.alpha = 1.0
+        UIView.animate(
+            withDuration: 0.38,
+            delay: 0,
+            usingSpringWithDamping: 0.90,
+            initialSpringVelocity: 0.4,
+            options: [.curveEaseOut, .beginFromCurrentState]
+        ) {
+            window.transform = .identity
         }
     }
 
     private func hidePlayerWindow() {
         guard let window = playerWindow else { return }
         let scene = window.windowScene ?? KinoOrientationHelper.activeWindowScene
+        let endHeight = max(window.bounds.height, UIScreen.main.bounds.height)
 
-        UIView.animate(withDuration: 0.20, delay: 0, options: [.curveEaseIn, .beginFromCurrentState]) {
-            window.alpha = 0.0
+        UIView.animate(
+            withDuration: 0.28,
+            delay: 0,
+            options: [.curveEaseInOut, .beginFromCurrentState]
+        ) {
+            window.transform = CGAffineTransform(translationX: 0, y: endHeight)
         } completion: { [weak self] _ in
             Task { @MainActor in
                 guard let self, !PlaybackEngine.shared.isPresented else { return }
                 window.isHidden = true
+                window.transform = .identity
                 window.rootViewController = nil
                 self.playerWindow = nil
                 if let mainWindow = scene?.windows.first(where: { $0 !== window && !$0.isHidden }) {

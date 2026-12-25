@@ -36,20 +36,34 @@ struct MovieDetailView: View {
     }
 
     private var allAvailableVersions: [MovieItem] {
-        var list = [currentMovie]
-        for alt in alternateVersions where !list.contains(where: { $0.mediaKey == alt.mediaKey }) {
-            list.append(alt)
+        var raw = [currentMovie]
+        for alt in alternateVersions where !raw.contains(where: { $0.mediaKey == alt.mediaKey }) {
+            raw.append(alt)
         }
-        return list
+        // Prioritize Main Library over Archives, then deduplicate identical (quality, languages) copies
+        let sorted = raw.sorted { lhs, rhs in
+            if lhs.mediaKey == currentMovie.mediaKey { return true }
+            if rhs.mediaKey == currentMovie.mediaKey { return false }
+            let lMain = lhs.albumId == KinoSettings.albumIdMain
+            let rMain = rhs.albumId == KinoSettings.albumIdMain
+            if lMain != rMain { return lMain }
+            return lhs.fileSizeBytes > rhs.fileSizeBytes
+        }
+        var seenKeys = Set<String>()
+        var unique: [MovieItem] = []
+        for item in sorted {
+            let base = MovieTitleFormatter.versionBaseLabel(for: item).lowercased()
+            let langs = versionLanguagesLabel(for: item).lowercased()
+            let dedupKey = "\(base)|\(langs)"
+            if seenKeys.insert(dedupKey).inserted {
+                unique.append(item)
+            }
+        }
+        return unique
     }
 
     private func versionQualityLabel(for item: MovieItem, among list: [MovieItem]) -> String {
-        let base = MovieTitleFormatter.versionBaseLabel(for: item)
-        let sameBase = list.filter { MovieTitleFormatter.versionBaseLabel(for: $0) == base }
-        if sameBase.count > 1, item.fileSizeBytes > 0 {
-            return "\(base) · \(MovieTitleFormatter.formatSize(item.fileSizeBytes))"
-        }
-        return base
+        MovieTitleFormatter.versionBaseLabel(for: item)
     }
 
     private func versionLanguagesLabel(for item: MovieItem) -> String {
@@ -191,85 +205,72 @@ struct MovieDetailView: View {
                                     .frame(height: 0)
                                     .id("movieDetailTop")
 
-                                // Strictly Width-Bounded Hero Header (zero horizontal overflow/clipping)
-                                ZStack(alignment: .bottomLeading) {
+                                // Apple TV+ Tall Full-Bleed Centered Hero Header
+                                ZStack(alignment: .bottom) {
                                     KinoCachedImage(
-                                        urlString: currentMovie.displayBackdropUrl,
-                                        fallbackUrlString: currentMovie.displayPosterUrl
+                                        urlString: currentMovie.displayPosterUrl,
+                                        fallbackUrlString: currentMovie.displayBackdropUrl
                                     )
-                                    .frame(width: pageWidth, height: 360)
+                                    .frame(width: pageWidth, height: 430)
                                     .clipped()
 
                                     LinearGradient(
                                         stops: [
-                                            .init(color: .black.opacity(0.18), location: 0.0),
-                                            .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.55), location: 0.56),
-                                            .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.96), location: 1.0)
+                                            .init(color: .black.opacity(0.12), location: 0.0),
+                                            .init(color: .clear, location: 0.35),
+                                            .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.70), location: 0.74),
+                                            .init(color: Color(red: 0.03, green: 0.035, blue: 0.05), location: 1.0)
                                         ],
                                         startPoint: .top,
                                         endPoint: .bottom
                                     )
-                                    .frame(width: pageWidth, height: 360)
+                                    .frame(width: pageWidth, height: 430)
 
-                                    VStack(alignment: .leading, spacing: 10) {
-                                        // Clean Tech & Category Badges
-                                        ScrollView(.horizontal, showsIndicators: false) {
-                                            HStack(spacing: 6) {
-                                                Text(currentMovie.category.uppercased())
-                                                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                                                    .tracking(0.8)
-                                                    .foregroundStyle(.white.opacity(0.88))
-                                                    .padding(.horizontal, 9)
-                                                    .padding(.vertical, 4)
-                                                    .frostedCapsule(strokeOpacity: 0.14)
-
-
-                                                if downloads.isDownloaded(currentMovie.mediaKey) {
-                                                    Label("Offline", systemImage: "arrow.down.circle.fill")
-                                                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                                                        .foregroundStyle(.cyan)
-                                                        .padding(.horizontal, 8)
-                                                        .padding(.vertical, 4)
-                                                        .frostedCapsule(strokeOpacity: 0.14)
-                                                }
-                                            }
+                                    VStack(spacing: 8) {
+                                        if downloads.isDownloaded(currentMovie.mediaKey) {
+                                            Label("Offline Ready", systemImage: "arrow.down.circle.fill")
+                                                .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                                .foregroundStyle(.white.opacity(0.9))
+                                                .padding(.horizontal, 10)
+                                                .padding(.vertical, 4)
+                                                .frostedCapsule(strokeOpacity: 0.14)
                                         }
 
                                         Text(currentMovie.title)
-                                            .font(.system(size: 26, weight: .bold, design: .rounded))
+                                            .font(.system(size: 28, weight: .bold, design: .rounded))
                                             .foregroundStyle(.white)
+                                            .multilineTextAlignment(.center)
                                             .lineLimit(3)
                                             .fixedSize(horizontal: false, vertical: true)
 
-                                        // Clean Apple TV+ Metadata Row: Year · Duration · Genres · ★ Rating (no raw size/filename)
+                                        // Clean Apple TV+ Centered Metadata Row: Category · Year · Duration · ★ Rating
                                         HStack(spacing: 6) {
-                                            if !metadataParts.isEmpty {
-                                                Text(metadataParts.joined(separator: " · "))
+                                            let headerMeta = ([currentMovie.category] + metadataParts).filter { !$0.isEmpty }
+                                            if !headerMeta.isEmpty {
+                                                Text(headerMeta.joined(separator: " · "))
                                                     .lineLimit(1)
                                             }
                                             if currentMovie.meta.rating > 0.1 {
-                                                if !metadataParts.isEmpty {
-                                                    Text("·")
-                                                }
+                                                Text("·")
                                                 HStack(spacing: 3) {
                                                     Image(systemName: "star.fill")
-                                                        .font(.system(size: 11))
-                                                        .foregroundStyle(.yellow)
+                                                        .font(.system(size: 10.5))
+                                                        .foregroundStyle(.white.opacity(0.85))
                                                     Text(String(format: "%.1f", currentMovie.meta.rating))
-                                                        .foregroundStyle(.white.opacity(0.92))
+                                                        .foregroundStyle(.white.opacity(0.90))
                                                 }
                                             }
                                         }
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.white.opacity(0.75))
+                                        .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                                        .foregroundStyle(.white.opacity(0.72))
                                     }
-                                    .frame(width: pageWidth - 40, alignment: .leading)
+                                    .frame(width: pageWidth - 40, alignment: .center)
                                     .padding(.horizontal, 20)
-                                    .padding(.bottom, 18)
+                                    .padding(.bottom, 16)
                                 }
-                                .frame(width: pageWidth, height: 360)
+                                .frame(width: pageWidth, height: 430)
 
-                                // Pure Matte Frosted Glass Action Buttons
+                                // Apple TV+ Solid White Primary Play Pill + Frosted Secondary Actions
                                 VStack(spacing: 10) {
                                     HStack(spacing: 10) {
                                         Button {
@@ -282,19 +283,11 @@ struct MovieDetailView: View {
                                                     .font(.system(size: 16, weight: .bold, design: .rounded))
                                                     .lineLimit(1)
                                             }
-                                            .foregroundStyle(.white)
+                                            .foregroundStyle(.black)
                                             .frame(maxWidth: .infinity)
                                             .frame(height: 50)
-                                            .background(
-                                                ZStack {
-                                                    Capsule().fill(.ultraThinMaterial)
-                                                    Capsule().fill(Color.white.opacity(0.18))
-                                                }
-                                            )
-                                            .overlay(
-                                                Capsule()
-                                                    .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.75)
-                                            )
+                                            .background(Color.white, in: Capsule())
+                                            .shadow(color: .black.opacity(0.32), radius: 12, y: 4)
                                         }
                                         .buttonStyle(.plain)
 
@@ -378,33 +371,27 @@ struct MovieDetailView: View {
                                 .padding(.horizontal, 20)
                                 .padding(.top, 6)
 
-                                // Overview, Genres, Cast & Scene Bookmarks
+                                // Clean Apple TV+ Borderless Editorial Info (no redundant Audio box)
                                 VStack(alignment: .leading, spacing: 16) {
-                                    if !currentMovie.meta.overview.isEmpty || !currentMovie.meta.genres.isEmpty || !currentMovie.meta.cast.isEmpty || !detectedAudioLanguages.isEmpty {
-                                        VStack(alignment: .leading, spacing: 11) {
+                                    if !currentMovie.meta.overview.isEmpty || !currentMovie.meta.genres.isEmpty || !currentMovie.meta.cast.isEmpty {
+                                        VStack(alignment: .leading, spacing: 12) {
+                                            Rectangle()
+                                                .fill(Color.white.opacity(0.08))
+                                                .frame(height: 0.5)
+
                                             if !currentMovie.meta.overview.isEmpty {
                                                 Text(currentMovie.meta.overview)
                                                     .font(.subheadline)
-                                                    .foregroundStyle(.white.opacity(0.88))
+                                                    .foregroundStyle(.white.opacity(0.84))
                                                     .lineSpacing(4)
-                                            }
-
-                                            if !detectedAudioLanguages.isEmpty {
-                                                HStack(alignment: .top, spacing: 8) {
-                                                    Text("Audio")
-                                                        .foregroundStyle(.white.opacity(0.48))
-                                                    Text(detectedAudioLanguages.joined(separator: ", "))
-                                                        .foregroundStyle(.white.opacity(0.88))
-                                                }
-                                                .font(.footnote)
                                             }
 
                                             if !currentMovie.meta.genres.isEmpty {
                                                 HStack(alignment: .top, spacing: 8) {
                                                     Text("Genres")
-                                                        .foregroundStyle(.white.opacity(0.48))
+                                                        .foregroundStyle(.white.opacity(0.45))
                                                     Text(currentMovie.meta.genres)
-                                                        .foregroundStyle(.white.opacity(0.88))
+                                                        .foregroundStyle(.white.opacity(0.84))
                                                 }
                                                 .font(.footnote)
                                             }
@@ -412,16 +399,14 @@ struct MovieDetailView: View {
                                             if !currentMovie.meta.cast.isEmpty {
                                                 HStack(alignment: .top, spacing: 8) {
                                                     Text("Starring")
-                                                        .foregroundStyle(.white.opacity(0.48))
+                                                        .foregroundStyle(.white.opacity(0.45))
                                                     Text(currentMovie.meta.cast)
-                                                        .foregroundStyle(.white.opacity(0.88))
+                                                        .foregroundStyle(.white.opacity(0.84))
                                                 }
                                                 .font(.footnote)
                                             }
                                         }
-                                        .padding(16)
                                         .frame(maxWidth: .infinity, alignment: .leading)
-                                        .frostedSurface(cornerRadius: 18, strokeOpacity: 0.10)
                                     }
 
                                     if !bookmarks.isEmpty {

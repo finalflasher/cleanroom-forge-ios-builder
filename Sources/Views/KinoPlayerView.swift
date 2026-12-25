@@ -102,9 +102,9 @@ struct CastHardwareVolumeBridge: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> MPVolumeView {
-        let v = MPVolumeView(frame: CGRect(x: -1000, y: -1000, width: 1, height: 1))
+        let v = MPVolumeView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
         v.showsVolumeSlider = true
-        v.alpha = 0.001
+        v.alpha = 0.01
         context.coordinator.start(with: v)
         return v
     }
@@ -114,6 +114,51 @@ struct CastHardwareVolumeBridge: UIViewRepresentable {
     static func dismantleUIView(_ uiView: MPVolumeView, coordinator: Coordinator) {
         coordinator.stop()
     }
+}
+
+/// Native Apple MPVolumeView styled cleanly in crisp monochrome white so dragging the slider
+/// AND pressing iPhone hardware Volume Up/Down buttons directly control AirPlay 2 TV & speaker volume.
+struct NativeAirPlayVolumeSlider: UIViewRepresentable {
+    final class StyledVolumeContainer: UIView {
+        let volumeView = MPVolumeView(frame: .zero)
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .clear
+            volumeView.showsVolumeSlider = true
+            volumeView.tintColor = .white
+            volumeView.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(volumeView)
+            NSLayoutConstraint.activate([
+                volumeView.leadingAnchor.constraint(equalTo: leadingAnchor),
+                volumeView.trailingAnchor.constraint(equalTo: trailingAnchor),
+                volumeView.centerYAnchor.constraint(equalTo: centerYAnchor),
+                volumeView.heightAnchor.constraint(equalToConstant: 28)
+            ])
+            applyMonochromeStyle()
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            applyMonochromeStyle()
+        }
+
+        private func applyMonochromeStyle() {
+            if let slider = volumeView.subviews.compactMap({ $0 as? UISlider }).first {
+                slider.minimumTrackTintColor = .white
+                slider.maximumTrackTintColor = UIColor.white.withAlphaComponent(0.24)
+                slider.tintColor = .white
+            }
+        }
+    }
+
+    func makeUIView(context: Context) -> StyledVolumeContainer {
+        StyledVolumeContainer()
+    }
+
+    func updateUIView(_ uiView: StyledVolumeContainer, context: Context) {}
 }
 
 struct KinoPlayerView: View {
@@ -128,6 +173,7 @@ struct KinoPlayerView: View {
     @State private var showSubtitlesSheet = false
     @State private var showEpisodesSheet = false
     @State private var showMoreMenu = false
+    @State private var showCastMoreMenu = false
     @State private var isScrubbing = false
     @State private var scrubValue: Double = 0
     @State private var zoomScale: CGFloat = 1.0
@@ -175,11 +221,13 @@ struct KinoPlayerView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            // Hidden system volume slider bridge
-            SystemVolumeController(volume: $currentVolume, triggerUpdate: $volumeUpdateTick)
-                .frame(width: 1, height: 1)
-                .opacity(0.001)
-                .allowsHitTesting(false)
+            // Hidden system volume slider bridge (local phone playback only; never mounted during AirPlay/Cast)
+            if !isCastingMode {
+                SystemVolumeController(volume: $currentVolume, triggerUpdate: $volumeUpdateTick)
+                    .frame(width: 1, height: 1)
+                    .opacity(0.001)
+                    .allowsHitTesting(false)
+            }
 
             if isCastingMode {
                 castRemoteView
@@ -1126,50 +1174,10 @@ struct KinoPlayerView: View {
 
                         Spacer(minLength: 4)
 
-                        Menu {
-                            Button {
-                                showToolsSheet = true
-                            } label: {
-                                Label("Audio Sync & Night Mode", systemImage: "waveform")
-                            }
-
-                            Menu("Video Fit") {
-                                ForEach(VideoAspectMode.allCases) { mode in
-                                    Button {
-                                        impactHaptic.impactOccurred()
-                                        playback.aspectMode = mode
-                                        playback.updateLayerGravity()
-                                    } label: {
-                                        Label(mode.rawValue, systemImage: playback.aspectMode == mode ? "checkmark" : "")
-                                    }
-                                }
-                            }
-
-                            Menu("Playback Speed") {
-                                ForEach([Float(0.75), 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
-                                    Button {
-                                        playback.setRate(rate)
-                                    } label: {
-                                        Label("\(String(format: "%.2gx", rate))", systemImage: playback.playbackRate == rate ? "checkmark" : "")
-                                    }
-                                }
-                            }
-
-                            if playback.currentSeriesGroup != nil {
-                                Button {
-                                    showEpisodesSheet = true
-                                } label: {
-                                    Label("Episodes", systemImage: "list.bullet.rectangle")
-                                }
-                            }
-
-                            Divider()
-
-                            Button(role: .destructive) {
-                                impactHaptic.impactOccurred()
-                                playback.closePlayer()
-                            } label: {
-                                Label("Stop & Close", systemImage: "xmark.circle")
+                        Button {
+                            impactHaptic.impactOccurred()
+                            withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                                showCastMoreMenu.toggle()
                             }
                         } label: {
                             Image(systemName: "ellipsis")
@@ -1178,6 +1186,7 @@ struct KinoPlayerView: View {
                                 .frame(width: 34, height: 34)
                                 .frostedCircle(strokeOpacity: 0.14)
                         }
+                        .buttonStyle(.plain)
                     }
                     .padding(.horizontal, 28)
                 }
@@ -1227,31 +1236,25 @@ struct KinoPlayerView: View {
                 }
                 .padding(.top, 22)
 
-                // Borderless Apple Volume Slider
+                // Real Native Apple Volume Control (AirPlay 2 MPVolumeView + Chromecast/DLNA Cast v2 Slider)
                 HStack(spacing: 12) {
                     Image(systemName: "speaker.fill")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.55))
 
-                    Slider(
-                        value: Binding(
-                            get: {
-                                castManager.activeCastDevice != nil
-                                    ? Double(castManager.castVolume)
-                                    : Double(currentVolume)
-                            },
-                            set: { newVal in
-                                if castManager.activeCastDevice != nil {
-                                    castManager.setVolume(Float(newVal))
-                                } else {
-                                    currentVolume = Float(newVal)
-                                    volumeUpdateTick += 1
-                                }
-                            }
-                        ),
-                        in: 0...1
-                    )
-                    .tint(.white)
+                    if castManager.activeCastDevice != nil {
+                        Slider(
+                            value: Binding(
+                                get: { Double(castManager.castVolume) },
+                                set: { newVal in castManager.setVolume(Float(newVal)) }
+                            ),
+                            in: 0...1
+                        )
+                        .tint(.white)
+                    } else {
+                        NativeAirPlayVolumeSlider()
+                            .frame(height: 30)
+                    }
 
                     Image(systemName: "speaker.wave.3.fill")
                         .font(.system(size: 12, weight: .semibold))
@@ -1338,12 +1341,173 @@ struct KinoPlayerView: View {
             .gesture(
                 DragGesture(minimumDistance: 24)
                     .onEnded { value in
-                        if value.translation.height > 80 && abs(value.translation.height) > abs(value.translation.width) {
+                        if !showCastMoreMenu && value.translation.height > 80 && abs(value.translation.height) > abs(value.translation.width) {
                             impactHaptic.impactOccurred()
                             playback.minimizeToMiniPlayer()
                         }
                     }
             )
+            .overlay {
+                if showCastMoreMenu {
+                    castMoreMenuOverlay(pageWidth: pageWidth)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .center)))
+                }
+            }
+        }
+    }
+
+    private func castMoreMenuOverlay(pageWidth: CGFloat) -> some View {
+        ZStack {
+            Color.black.opacity(0.45)
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        showCastMoreMenu = false
+                    }
+                }
+
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("Playback Options")
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Button {
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            showCastMoreMenu = false
+                        }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.8))
+                            .frame(width: 26, height: 26)
+                            .background(Color.white.opacity(0.10), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("SPEED")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .tracking(0.8)
+                        .foregroundStyle(.white.opacity(0.48))
+
+                    HStack(spacing: 6) {
+                        ForEach([Float(0.75), 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
+                            let active = abs(playback.playbackRate - rate) < 0.01
+                            Button {
+                                impactHaptic.impactOccurred()
+                                playback.setRate(rate)
+                            } label: {
+                                Text(String(format: "%.2g×", rate))
+                                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(active ? .black : .white.opacity(0.88))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                                    .background(Capsule().fill(active ? Color.white : Color.white.opacity(0.09)))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("VIDEO FIT")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .tracking(0.8)
+                        .foregroundStyle(.white.opacity(0.48))
+
+                    HStack(spacing: 6) {
+                        ForEach(VideoAspectMode.allCases) { mode in
+                            let active = playback.aspectMode == mode
+                            Button {
+                                impactHaptic.impactOccurred()
+                                playback.aspectMode = mode
+                                playback.updateLayerGravity()
+                            } label: {
+                                Text(mode == .cropToFit ? "Crop" : mode.rawValue)
+                                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(active ? .black : .white.opacity(0.88))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                                    .background(Capsule().fill(active ? Color.white : Color.white.opacity(0.09)))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                VStack(spacing: 8) {
+                    Button {
+                        impactHaptic.impactOccurred()
+                        showCastMoreMenu = false
+                        showToolsSheet = true
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "waveform")
+                                .font(.system(size: 13.5, weight: .semibold))
+                            Text("Audio Sync & Night Mode")
+                                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.45))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+
+                    if playback.currentSeriesGroup != nil {
+                        Button {
+                            impactHaptic.impactOccurred()
+                            showCastMoreMenu = false
+                            showEpisodesSheet = true
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "list.bullet.rectangle")
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                Text("Episodes")
+                                    .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.45))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Button {
+                        impactHaptic.impactOccurred()
+                        showCastMoreMenu = false
+                        playback.closePlayer()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                            Text("Stop & Close")
+                                .font(.system(size: 14, weight: .bold, design: .rounded))
+                        }
+                        .foregroundStyle(Color.red.opacity(0.95))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background(Color.red.opacity(0.15), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(18)
+            .frame(width: min(320, pageWidth - 44))
+            .frostedSurface(cornerRadius: 24, strokeOpacity: 0.16)
+            .shadow(color: .black.opacity(0.55), radius: 26, y: 12)
         }
     }
 

@@ -54,6 +54,10 @@ final class KinoSettings: ObservableObject {
         didSet { defaults.set(showArchivesTab, forKey: "kino_show_archives_tab") }
     }
 
+    @Published var includeArchivesInSearch: Bool {
+        didSet { defaults.set(includeArchivesInSearch, forKey: "kino_include_archives_in_search") }
+    }
+
     @Published var ambientGlowEnabled: Bool {
         didSet { defaults.set(ambientGlowEnabled, forKey: "kino_ambient_glow_enabled") }
     }
@@ -123,6 +127,7 @@ final class KinoSettings: ObservableObject {
         self.restrict18Plus = defaults.object(forKey: "kino_restrict_18_plus") as? Bool ?? true
         self.kidsPin = defaults.string(forKey: "kino_kids_pin") ?? ""
         self.showArchivesTab = defaults.object(forKey: "kino_show_archives_tab") as? Bool ?? false
+        self.includeArchivesInSearch = defaults.object(forKey: "kino_include_archives_in_search") as? Bool ?? false
         self.ambientGlowEnabled = defaults.object(forKey: "kino_ambient_glow_enabled") as? Bool ?? true
         self.recentSearches = defaults.stringArray(forKey: "kino_recent_searches") ?? []
 

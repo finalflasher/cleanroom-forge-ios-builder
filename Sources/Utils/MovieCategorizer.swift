@@ -50,7 +50,18 @@ enum MovieCategorizer {
     private static let wikiHollywoodSignals = [
         "american ", "british ", "united states", "english-language", "canadian ",
         "australian ", "new zealand ", "french-language", "korean-language", "south korean",
-        "japanese-language", "spanish-language", "german-language"
+        "japanese-language", "spanish-language", "german-language",
+        "hong kong", "cantonese", "mandarin", "chinese-language", "taiwanese"
+    ]
+
+    private static let internationalHollywoodFallback = [
+        "batman", "superman", "justice league", "avengers", "spider-man", "spiderman",
+        "iron man", "thor ", "deadpool", "wolverine", "joker", "aquaman", "wonder woman",
+        "shaolin soccer", "kung fu hustle", "stephen chow", "jackie chan", "bruce lee",
+        "ip man", "godzilla", "jurassic", "transformers", "fast & furious", "mission: impossible",
+        "james bond", "harry potter", "lord of the rings", "star wars", "avatar", "inception",
+        "interstellar", "oppenheimer", "dune", "john wick", "matrix", "terminator", "predator",
+        "zack snyder", "christopher nolan", "steven spielberg", "james cameron", "dc comics", "marvel"
     ]
 
     private static let southFallback = [
@@ -69,7 +80,8 @@ enum MovieCategorizer {
         "shraddha kapoor", "kriti sanon", "anurag kashyap", "rajkumar hirani", "rohit shetty",
         "sanjay leela bhansali", "pathaan", "jawan", "dunki", "stree", "chhaava", "sikandar",
         "singham", "bhool bhulaiyaa", "brahmastra", "dangal", "3 idiots", "lagaan", "sholay",
-        "tumbbad", "12th fail", "andhadhun", "bandar", "dhurandhar", "munjya", "shaitaan"
+        "tumbbad", "12th fail", "andhadhun", "bandar", "dhurandhar", "munjya", "shaitaan",
+        "ramayana", "ramayan", "mahabharata", "mahabharat", "hanuman", "adipurush", "kill"
     ]
 
     private static let animationFallback = [
@@ -134,12 +146,21 @@ enum MovieCategorizer {
         }
         if matchesSouth { return catSouth }
         let allCombined = "\(titleAndFile) \(onlineText)"
-        if bollywoodFallback.contains(where: { allCombined.contains($0) }) { return catBollywood }
+        if internationalHollywoodFallback.contains(where: { allCombined.contains($0) }) { return catHollywood }
+        let shortBollyBoundary: Set<String> = ["kill"]
+        let matchesBolly = bollywoodFallback.contains { token in
+            if shortBollyBoundary.contains(token) {
+                return allCombined.range(of: "(?:^|[^a-z0-9])\(token)(?=$|[^a-z0-9])", options: .regularExpression) != nil
+            }
+            return allCombined.contains(token)
+        }
+        if matchesBolly { return catBollywood }
 
         let fnLower = (rawFilename ?? "").lowercased()
         let hasHindi = fnLower.contains("hindi")
         let hasEngOrDual = fnLower.contains("english") || fnLower.contains("eng") ||
-            fnLower.contains("dual") || fnLower.contains("multi")
+            fnLower.contains("dual") || fnLower.contains("multi") ||
+            fnLower.contains("dubbed") || fnLower.contains("dub")
         if hasHindi && !hasEngOrDual { return catBollywood }
 
         return catHollywood
@@ -162,6 +183,23 @@ enum MovieCategorizer {
                         cast: movie.meta.cast,
                         isSeriesHint: movie.seasonNum > 0
                     )
+                }
+            }
+            if movie.meta.category == catBollywood {
+                let allLower = "\(movie.title) \(movie.rawFilename ?? "") \(movie.meta.overview) \(movie.meta.genres) \(movie.meta.cast)".lowercased()
+                let isKnownIntl = internationalHollywoodFallback.contains(where: { allLower.contains($0) }) ||
+                    wikiHollywoodSignals.contains(where: { allLower.contains($0) })
+                let isConfirmedBolly = wikiBollywoodSignals.contains(where: { allLower.contains($0) })
+                if isKnownIntl && !isConfirmedBolly {
+                    return catHollywood
+                }
+            } else if movie.meta.category == catHollywood {
+                let allLower = "\(movie.title) \(movie.rawFilename ?? "") \(movie.meta.overview) \(movie.meta.genres) \(movie.meta.cast)".lowercased()
+                let isKnownIntl = internationalHollywoodFallback.contains(where: { allLower.contains($0) }) ||
+                    wikiHollywoodSignals.contains(where: { allLower.contains($0) })
+                if !isKnownIntl && (wikiBollywoodSignals.contains(where: { allLower.contains($0) }) ||
+                    bollywoodFallback.contains(where: { $0 != "kill" && allLower.contains($0) })) {
+                    return catBollywood
                 }
             }
             return movie.meta.category

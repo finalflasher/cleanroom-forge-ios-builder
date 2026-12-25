@@ -69,30 +69,51 @@ struct HomeView: View {
     private var searchResults: [CatalogEntry] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return [] }
-        let matched = repo.groupedAllCatalog.filter { entry in
-            if entry.displayTitle.lowercased().contains(q) { return true }
-            if entry.category.lowercased().contains(q) { return true }
+        let sourceCatalog = settings.includeArchivesInSearch ? repo.groupedAllCatalog : repo.groupedMainCatalog
+        let allowBroadMetadata = q.count >= 3
+
+        let scored: [(entry: CatalogEntry, score: Int)] = sourceCatalog.compactMap { entry in
+            let titleLower = entry.displayTitle.lowercased()
+            let words = titleLower.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
             let rep = entry.representative
-            if rep.meta.genres.lowercased().contains(q) { return true }
-            if rep.meta.cast.lowercased().contains(q) { return true }
-            if rep.meta.year.lowercased().contains(q) { return true }
-            if (rep.rawFilename ?? "").lowercased().contains(q) { return true }
-            if case .series(let s) = entry {
-                return s.allEpisodesSorted.contains(where: { $0.title.lowercased().contains(q) })
+
+            var score = 0
+            if titleLower.hasPrefix(q) {
+                score = 100
+            } else if words.contains(where: { $0.hasPrefix(q) }) {
+                score = 80
+            } else if titleLower.contains(q) {
+                score = 60
+            } else if case .series(let s) = entry,
+                      s.allEpisodesSorted.contains(where: { $0.title.lowercased().contains(q) }) {
+                score = 45
+            } else if allowBroadMetadata {
+                if rep.meta.cast.lowercased().contains(q) || rep.meta.year.lowercased().contains(q) {
+                    score = 32
+                } else if entry.category.lowercased().contains(q) {
+                    score = 26
+                } else if rep.meta.genres.lowercased().contains(q) || (rep.rawFilename ?? "").lowercased().contains(q) {
+                    score = 16
+                }
             }
-            return false
+            guard score > 0 else { return nil }
+            return (entry, score)
         }
-        // Deduplicate multiple library/archive copies of the same title (accessible via Available Versions in Detail)
+
+        // Sort strictly by relevance score first, then Main Library priority, then alphabetical
+        let prioritized = scored.sorted { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            let lMain = lhs.entry.representative.albumId == KinoSettings.albumIdMain
+            let rMain = rhs.entry.representative.albumId == KinoSettings.albumIdMain
+            if lMain != rMain { return lMain }
+            if lhs.entry.isSeries != rhs.entry.isSeries { return lhs.entry.isSeries }
+            return lhs.entry.displayTitle.localizedCaseInsensitiveCompare(rhs.entry.displayTitle) == .orderedAscending
+        }
+
         var seen = Set<String>()
         var unique: [CatalogEntry] = []
-        let prioritized = matched.sorted { lhs, rhs in
-            let lMain = lhs.representative.albumId == KinoSettings.albumIdMain
-            let rMain = rhs.representative.albumId == KinoSettings.albumIdMain
-            if lMain != rMain { return lMain }
-            if lhs.isSeries != rhs.isSeries { return lhs.isSeries }
-            return false
-        }
-        for entry in prioritized {
+        for item in prioritized {
+            let entry = item.entry
             let normTitle = MovieTitleFormatter.searchQueryName(entry.displayTitle).lowercased()
             let key = "\(entry.isSeries ? "s" : "m")_\(normTitle)_\(entry.representative.meta.year)"
             if seen.insert(key).inserted {
@@ -137,10 +158,6 @@ struct HomeView: View {
                 ScrollViewReader { scrollProxy in
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: searchActive ? 14 : 22) {
-                        Color.clear
-                            .frame(height: 0)
-                            .id("homeTopAnchor")
-
                         if repo.groupedMainCatalog.isEmpty {
                             emptyOrLoadingView
                         } else {
@@ -200,6 +217,7 @@ struct HomeView: View {
                             }
                         }
                     }
+                    .id("homeTopAnchor")
                     .frame(width: screenWidth, alignment: .leading)
                     .animation(.spring(response: 0.34, dampingFraction: 0.86), value: searchActive)
                 .background(

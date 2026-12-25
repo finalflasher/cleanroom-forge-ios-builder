@@ -36,42 +36,58 @@ struct ContentView: View {
             HomeView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // YouTube-Style Live Video Mini Player (hidden during Home search; never floats over keyboard)
+            // Bottom-Grounded Concentric iPhone-Corner Live Mini Player (hidden during Home search; never floats over keyboard)
             if !playback.isPresented,
                !playback.isHomeSearchActive,
                let movie = playback.currentMovie,
                (playback.isMinimized || castManager.isAnyRemoteCasting) {
-                youtubeMiniPlayerBar(movie: movie)
-                    .offset(x: miniPlayerDragX)
-                    .opacity(max(0.2, 1.0 - Double(abs(miniPlayerDragX)) / 240.0))
-                    .gesture(
-                        DragGesture(minimumDistance: 12)
-                            .onChanged { value in
-                                if abs(value.translation.width) > abs(value.translation.height) {
-                                    miniPlayerDragX = value.translation.width
-                                }
-                            }
-                            .onEnded { value in
-                                if abs(value.translation.width) > 95 || abs(value.predictedEndTranslation.width) > 180 {
-                                    impactHaptic.impactOccurred()
-                                    let dir: CGFloat = value.translation.width >= 0 ? 420 : -420
-                                    withAnimation(.easeOut(duration: 0.2)) {
-                                        miniPlayerDragX = dir
-                                    }
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-                                        playback.closePlayer()
-                                        miniPlayerDragX = 0
-                                    }
-                                } else {
-                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                                        miniPlayerDragX = 0
-                                    }
-                                }
-                            }
+                ZStack(alignment: .bottom) {
+                    // Subtle obsidian edge fade so background shelf titles never peek awkwardly below the pill
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.0),
+                            .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.86), location: 0.55),
+                            .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.98), location: 1.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
                     )
-                    .padding(.bottom, 10)
-                    .ignoresSafeArea(.keyboard, edges: .bottom)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .frame(height: 112)
+                    .ignoresSafeArea(edges: .bottom)
+                    .allowsHitTesting(false)
+
+                    youtubeMiniPlayerBar(movie: movie)
+                        .offset(x: miniPlayerDragX)
+                        .opacity(max(0.2, 1.0 - Double(abs(miniPlayerDragX)) / 240.0))
+                        .gesture(
+                            DragGesture(minimumDistance: 12)
+                                .onChanged { value in
+                                    if abs(value.translation.width) > abs(value.translation.height) {
+                                        miniPlayerDragX = value.translation.width
+                                    }
+                                }
+                                .onEnded { value in
+                                    if abs(value.translation.width) > 95 || abs(value.predictedEndTranslation.width) > 180 {
+                                        impactHaptic.impactOccurred()
+                                        let dir: CGFloat = value.translation.width >= 0 ? 420 : -420
+                                        withAnimation(.easeOut(duration: 0.2)) {
+                                            miniPlayerDragX = dir
+                                        }
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                                            playback.closePlayer()
+                                            miniPlayerDragX = 0
+                                        }
+                                    } else {
+                                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                            miniPlayerDragX = 0
+                                        }
+                                    }
+                                }
+                        )
+                        .padding(.bottom, 2)
+                }
+                .ignoresSafeArea(.keyboard, edges: .bottom)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
@@ -101,7 +117,7 @@ struct ContentView: View {
     }
 
     private func youtubeMiniPlayerBar(movie: MovieItem) -> some View {
-        // Strictly concentric geometry: Outer R = 16pt, Padding = 8pt -> Inner thumbnail R = 8pt
+        // Concentric iPhone display-corner geometry: Outer R = 28pt continuous, Padding = 10pt -> Inner thumbnail R = 18pt
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 ZStack {
@@ -114,11 +130,11 @@ struct ContentView: View {
                         KinoMiniPlayerVideoView()
                     }
                 }
-                .frame(width: 78, height: 44)
+                .frame(width: 78, height: 46)
                 .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
                         .strokeBorder(.white.opacity(0.12), lineWidth: 0.5)
                 )
 
@@ -173,26 +189,30 @@ struct ContentView: View {
                 }
                 .buttonStyle(.plain)
             }
-            .padding(8)
+            .padding(.horizontal, 10)
+            .padding(.top, 10)
+            .padding(.bottom, 7)
 
-            // Thin progress bar along bottom edge
+            // Subtle inset progress bar respecting the 28pt concentric corners
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    Rectangle().fill(Color.white.opacity(0.14))
-                    Rectangle().fill(Color.white.opacity(0.92))
+                    Capsule().fill(Color.white.opacity(0.14))
+                    Capsule().fill(Color.white.opacity(0.92))
                         .frame(width: max(0, geo.size.width * CGFloat(playback.progressFraction)))
                 }
             }
             .frame(height: 2.5)
+            .padding(.horizontal, 22)
+            .padding(.bottom, 5)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .frostedSurface(cornerRadius: 16, strokeOpacity: 0.13)
-        .shadow(color: .black.opacity(0.50), radius: 16, y: 6)
-        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .frostedSurface(cornerRadius: 28, strokeOpacity: 0.15)
+        .shadow(color: .black.opacity(0.55), radius: 18, y: 8)
+        .contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         .onTapGesture {
             impactHaptic.impactOccurred()
             playback.expandFromMiniPlayer()
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 12)
     }
 }

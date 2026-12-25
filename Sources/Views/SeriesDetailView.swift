@@ -62,79 +62,61 @@ struct SeriesDetailView: View {
 
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 0) {
-                            ZStack(alignment: .bottomLeading) {
+                            ZStack(alignment: .bottom) {
                                 KinoCachedImage(
-                                    urlString: series.representative.displayBackdropUrl,
-                                    fallbackUrlString: series.representative.displayPosterUrl
+                                    urlString: series.representative.displayPosterUrl,
+                                    fallbackUrlString: series.representative.displayBackdropUrl
                                 )
-                                .frame(width: pageWidth, height: 345)
+                                .frame(width: pageWidth, height: 410)
                                 .clipped()
 
                                 LinearGradient(
                                     stops: [
-                                        .init(color: .black.opacity(0.18), location: 0.0),
-                                        .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.55), location: 0.56),
-                                        .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.96), location: 1.0)
+                                        .init(color: .black.opacity(0.12), location: 0.0),
+                                        .init(color: .clear, location: 0.35),
+                                        .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.70), location: 0.74),
+                                        .init(color: Color(red: 0.03, green: 0.035, blue: 0.05), location: 1.0)
                                     ],
                                     startPoint: .top,
                                     endPoint: .bottom
                                 )
-                                .frame(width: pageWidth, height: 345)
+                                .frame(width: pageWidth, height: 410)
 
-                                VStack(alignment: .leading, spacing: 10) {
-                                    HStack(spacing: 6) {
-                                        Text("WEB SERIES")
-                                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                                            .tracking(0.9)
-                                            .foregroundStyle(.white)
-                                            .padding(.horizontal, 9)
-                                            .padding(.vertical, 4)
-                                            .frostedCapsule(strokeOpacity: 0.14)
-
-                                        Text(series.badgeText)
-                                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                                            .foregroundStyle(.white.opacity(0.9))
-                                            .padding(.horizontal, 9)
-                                            .padding(.vertical, 4)
-                                            .frostedCapsule(strokeOpacity: 0.14)
-                                    }
-
+                                VStack(spacing: 8) {
                                     Text(series.showTitle)
-                                        .font(.system(size: 26, weight: .bold, design: .rounded))
+                                        .font(.system(size: 28, weight: .bold, design: .rounded))
                                         .foregroundStyle(.white)
+                                        .multilineTextAlignment(.center)
                                         .lineLimit(2)
                                         .fixedSize(horizontal: false, vertical: true)
 
                                     HStack(spacing: 6) {
+                                        Text(series.badgeText)
                                         if !series.representative.meta.year.isEmpty {
+                                            Text("·")
                                             Text(series.representative.meta.year)
-                                        }
-                                        if !series.representative.meta.genres.isEmpty {
-                                            if !series.representative.meta.year.isEmpty { Text("·") }
-                                            Text(series.representative.meta.genres)
-                                                .lineLimit(1)
                                         }
                                         if series.representative.meta.rating > 0.1 {
                                             Text("·")
                                             HStack(spacing: 3) {
                                                 Image(systemName: "star.fill")
-                                                    .font(.system(size: 11))
-                                                    .foregroundStyle(.yellow)
+                                                    .font(.system(size: 10.5))
+                                                    .foregroundStyle(.white.opacity(0.85))
                                                 Text(String(format: "%.1f", series.representative.meta.rating))
-                                                    .foregroundStyle(.white.opacity(0.92))
+                                                    .foregroundStyle(.white.opacity(0.90))
                                             }
                                         }
                                     }
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.white.opacity(0.75))
+                                    .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                                    .foregroundStyle(.white.opacity(0.72))
                                 }
-                                .frame(width: pageWidth - 40, alignment: .leading)
+                                .frame(width: pageWidth - 40, alignment: .center)
                                 .padding(.horizontal, 20)
-                                .padding(.bottom, 18)
+                                .padding(.bottom, 16)
                             }
-                            .frame(width: pageWidth, height: 345)
+                            .frame(width: pageWidth, height: 410)
 
-                            // Pure Matte Frosted Glass Primary Actions
+                            // Apple TV+ Solid White Primary Play Pill + Frosted Cast Pill
                             VStack(spacing: 10) {
                                 let targetEp = resumeEpisode
                                 let se = SeriesGrouper.effectiveSeasonEpisode(for: targetEp)
@@ -150,19 +132,11 @@ struct SeriesDetailView: View {
                                         Text(hasResume ? "Resume \(epTag)" : "Play \(epTag)")
                                             .font(.system(size: 16, weight: .bold, design: .rounded))
                                     }
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(.black)
                                     .frame(maxWidth: .infinity)
                                     .frame(height: 50)
-                                    .background(
-                                        ZStack {
-                                            Capsule().fill(.ultraThinMaterial)
-                                            Capsule().fill(Color.white.opacity(0.18))
-                                        }
-                                    )
-                                    .overlay(
-                                        Capsule()
-                                            .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.75)
-                                    )
+                                    .background(Color.white, in: Capsule())
+                                    .shadow(color: .black.opacity(0.32), radius: 12, y: 4)
                                 }
                                 .buttonStyle(.plain)
 
@@ -205,11 +179,9 @@ struct SeriesDetailView: View {
                                         .font(.footnote)
                                     }
                                 }
-                                .padding(16)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .frostedSurface(cornerRadius: 18, strokeOpacity: 0.10)
                                 .padding(.horizontal, 20)
-                                .padding(.top, 16)
+                                .padding(.top, 18)
                             }
 
                             // Nested Seasons -> Episodes

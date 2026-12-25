@@ -162,7 +162,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
         externalPlaybackObserver = player.observe(\.isExternalPlaybackActive, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in
                 guard let self else { return }
-                CastManager.shared.refreshAirPlayAndExternalStatus()
+                CastManager.shared.refreshAirPlayAndExternalStatus(externalVideoActive: self.player.isExternalPlaybackActive)
                 self.isExternalDisplayActive = CastManager.shared.isAirPlayActive || (self.externalWindow != nil)
                 self.syncLiveActivity(force: true)
             }
@@ -945,7 +945,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
             isExternalDisplayActive = false
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
                 self?.player.allowsExternalPlayback = true
-                CastManager.shared.refreshAirPlayAndExternalStatus()
+                CastManager.shared.refreshAirPlayAndExternalStatus(externalVideoActive: false)
             }
         }
         if let stream = currentStream {

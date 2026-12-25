@@ -30,6 +30,7 @@ final class CastManager: ObservableObject {
     private var heartbeatTimer: Timer?
     private var pollTimer: Timer?
     private var pendingMediaToLoad: (url: URL, title: String, posterUrl: String, startSec: Double)?
+    private var isPlayerExternalVideoActive: Bool = false
 
     private init() {
         refreshAirPlayAndExternalStatus()
@@ -67,12 +68,20 @@ final class CastManager: ObservableObject {
         return ""
     }
 
-    func refreshAirPlayAndExternalStatus() {
+    func refreshAirPlayAndExternalStatus(externalVideoActive: Bool? = nil) {
+        if let ext = externalVideoActive {
+            isPlayerExternalVideoActive = ext
+        }
         let wasAirPlay = isAirPlayActive
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
         if let airplay = outputs.first(where: { $0.portType == .airPlay }) {
             isAirPlayActive = true
             airPlayDeviceName = airplay.portName
+        } else if isPlayerExternalVideoActive {
+            isAirPlayActive = true
+            if airPlayDeviceName.isEmpty {
+                airPlayDeviceName = "AirPlay"
+            }
         } else {
             isAirPlayActive = false
             airPlayDeviceName = ""

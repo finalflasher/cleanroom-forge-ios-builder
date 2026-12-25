@@ -43,6 +43,26 @@ struct SettingsView: View {
                             frostedDivider
 
                             HStack(spacing: 12) {
+                                settingsIcon("magnifyingglass")
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Include Archives in Search")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.white)
+                                    Text("Show archived titles in Home search results")
+                                        .font(.caption)
+                                        .foregroundStyle(.white.opacity(0.55))
+                                }
+                                Spacer()
+                                Toggle("", isOn: $settings.includeArchivesInSearch)
+                                    .labelsHidden()
+                                    .tint(.green)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+
+                            frostedDivider
+
+                            HStack(spacing: 12) {
                                 settingsIcon("sparkles")
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Portrait Cinema Ambient Glow")
@@ -472,7 +492,7 @@ struct SettingsView: View {
                         // Version Footer
                         HStack {
                             Spacer()
-                            Text("Cinemon · v1.10.0 (Build 11)")
+                            Text("Cinemon · v1.11.0 (Build 12)")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.white.opacity(0.36))
                             Spacer()
