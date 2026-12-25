@@ -241,6 +241,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
         isBuffering = true
         isMinimized = false
         isPresented = true
+        KinoPlayerWindowManager.shared.ensurePresented()
         isResolving = true
         isTempFastForwarding = false
         errorMessage = nil
@@ -641,6 +642,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
         guard currentMovie != nil else { return }
         isMinimized = false
         isPresented = true
+        KinoPlayerWindowManager.shared.ensurePresented()
         if let phoneLayer = phonePlayerLayer {
             phoneLayer.player = player
         }

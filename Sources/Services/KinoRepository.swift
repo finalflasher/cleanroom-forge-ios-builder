@@ -216,6 +216,35 @@ final class KinoRepository: ObservableObject {
         startBackgroundMetadataEnrichment()
     }
 
+    /// Full pull-to-refresh database sync: bypasses URL cache, re-fetches both Google Photos albums,
+    /// re-applies latest categorizer rules, and resumes metadata enrichment.
+    @discardableResult
+    func pullToRefreshDatabase() async -> Int {
+        URLCache.shared.removeAllCachedResponses()
+        isLoadingMain = false
+        isLoadingVault = false
+        await refreshMainLibrary(force: true)
+        await refreshVault4K(force: true)
+
+        // Re-apply latest categorizer rules to cached metadata immediately
+        var updatedMain = mainMovies
+        for idx in updatedMain.indices {
+            updatedMain[idx].meta.category = MovieCategorizer.categoryFor(updatedMain[idx])
+        }
+        mainMovies = updatedMain
+
+        var updatedVault = vault4KMovies
+        for idx in updatedVault.indices {
+            updatedVault[idx].meta.category = MovieCategorizer.categoryFor(updatedVault[idx])
+        }
+        vault4KMovies = updatedVault
+
+        saveMoviesInBackground(mainMovies, to: mainCacheURL)
+        saveMoviesInBackground(vault4KMovies, to: vaultCacheURL)
+        startBackgroundMetadataEnrichment()
+        return mainMovies.count + vault4KMovies.count
+    }
+
     func refreshMainLibrary(force: Bool = false) async {
         if isLoadingMain { return }
         if !force && !mainMovies.isEmpty { return }

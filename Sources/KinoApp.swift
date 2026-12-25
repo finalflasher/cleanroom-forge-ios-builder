@@ -90,28 +90,33 @@ final class KinoPlayerWindowManager {
             }
     }
 
+    func ensurePresented() {
+        showPlayerWindow()
+    }
+
     private func showPlayerWindow() {
         guard let scene = KinoOrientationHelper.activeWindowScene else { return }
 
         if let existing = playerWindow {
             existing.isHidden = false
             existing.makeKeyAndVisible()
-            UIView.animate(
-                withDuration: 0.36,
-                delay: 0,
-                usingSpringWithDamping: 0.90,
-                initialSpringVelocity: 0.4,
-                options: [.curveEaseOut, .beginFromCurrentState]
-            ) {
-                existing.transform = .identity
-                existing.alpha = 1.0
+            if let rootView = existing.rootViewController?.view {
+                UIView.animate(
+                    withDuration: 0.34,
+                    delay: 0,
+                    usingSpringWithDamping: 0.90,
+                    initialSpringVelocity: 0.4,
+                    options: [.curveEaseOut, .beginFromCurrentState]
+                ) {
+                    rootView.transform = .identity
+                }
             }
             return
         }
 
         let window = UIWindow(windowScene: scene)
         window.windowLevel = .normal + 1
-        window.backgroundColor = .black
+        window.backgroundColor = .clear
 
         let hosting = UIHostingController(
             rootView: KinoPlayerView()
@@ -120,21 +125,20 @@ final class KinoPlayerWindowManager {
         )
         hosting.view.backgroundColor = .black
         window.rootViewController = hosting
-        let startHeight = max(window.bounds.height, UIScreen.main.bounds.height)
-        window.transform = CGAffineTransform(translationX: 0, y: startHeight)
-        window.alpha = 1.0
         window.isHidden = false
         window.makeKeyAndVisible()
         self.playerWindow = window
 
+        let startHeight = max(window.bounds.height, UIScreen.main.bounds.height)
+        hosting.view.transform = CGAffineTransform(translationX: 0, y: startHeight)
         UIView.animate(
-            withDuration: 0.38,
+            withDuration: 0.36,
             delay: 0,
             usingSpringWithDamping: 0.90,
             initialSpringVelocity: 0.4,
             options: [.curveEaseOut, .beginFromCurrentState]
         ) {
-            window.transform = .identity
+            hosting.view.transform = .identity
         }
     }
 
@@ -144,16 +148,16 @@ final class KinoPlayerWindowManager {
         let endHeight = max(window.bounds.height, UIScreen.main.bounds.height)
 
         UIView.animate(
-            withDuration: 0.28,
+            withDuration: 0.26,
             delay: 0,
             options: [.curveEaseInOut, .beginFromCurrentState]
         ) {
-            window.transform = CGAffineTransform(translationX: 0, y: endHeight)
+            window.rootViewController?.view.transform = CGAffineTransform(translationX: 0, y: endHeight)
         } completion: { [weak self] _ in
             Task { @MainActor in
                 guard let self, !PlaybackEngine.shared.isPresented else { return }
                 window.isHidden = true
-                window.transform = .identity
+                window.rootViewController?.view.transform = .identity
                 window.rootViewController = nil
                 self.playerWindow = nil
                 if let mainWindow = scene?.windows.first(where: { $0 !== window && !$0.isHidden }) {

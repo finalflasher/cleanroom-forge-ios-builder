@@ -46,6 +46,7 @@ struct HomeView: View {
     @State private var pullDownOffset: CGFloat = 0
     @State private var isSearchMode = false
     @State private var hasTypedInSearch = false
+    @State private var refreshToastMessage: String? = nil
     @FocusState private var isSearchFocused: Bool
 
     private func exitSearchMode() {
@@ -286,7 +287,39 @@ struct HomeView: View {
             .ignoresSafeArea(edges: .top)
             .scrollDismissesKeyboard(.interactively)
             .refreshable {
-                await repo.refreshAll(force: true)
+                impactHaptic.impactOccurred()
+                let totalCount = await repo.pullToRefreshDatabase()
+                impactHaptic.impactOccurred()
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                    refreshToastMessage = "Library refreshed · \(totalCount) titles"
+                }
+                Task {
+                    try? await Task.sleep(nanoseconds: 2_400_000_000)
+                    await MainActor.run {
+                        withAnimation(.easeOut(duration: 0.25)) {
+                            refreshToastMessage = nil
+                        }
+                    }
+                }
+            }
+            .overlay(alignment: .top) {
+                if let msg = refreshToastMessage {
+                    HStack(spacing: 7) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                        Text(msg)
+                            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .frostedCapsule(strokeOpacity: 0.18)
+                    .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
+                    .padding(.top, 58)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .allowsHitTesting(false)
+                }
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -619,20 +652,18 @@ struct HomeView: View {
 
     private func heroCarousel(screenWidth: CGFloat) -> some View {
         let heroes = repo.heroEntries
-        let baseHeight: CGFloat = 485
-        let stretchHeight = baseHeight + pullDownOffset
+        let baseHeight: CGFloat = 520
 
         return TabView(selection: $heroIndex) {
             ForEach(Array(heroes.enumerated()), id: \.element.id) { idx, entry in
                 let movie = entry.representative
                 ZStack(alignment: .bottom) {
                     KinoCachedImage(
-                        urlString: movie.displayBackdropUrl,
-                        fallbackUrlString: movie.displayPosterUrl
+                        urlString: movie.displayPosterUrl,
+                        fallbackUrlString: movie.displayBackdropUrl
                     )
-                    .frame(width: screenWidth, height: stretchHeight)
+                    .frame(width: screenWidth, height: baseHeight, alignment: .top)
                     .clipped()
-                    .offset(y: -pullDownOffset)
 
                     LinearGradient(
                         stops: [
@@ -738,9 +769,11 @@ struct HomeView: View {
                         ForEach(items) { movie in
                             if let prog = settings.progressMap[movie.mediaKey] {
                                 Button {
+                                    impactHaptic.impactOccurred()
                                     playback.play(movie: movie)
                                 } label: {
                                     UpNextCardView(movie: movie, progress: prog)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .contextMenu {
