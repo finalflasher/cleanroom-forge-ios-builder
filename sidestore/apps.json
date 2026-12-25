@@ -904,13 +904,21 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/cinemon_icon.png?v=8",
       "tintColor": "#1C1C1E",
       "category": "entertainment",
-      "version": "1.6.0",
-      "versionDate": "2026-12-25T06:58:19Z",
-      "versionDescription": "v1.6.0 (Build 7): Removed Surprise Me & all DASH/4K badge clutter; renamed 4K panel to Archives (OFF by default, toggleable in Settings); zero-clutter Apple TV+ posters with Play/Watchlist/Watched/Cast long-press menu; Hero pull-down stretch-zoom; Shimmer skeleton loading; See All full grid sheets with sort controls; Recent Searches chips; swipe-to-dismiss Mini Player; floating frosted scrubber time+delta pill; 1.0x-2.5x pinch-to-zoom pill; Portrait Cinema Ambient Glow; and redesigned TV Cast Remote with Back/Close buttons + Audio Sync, Video Ratio/Crop, Subtitles & Speed tools.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.6.0/Kino.ipa",
-      "size": 2021086,
+      "version": "1.9.0",
+      "versionDate": "2026-12-25",
+      "versionDescription": "Cinemon v1.9.0 (Build 10): Fixed AirPlay 2 TV streaming via LAN proxy & false TV Display lock; eliminated phone+TV dual audio leak during casting & added iPhone hardware volume button control for TV volume; 1:1 square Control Center/Lock Screen artwork with real timestamps; fluid Apple-style Search bar glide with smooth fade-in/out & empty-space/clear dismiss; pure monochrome Frosted Glass UI (zero green accents), top-left Casting pill opening Cast Remote directly, single-screen Cast Remote fit, Watchlist/Mark Watched removed, and per-version audio languages in Available Versions.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.9.0/Kino.ipa",
+      "size": 2941892,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.9.0",
+          "date": "2026-12-25",
+          "localizedDescription": "Cinemon v1.9.0 (Build 10): Fixed AirPlay 2 TV streaming via LAN proxy & false TV Display lock; eliminated phone+TV dual audio leak during casting & added iPhone hardware volume button control for TV volume; 1:1 square Control Center/Lock Screen artwork with real timestamps; fluid Apple-style Search bar glide with smooth fade-in/out & empty-space/clear dismiss; pure monochrome Frosted Glass UI (zero green accents), top-left Casting pill opening Cast Remote directly, single-screen Cast Remote fit, Watchlist/Mark Watched removed, and per-version audio languages in Available Versions.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.9.0/Kino.ipa",
+          "size": 2941892,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "1.8.0",
           "buildVersion": "9",
