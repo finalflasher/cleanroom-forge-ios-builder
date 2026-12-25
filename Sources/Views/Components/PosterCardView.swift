@@ -192,7 +192,7 @@ struct CatalogCardView: View {
         .contextMenu {
             if !entry.isSeries {
                 Button {
-                    settings.toggleWatchlist(mediaKey: movie.mediaKey)
+                    settings.toggleWatchlist(movie.mediaKey)
                 } label: {
                     Label(
                         settings.isInWatchlist(movie.mediaKey) ? "Remove from Watchlist" : "Add to Watchlist",

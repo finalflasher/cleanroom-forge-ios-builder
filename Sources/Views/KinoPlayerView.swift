@@ -413,12 +413,12 @@ struct KinoPlayerView: View {
             base
                 .shadow(color: .black.opacity(0.95), radius: 3, x: 0, y: 1.5)
                 .shadow(color: .black.opacity(0.85), radius: 6, x: 0, y: 2)
-        case .frostedBox:
+        case .frosted:
             base
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
                 .frostedSurface(cornerRadius: 10, strokeOpacity: 0.12)
-        case .clear:
+        case .transparent:
             base
                 .shadow(color: .black.opacity(0.65), radius: 2, x: 0, y: 1)
         }
@@ -1190,15 +1190,15 @@ struct PlayerEpisodesSheetView: View {
                 KinoAmbientBackdrop(accent: Color(red: 0.14, green: 0.18, blue: 0.28))
 
                 VStack(spacing: 14) {
-                    if series.seasonNumbers.count > 1 {
+                    if series.seasons.count > 1 {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
-                                ForEach(series.seasonNumbers, id: \.self) { season in
-                                    let active = selectedSeason == season
+                                ForEach(series.seasons) { sg in
+                                    let active = selectedSeason == sg.seasonNumber
                                     Button {
-                                        selectedSeason = season
+                                        selectedSeason = sg.seasonNumber
                                     } label: {
-                                        Text("Season \(season)")
+                                        Text(sg.title)
                                             .font(.caption.weight(.bold))
                                             .foregroundStyle(active ? .black : .white)
                                             .padding(.horizontal, 14)
@@ -1215,7 +1215,7 @@ struct PlayerEpisodesSheetView: View {
 
                     ScrollView(.vertical, showsIndicators: false) {
                         LazyVStack(spacing: 10) {
-                            let eps = series.seasons[selectedSeason] ?? series.allEpisodesSorted
+                            let eps = series.seasons.first(where: { $0.seasonNumber == selectedSeason })?.episodes ?? series.allEpisodesSorted
                             ForEach(eps) { ep in
                                 let isCurrent = playback.currentMovie?.mediaKey == ep.mediaKey
                                 let se = SeriesGrouper.effectiveSeasonEpisode(for: ep)
@@ -1280,7 +1280,7 @@ struct PlayerEpisodesSheetView: View {
                     }
                 }
             }
-            .navigationTitle(series.seriesName)
+            .navigationTitle(series.showTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
@@ -1292,9 +1292,9 @@ struct PlayerEpisodesSheetView: View {
             .onAppear {
                 if let current = playback.currentMovie {
                     let se = SeriesGrouper.effectiveSeasonEpisode(for: current)
-                    if se.season > 0 && series.seasons[se.season] != nil {
+                    if se.season > 0 && series.seasons.contains(where: { $0.seasonNumber == se.season }) {
                         selectedSeason = se.season
-                    } else if let first = series.seasonNumbers.first {
+                    } else if let first = series.seasons.first?.seasonNumber {
                         selectedSeason = first
                     }
                 }
