@@ -912,6 +912,15 @@
       "minOSVersion": "17.0",
       "versions": [
         {
+          "version": "1.8.0",
+          "buildVersion": "9",
+          "date": "2026-12-25T08:35:50Z",
+          "localizedDescription": "Cinemon v1.8.0 (Build 9): Fixed Seek-to-DASH target timestamp landing (pauses & verifies readyToPlay seek so scrubbing forward never restarts from 0:00 while preserving Original 4K from start), fixed Cast Remote horizontal overflow & Apple minimal layout, fixed Search keyboard focus drop after first letter, deduplicated Search results across Main & Archives, and locked Home Hero title width.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.8.0/Kino.ipa",
+          "size": 2900452,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.7.0",
           "buildVersion": "8",
           "date": "2026-12-25T08:04:00Z",
