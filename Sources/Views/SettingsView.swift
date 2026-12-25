@@ -60,25 +60,6 @@ struct SettingsView: View {
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
 
-                            frostedDivider
-
-                            HStack(spacing: 12) {
-                                settingsIcon("sparkles")
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Portrait Cinema Ambient Glow")
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.white)
-                                    Text("Soft ambient color behind portrait playback")
-                                        .font(.caption)
-                                        .foregroundStyle(.white.opacity(0.55))
-                                }
-                                Spacer()
-                                Toggle("", isOn: $settings.ambientGlowEnabled)
-                                    .labelsHidden()
-                                    .tint(Color.white.opacity(0.42))
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
                         }
 
                         // Playback & Audio

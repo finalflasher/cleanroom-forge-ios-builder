@@ -150,7 +150,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
                     return
                 }
                 self.isPlaying = (p.timeControlStatus == .playing)
-                self.isBuffering = (p.timeControlStatus == .waitingToPlayAtSpecifiedRate)
+                self.isBuffering = (p.timeControlStatus == .waitingToPlayAtSpecifiedRate) || (self.pendingInitialSeekSec != nil)
                 if self.isPlaying {
                     self.stallWatchdogTask?.cancel()
                     self.stallWatchdogTask = nil
@@ -456,6 +456,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
                         self.currentTime = (finalPos.isFinite && finalPos > 1) ? finalPos : clampedTarget
                         self.pendingInitialSeekSec = nil
                     }
+                    self.isBuffering = true
                     self.player.rate = self.isTempFastForwarding ? 2.0 : self.playbackRate
                     self.pipController?.canStartPictureInPictureAutomaticallyFromInline = KinoSettings.shared.autoPiP
                     self.discoverEmbeddedSubtitles(for: observed)

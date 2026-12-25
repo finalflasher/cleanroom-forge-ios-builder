@@ -58,9 +58,6 @@ final class KinoSettings: ObservableObject {
         didSet { defaults.set(includeArchivesInSearch, forKey: "kino_include_archives_in_search") }
     }
 
-    @Published var ambientGlowEnabled: Bool {
-        didSet { defaults.set(ambientGlowEnabled, forKey: "kino_ambient_glow_enabled") }
-    }
 
     @Published var recentSearches: [String] {
         didSet { defaults.set(recentSearches, forKey: "kino_recent_searches") }
@@ -128,7 +125,6 @@ final class KinoSettings: ObservableObject {
         self.kidsPin = defaults.string(forKey: "kino_kids_pin") ?? ""
         self.showArchivesTab = defaults.object(forKey: "kino_show_archives_tab") as? Bool ?? false
         self.includeArchivesInSearch = defaults.object(forKey: "kino_include_archives_in_search") as? Bool ?? false
-        self.ambientGlowEnabled = defaults.object(forKey: "kino_ambient_glow_enabled") as? Bool ?? true
         self.recentSearches = defaults.stringArray(forKey: "kino_recent_searches") ?? []
 
         let qRaw = defaults.string(forKey: "kino_preferred_quality") ?? StreamQualityPreference.smartAuto4K.rawValue

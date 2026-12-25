@@ -287,14 +287,23 @@ struct KinoPlayerView: View {
 
     var body: some View {
         let dragProgress = min(max(dragDownOffset / 260.0, 0), 1)
-        let cardCornerRadius: CGFloat = dragDownOffset > 1 ? min(44.0, dragProgress * 44.0) : 0
+        let isDraggingDown = dragDownOffset > 1
+        let controlsDragOpacity = max(0.0, 1.0 - Double(dragProgress) * 2.8)
+        let windowBleedOpacity = isDraggingDown ? max(0.0, 1.0 - Double(dragProgress) * 0.72) : 1.0
+        let windowContentBlur: CGFloat = isDraggingDown ? dragProgress * 8.0 : 0.0
+        let edgeFeatherInset: CGFloat = isDraggingDown ? min(26.0, 8.0 + dragProgress * 18.0) : 0.0
+        let edgeFeatherBlur: CGFloat = isDraggingDown ? min(28.0, 10.0 + dragProgress * 18.0) : 0.0
 
         return ZStack {
-            // Dynamic live-reveal scrim: fades smoothly from dark to transparent so Home/previous page reveals cleanly behind the dragging player
-            Color.black
-                .opacity(max(0.0, 0.78 * (1.0 - Double(dragProgress))))
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
+            // Live frosted background blur that smoothly unblurs into the crisp Home screen as the player bleeds out
+            ZStack {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                Color.black.opacity(0.42)
+            }
+            .opacity(max(0.0, 1.0 - Double(dragProgress)))
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
 
             // Hidden system volume slider bridge (local phone playback only; never mounted during AirPlay/Cast)
             if !isCastingMode {
@@ -314,37 +323,6 @@ struct KinoPlayerView: View {
 
                     ZStack {
                         Color.black
-
-                        // Portrait Cinema Ambient Glow (soft YouTube-style ambient glow behind portrait letterbox bars)
-                        if settings.ambientGlowEnabled && geo.size.height > geo.size.width,
-                           let posterUrl = playback.currentMovie?.displayBackdropUrl.isEmpty == false
-                            ? playback.currentMovie?.displayBackdropUrl
-                            : playback.currentMovie?.displayPosterUrl {
-                            ZStack {
-                                KinoCachedImage(
-                                    urlString: posterUrl,
-                                    fallbackUrlString: playback.currentMovie?.displayPosterUrl ?? ""
-                                )
-                                .frame(width: fullWidth * 1.18, height: fullHeight * 1.12)
-                                .clipped()
-                                .saturation(1.45)
-                                .blur(radius: 68)
-                                .opacity(0.56)
-
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: .black.opacity(0.45), location: 0.0),
-                                        .init(color: .clear, location: 0.28),
-                                        .init(color: .clear, location: 0.72),
-                                        .init(color: .black.opacity(0.52), location: 1.0)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            }
-                            .frame(width: fullWidth, height: fullHeight)
-                            .allowsHitTesting(false)
-                        }
 
                         // Video Surface
                         KinoPlayerSurfaceView()
@@ -630,11 +608,8 @@ struct KinoPlayerView: View {
                         }
 
                         if !isScreenLocked && (showControls || showMoreMenu || playback.isResolving || playback.errorMessage != nil) {
-                            localOverlayControls
-                                .padding(.top, safeInsets.top)
-                                .padding(.bottom, safeInsets.bottom)
-                                .padding(.leading, safeInsets.leading)
-                                .padding(.trailing, safeInsets.trailing)
+                            localOverlayControls(safeInsets: safeInsets)
+                                .opacity(controlsDragOpacity)
                                 .transition(.opacity)
                         }
 
@@ -644,13 +619,23 @@ struct KinoPlayerView: View {
                                 .padding(.bottom, safeInsets.bottom)
                                 .padding(.leading, safeInsets.leading)
                                 .padding(.trailing, safeInsets.trailing)
+                                .opacity(controlsDragOpacity)
                                 .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)))
                         }
                     }
                     .frame(width: fullWidth, height: fullHeight)
-                    .clipShape(RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous))
-                    .shadow(color: .black.opacity(dragDownOffset > 4 ? 0.55 : 0), radius: 26, y: 12)
-                    .scaleEffect(max(0.84, 1.0 - (dragDownOffset / 1100.0)))
+                    .blur(radius: windowContentBlur)
+                    .mask {
+                        if isDraggingDown {
+                            RoundedRectangle(cornerRadius: 42, style: .continuous)
+                                .inset(by: edgeFeatherInset)
+                                .blur(radius: edgeFeatherBlur)
+                        } else {
+                            Rectangle()
+                        }
+                    }
+                    .opacity(windowBleedOpacity)
+                    .scaleEffect(max(0.86, 1.0 - (dragDownOffset / 1200.0)))
                     .offset(y: dragDownOffset)
                     .ignoresSafeArea()
                 }
@@ -794,7 +779,7 @@ struct KinoPlayerView: View {
         if gestureAxis == .horizontalScrub {
             playback.seek(to: horizontalPreviewTime)
         } else if gestureAxis == .minimizeDown {
-            if dragDownOffset > 95 || value.predictedEndTranslation.height > 180 {
+            if dragDownOffset > 72 || value.predictedEndTranslation.height > 140 {
                 impactHaptic.impactOccurred()
                 let offscreenY = UIScreen.main.bounds.height + 60
                 KinoPlayerWindowManager.shared.skipNextHideAnimation = true
@@ -915,7 +900,7 @@ struct KinoPlayerView: View {
 
     // MARK: - Clean Apple TV+ Cinema Overlay Controls (Matte Frosted Glass)
 
-    private var localOverlayControls: some View {
+    private func localOverlayControls(safeInsets: EdgeInsets) -> some View {
         ZStack {
             LinearGradient(
                 stops: [
@@ -1043,6 +1028,10 @@ struct KinoPlayerView: View {
                 }
                 .padding(.bottom, 16)
             }
+            .padding(.top, safeInsets.top)
+            .padding(.bottom, safeInsets.bottom)
+            .padding(.leading, safeInsets.leading)
+            .padding(.trailing, safeInsets.trailing)
 
             // Dead-Center Transport Controls (anchored strictly to full-screen geometric center in Portrait & Landscape)
             Group {
@@ -1443,7 +1432,18 @@ struct KinoPlayerView: View {
                 }
                 .ignoresSafeArea()
             }
-            .clipShape(RoundedRectangle(cornerRadius: dragDownOffset > 1 ? min(44.0, (dragDownOffset / 260.0) * 44.0) : 0, style: .continuous))
+            .blur(radius: dragDownOffset > 1 ? min(8.0, (dragDownOffset / 260.0) * 8.0) : 0)
+            .mask {
+                if dragDownOffset > 1 {
+                    let p = min(max(dragDownOffset / 260.0, 0), 1)
+                    RoundedRectangle(cornerRadius: 42, style: .continuous)
+                        .inset(by: min(26.0, 8.0 + p * 18.0))
+                        .blur(radius: min(28.0, 10.0 + p * 18.0))
+                } else {
+                    Rectangle()
+                }
+            }
+            .opacity(dragDownOffset > 1 ? max(0.0, 1.0 - Double(min(dragDownOffset / 260.0, 1.0)) * 0.72) : 1.0)
             .scaleEffect(max(0.86, 1.0 - (dragDownOffset / 1200.0)))
             .offset(y: dragDownOffset)
             .ignoresSafeArea()
@@ -1457,7 +1457,7 @@ struct KinoPlayerView: View {
                     }
                     .onEnded { value in
                         guard !showCastMoreMenu else { return }
-                        if dragDownOffset > 90 || value.predictedEndTranslation.height > 180 {
+                        if dragDownOffset > 72 || value.predictedEndTranslation.height > 140 {
                             impactHaptic.impactOccurred()
                             let offscreenY = UIScreen.main.bounds.height + 60
                             KinoPlayerWindowManager.shared.skipNextHideAnimation = true
@@ -1868,25 +1868,6 @@ struct KinoPlayerView: View {
 
                     // Compact 2-Column Tools Grid
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                        Button {
-                            impactHaptic.impactOccurred()
-                            settings.ambientGlowEnabled.toggle()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: settings.ambientGlowEnabled ? "sparkles" : "sparkles")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(settings.ambientGlowEnabled ? .cyan : .white.opacity(0.6))
-                                Text(settings.ambientGlowEnabled ? "Glow: On" : "Glow: Off")
-                                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 9)
-                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-
                         if let m = playback.currentMovie {
                             Button {
                                 impactHaptic.impactOccurred()
