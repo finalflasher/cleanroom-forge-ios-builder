@@ -8,6 +8,117 @@ private struct HomeScrollOffsetKey: PreferenceKey {
     }
 }
 
+/// Native UIKit KVO observer for Home's vertical UIScrollView.
+/// Reports exact pull-down distance (0 at rest, >0 when pulling down into the top black area)
+/// and downward scroll distance at 120fps without NavigationStack coordinate-space issues.
+private struct KinoHomeScrollObserver: UIViewRepresentable {
+    var onMetrics: (CGFloat, CGFloat) -> Void
+
+    final class Coordinator: NSObject {
+        var onMetrics: (CGFloat, CGFloat) -> Void
+        private var observation: NSKeyValueObservation?
+        private weak var observedScrollView: UIScrollView?
+
+        init(onMetrics: @escaping (CGFloat, CGFloat) -> Void) {
+            self.onMetrics = onMetrics
+        }
+
+        private func isHorizontalScrollView(_ sv: UIScrollView) -> Bool {
+            sv.contentSize.width > sv.bounds.width + 4 && sv.contentSize.height <= sv.bounds.height + 8
+        }
+
+        private func findHomeVerticalScrollView(in root: UIView) -> UIScrollView? {
+            if let sv = root as? UIScrollView, sv.bounds.height > 300, !isHorizontalScrollView(sv) {
+                return sv
+            }
+            for sub in root.subviews {
+                if let found = findHomeVerticalScrollView(in: sub) {
+                    return found
+                }
+            }
+            return nil
+        }
+
+        func attach(from view: UIView) {
+            // Walk up to find the enclosing UIScrollView or owning UIViewController.view
+            var cur: UIView? = view.superview
+            var targetSV: UIScrollView?
+            while let v = cur {
+                if let sv = v as? UIScrollView, !isHorizontalScrollView(sv) {
+                    targetSV = sv
+                    break
+                }
+                cur = v.superview
+            }
+            if targetSV == nil {
+                var r: UIResponder? = view
+                while let next = r {
+                    if let vc = next as? UIViewController, let root = vc.view {
+                        targetSV = findHomeVerticalScrollView(in: root)
+                        break
+                    }
+                    r = next.next
+                }
+            }
+            guard let sv = targetSV, sv !== observedScrollView else { return }
+            observation?.invalidate()
+            observedScrollView = sv
+            observation = sv.observe(\.contentOffset, options: [.new]) { [weak self] scrollView, _ in
+                let topEdge = -scrollView.adjustedContentInset.top
+                let pullDown = max(0, topEdge - scrollView.contentOffset.y)
+                let scrolledDown = max(0, scrollView.contentOffset.y - topEdge)
+                DispatchQueue.main.async {
+                    self?.onMetrics(pullDown, scrolledDown)
+                }
+            }
+        }
+
+        func detach() {
+            observation?.invalidate()
+            observation = nil
+            observedScrollView = nil
+        }
+    }
+
+    final class ProbeView: UIView {
+        var onReady: ((UIView) -> Void)?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil { onReady?(self) }
+        }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if window != nil { onReady?(self) }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onMetrics: onMetrics)
+    }
+
+    func makeUIView(context: Context) -> ProbeView {
+        let v = ProbeView()
+        v.backgroundColor = .clear
+        v.isUserInteractionEnabled = false
+        v.onReady = { [weak coord = context.coordinator] probe in
+            coord?.attach(from: probe)
+        }
+        return v
+    }
+
+    func updateUIView(_ uiView: ProbeView, context: Context) {
+        context.coordinator.onMetrics = onMetrics
+        if uiView.window != nil {
+            context.coordinator.attach(from: uiView)
+        }
+    }
+
+    static func dismantleUIView(_ uiView: ProbeView, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+}
+
+
 enum HomeQuickFilter: String, CaseIterable, Identifiable {
     case all = "All"
     case movies = "Movies"
@@ -48,6 +159,7 @@ struct HomeView: View {
     @State private var hasTypedInSearch = false
     @State private var refreshToastMessage: String? = nil
     @State private var isPullRefreshing = false
+    @State private var didTriggerPullHaptic = false
     @FocusState private var isSearchFocused: Bool
 
     private func exitSearchMode() {
@@ -223,12 +335,24 @@ struct HomeView: View {
                     .frame(width: screenWidth, alignment: .leading)
                     .animation(.spring(response: 0.34, dampingFraction: 0.86), value: searchActive)
                 .background(
-                    GeometryReader { geo in
-                        Color.clear.preference(
-                            key: HomeScrollOffsetKey.self,
-                            value: geo.frame(in: .global).minY
-                        )
+                    KinoHomeScrollObserver { pullDown, scrolledDown in
+                        if abs(pullDown - pullDownOffset) > 0.5 {
+                            pullDownOffset = pullDown
+                        }
+                        if pullDown >= 66 && !didTriggerPullHaptic && !isPullRefreshing {
+                            didTriggerPullHaptic = true
+                            impactHaptic.impactOccurred()
+                        } else if pullDown < 12 && didTriggerPullHaptic {
+                            didTriggerPullHaptic = false
+                        }
+                        let shouldHide = searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && scrolledDown > 170
+                        if shouldHide != hideFloatingHeader {
+                            withAnimation(.easeInOut(duration: 0.22)) {
+                                hideFloatingHeader = shouldHide
+                            }
+                        }
                     }
+                    .allowsHitTesting(false)
                 )
                 .padding(.bottom, 96)
             }
@@ -338,16 +462,16 @@ struct HomeView: View {
                         .frostedCapsule(strokeOpacity: 0.18)
                         .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
                         .transition(.move(edge: .top).combined(with: .opacity))
-                    } else if !searchActive && pullDownOffset > 8 {
-                        let progress = min(max((pullDownOffset - 8) / 62.0, 0), 1)
+                    } else if !searchActive && pullDownOffset > 6 {
+                        let progress = min(max((pullDownOffset - 6) / 56.0, 0), 1)
                         Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 15, weight: .bold))
+                            .font(.system(size: 16, weight: .bold))
                             .foregroundStyle(.white)
-                            .rotationEffect(.degrees(Double(pullDownOffset - 8) * 3.6))
-                            .frame(width: 38, height: 38)
-                            .frostedCircle(strokeOpacity: 0.22)
-                            .shadow(color: .black.opacity(0.45), radius: 10, y: 4)
-                            .scaleEffect(0.68 + 0.32 * progress)
+                            .rotationEffect(.degrees(Double(pullDownOffset - 6) * 4.2))
+                            .frame(width: 40, height: 40)
+                            .frostedCircle(strokeOpacity: 0.24)
+                            .shadow(color: .black.opacity(0.5), radius: 10, y: 4)
+                            .scaleEffect(0.62 + 0.38 * progress)
                             .opacity(Double(progress))
                     }
                 }
@@ -692,7 +816,7 @@ struct HomeView: View {
     private func heroCarousel(screenWidth: CGFloat) -> some View {
         let heroes = repo.heroEntries
         let baseHeight: CGFloat = 504
-        let extraPull = max(0, pullDownOffset)
+        let extraPull: CGFloat = 0
 
         return VStack(spacing: 0) {
             TabView(selection: $heroIndex) {

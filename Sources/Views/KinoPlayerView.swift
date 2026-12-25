@@ -259,6 +259,8 @@ struct KinoPlayerView: View {
 
     // Swipe-Down Minimize & Long-Press 2x Speed
     @State private var dragDownOffset: CGFloat = 0
+    @State private var minimizeStartDy: CGFloat = 0
+    @State private var castDragStartDy: CGFloat? = nil
     @State private var longPressTask: Task<Void, Never>?
 
     // Kino Gesture HUDs (Brightness / Volume / Horizontal Scrub / Swipe-Down Minimize)
@@ -290,18 +292,18 @@ struct KinoPlayerView: View {
     var body: some View {
         let dragProgress = min(max(dragDownOffset / 260.0, 0), 1)
         let controlsDragOpacity = max(0.0, 1.0 - Double(dragProgress) * 2.8)
-        let windowBleedOpacity = max(0.0, 1.0 - Double(dragProgress) * 0.72)
+        let windowBleedOpacity = max(0.0, 1.0 - Double(dragProgress) * 0.65)
+        let bleedCornerRadius = 48.0 * min(1.0, dragProgress * 2.5)
 
         return ZStack {
-            // Live frosted background blur that smoothly unblurs into the crisp Home screen as the player bleeds out
-            ZStack {
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-                Color.black.opacity(0.42)
-            }
-            .opacity(max(0.0, 1.0 - Double(dragProgress)))
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
+            // Hardware-interpolated UIViewPropertyAnimator blur backdrop (zero .ultraThinMaterial opacity pops)
+            KinoInteractiveBlurBackdrop(intensity: max(0.0, 1.0 - dragProgress))
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+
+            Color.black.opacity(0.42 * Double(max(0.0, 1.0 - dragProgress)))
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
 
             // Hidden system volume slider bridge (local phone playback only; never mounted during AirPlay/Cast)
             if !isCastingMode {
@@ -622,6 +624,7 @@ struct KinoPlayerView: View {
                         }
                     }
                     .frame(width: fullWidth, height: fullHeight)
+                    .clipShape(RoundedRectangle(cornerRadius: bleedCornerRadius, style: .continuous))
                     .mask {
                         SoftBleedEdgeMask(progress: dragProgress)
                     }
@@ -725,6 +728,7 @@ struct KinoPlayerView: View {
                     gestureStartVolume = AVAudioSession.sharedInstance().outputVolume
                 } else if dy > 0 {
                     gestureAxis = .minimizeDown
+                    minimizeStartDy = dy
                 } else {
                     gestureAxis = .volume
                     gestureStartVolume = AVAudioSession.sharedInstance().outputVolume
@@ -759,7 +763,11 @@ struct KinoPlayerView: View {
             horizontalPreviewTime = min(max(gestureStartTime + deltaSec, 0), maxDur)
 
         case .minimizeDown:
-            dragDownOffset = max(0, dy)
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                dragDownOffset = max(0, dy - minimizeStartDy)
+            }
 
         case .none:
             break
@@ -1423,10 +1431,11 @@ struct KinoPlayerView: View {
                 }
                 .ignoresSafeArea()
             }
+            .clipShape(RoundedRectangle(cornerRadius: 48.0 * min(1.0, min(max(dragDownOffset / 260.0, 0), 1) * 2.5), style: .continuous))
             .mask {
                 SoftBleedEdgeMask(progress: min(max(dragDownOffset / 260.0, 0), 1))
             }
-            .opacity(max(0.0, 1.0 - Double(min(dragDownOffset / 260.0, 1.0)) * 0.72))
+            .opacity(max(0.0, 1.0 - Double(min(dragDownOffset / 260.0, 1.0)) * 0.65))
             .scaleEffect(max(0.88, 1.0 - (dragDownOffset / 1300.0)))
             .offset(y: dragDownOffset)
             .ignoresSafeArea()
@@ -1437,10 +1446,19 @@ struct KinoPlayerView: View {
                         // Allow swipe-down anywhere above the bottom volume slider & footer (top 72% of screen)
                         guard value.startLocation.y < UIScreen.main.bounds.height * 0.72 else { return }
                         if value.translation.height > 0 && abs(value.translation.height) > abs(value.translation.width) * 1.2 {
-                            dragDownOffset = value.translation.height
+                            if castDragStartDy == nil {
+                                castDragStartDy = value.translation.height
+                            }
+                            let delta = max(0, value.translation.height - (castDragStartDy ?? 0))
+                            var tx = Transaction()
+                            tx.disablesAnimations = true
+                            withTransaction(tx) {
+                                dragDownOffset = delta
+                            }
                         }
                     }
                     .onEnded { value in
+                        castDragStartDy = nil
                         guard !showCastMoreMenu, dragDownOffset > 0 else { return }
                         if dragDownOffset > 72 || value.predictedEndTranslation.height > 140 {
                             impactHaptic.impactOccurred()
