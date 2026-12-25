@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build-kino:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - name: Checkout kino-ios
         uses: actions/checkout@v4
