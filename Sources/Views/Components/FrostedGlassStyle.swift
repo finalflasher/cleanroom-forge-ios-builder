@@ -99,7 +99,7 @@ extension View {
 // MARK: - Unified App-Wide Blur-Bleed Swipe-Down Dismiss (Apple-Native Edge Bleed + Background Unblur)
 
 struct KinoBlurBleedDismissModifier: ViewModifier {
-    var showGrabber: Bool = true
+    var showGrabber: Bool = false
     @Environment(\.dismiss) private var dismiss
     @State private var dragOffset: CGFloat = 0
     @State private var isDraggingDown: Bool = false
@@ -124,12 +124,13 @@ struct KinoBlurBleedDismissModifier: ViewModifier {
             .allowsHitTesting(false)
 
             content
+                .scrollDisabled(isDraggingDown)
                 .overlay(alignment: .top) {
                     if showGrabber {
                         Capsule()
                             .fill(Color.white.opacity(0.28))
                             .frame(width: 38, height: 4.5)
-                            .padding(.top, 10)
+                            .padding(.top, 8)
                             .opacity(max(0.0, 1.0 - Double(progress) * 2.5))
                             .allowsHitTesting(false)
                     }
@@ -140,22 +141,25 @@ struct KinoBlurBleedDismissModifier: ViewModifier {
                         RoundedRectangle(cornerRadius: 42, style: .continuous)
                             .inset(by: featherInset)
                             .blur(radius: featherBlur)
+                            .ignoresSafeArea()
                     } else {
                         Rectangle()
+                            .ignoresSafeArea()
                     }
                 }
                 .opacity(bleedOpacity)
                 .scaleEffect(max(0.88, 1.0 - (dragOffset / 1250.0)))
                 .offset(y: dragOffset)
         }
+        .ignoresSafeArea()
         .presentationBackground(.clear)
         .simultaneousGesture(
             DragGesture(minimumDistance: 14, coordinateSpace: .global)
                 .onChanged { value in
                     if !isDraggingDown {
-                        guard value.startLocation.y < 230,
-                              value.translation.height > 0,
-                              abs(value.translation.height) > abs(value.translation.width) * 1.25 else {
+                        guard value.startLocation.y < UIScreen.main.bounds.height * 0.58,
+                              value.translation.height > 10,
+                              abs(value.translation.height) > abs(value.translation.width) * 1.35 else {
                             return
                         }
                         isDraggingDown = true
@@ -189,7 +193,7 @@ struct KinoBlurBleedDismissModifier: ViewModifier {
 }
 
 extension View {
-    func kinoBlurBleedDismiss(showGrabber: Bool = true) -> some View {
+    func kinoBlurBleedDismiss(showGrabber: Bool = false) -> some View {
         modifier(KinoBlurBleedDismissModifier(showGrabber: showGrabber))
     }
 }

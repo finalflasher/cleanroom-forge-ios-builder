@@ -133,7 +133,7 @@ struct LibraryView: View {
                     }
                 }
                 .fontDesign(.rounded)
-                .kinoBlurBleedDismiss(showGrabber: true)
+                .kinoBlurBleedDismiss(showGrabber: false)
             }
         }
     }

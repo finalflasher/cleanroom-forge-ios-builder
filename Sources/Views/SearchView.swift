@@ -107,7 +107,7 @@ struct SearchView: View {
                     }
                 }
                 .fontDesign(.rounded)
-                .kinoBlurBleedDismiss(showGrabber: true)
+                .kinoBlurBleedDismiss(showGrabber: false)
             }
         }
     }

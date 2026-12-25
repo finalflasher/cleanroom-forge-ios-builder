@@ -89,7 +89,7 @@ struct Vault4KView: View {
                     }
                 }
                 .fontDesign(.rounded)
-                .kinoBlurBleedDismiss(showGrabber: true)
+                .kinoBlurBleedDismiss(showGrabber: false)
             }
         }
     }
