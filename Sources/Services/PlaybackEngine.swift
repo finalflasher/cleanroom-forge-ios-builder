@@ -1188,7 +1188,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
             var parts: [String] = []
             if !movie.meta.year.isEmpty { parts.append(movie.meta.year) }
             if !movie.category.isEmpty { parts.append(movie.category) }
-            return parts.isEmpty ? "Kino" : parts.joined(separator: " · ")
+            return parts.isEmpty ? "Cinemon" : parts.joined(separator: " · ")
         }()
         let subtitle = dest.isEmpty ? cleanInfo : "Casting to \(dest)"
         info[MPMediaItemPropertyArtist] = subtitle

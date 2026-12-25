@@ -4,6 +4,7 @@ struct SettingsView: View {
     @ObservedObject var settings = KinoSettings.shared
     @ObservedObject var repo = KinoRepository.shared
     @ObservedObject var downloads = OfflineDownloadManager.shared
+    @Environment(\.dismiss) private var dismiss
 
     @State private var showResetConfirm = false
     @State private var showDeleteDownloadsConfirm = false
@@ -27,7 +28,7 @@ struct SettingsView: View {
                                     Text("Show Archives Panel")
                                         .font(.subheadline.weight(.medium))
                                         .foregroundStyle(.white)
-                                    Text("Adds the Archives tab to the bottom bar")
+                                    Text("Adds Archives shortcut to the top bar")
                                         .font(.caption)
                                         .foregroundStyle(.white.opacity(0.55))
                                 }
@@ -75,7 +76,7 @@ struct SettingsView: View {
                                 Spacer()
                                 Picker("", selection: $settings.preferredQuality) {
                                     ForEach(StreamQualityPreference.allCases) { q in
-                                        Text(q.rawValue).tag(q)
+                                        Text(q.displayName).tag(q)
                                     }
                                 }
                                 .labelsHidden()
@@ -293,7 +294,7 @@ struct SettingsView: View {
                         }
 
                         // Kino Google Photos Albums
-                        settingsGroup("KINO GOOGLE PHOTOS ALBUMS") {
+                        settingsGroup("CINEMON GOOGLE PHOTOS ALBUMS") {
                             VStack(alignment: .leading, spacing: 6) {
                                 Label("Main Library URL", systemImage: "photo.stack")
                                     .font(.caption.weight(.semibold))
@@ -331,7 +332,7 @@ struct SettingsView: View {
                             } label: {
                                 HStack(spacing: 12) {
                                     settingsIcon("arrow.uturn.backward")
-                                    Text("Restore Default Kino Albums")
+                                    Text("Restore Default Cinemon Albums")
                                         .font(.subheadline.weight(.medium))
                                         .foregroundStyle(.white.opacity(0.88))
                                     Spacer()
@@ -471,7 +472,7 @@ struct SettingsView: View {
                         // Version Footer
                         HStack {
                             Spacer()
-                            Text("Kino · v1.6.0 (Build 7)")
+                            Text("Cinemon · v1.7.0 (Build 8)")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.white.opacity(0.36))
                             Spacer()
@@ -480,10 +481,23 @@ struct SettingsView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
-                    .padding(.bottom, 148)
+                    .padding(.bottom, 44)
                 }
             }
             .navigationTitle("Settings")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 30, height: 30)
+                            .frostedCircle(strokeOpacity: 0.14)
+                    }
+                }
+            }
             .toolbarBackground(.hidden, for: .navigationBar)
             .alert("Clear Cache & Resync?", isPresented: $showResetConfirm) {
                 Button("Cancel", role: .cancel) {}
@@ -491,7 +505,7 @@ struct SettingsView: View {
                     Task { await repo.clearCacheAndReload() }
                 }
             } message: {
-                Text("This will refresh all movie titles, nested series, and multi-source posters from your Kino albums.")
+                Text("This will refresh all movie titles, nested series, and multi-source posters from your Cinemon albums.")
             }
             .alert("Delete All Offline Downloads?", isPresented: $showDeleteDownloadsConfirm) {
                 Button("Cancel", role: .cancel) {}

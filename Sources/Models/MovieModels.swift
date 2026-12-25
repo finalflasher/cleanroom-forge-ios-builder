@@ -13,6 +13,7 @@ struct EnrichedMeta: Codable, Equatable, Hashable {
     var isMature: Bool = false
     var category: String = ""
     var runtimeMin: Int = 0
+    var languages: String? = nil
 }
 
 struct MovieItem: Identifiable, Codable, Equatable, Hashable {
@@ -103,6 +104,15 @@ enum StreamQualityPreference: String, CaseIterable, Identifiable, Codable {
     case original4K = "Always Original 4K (=dv)"
 
     var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .smartAuto4K: return "Auto"
+        case .auto1080p: return "High"
+        case .hd720p: return "Data Saver"
+        case .original4K: return "Original"
+        }
+    }
 }
 
 enum VideoAspectMode: String, CaseIterable, Identifiable {

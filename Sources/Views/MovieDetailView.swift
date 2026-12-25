@@ -27,6 +27,37 @@ struct MovieDetailView: View {
         repo.alternateVersions(for: currentMovie)
     }
 
+    private var detectedAudioLanguages: [String] {
+        MovieTitleFormatter.extractAudioLanguages(
+            rawFilename: currentMovie.rawFilename,
+            fallbackLanguage: currentMovie.meta.languages,
+            category: currentMovie.category
+        )
+    }
+
+    private func versionChipLabel(for alt: MovieItem, among list: [MovieItem]) -> String {
+        let base = MovieTitleFormatter.versionBaseLabel(for: alt)
+        let sameBase = list.filter { MovieTitleFormatter.versionBaseLabel(for: $0) == base }
+        if sameBase.count <= 1 {
+            return base
+        }
+        var extras: [String] = []
+        let altLangs = MovieTitleFormatter.extractAudioLanguages(rawFilename: alt.rawFilename)
+        if !altLangs.isEmpty {
+            let distinctLangs = Set(sameBase.map { MovieTitleFormatter.extractAudioLanguages(rawFilename: $0.rawFilename).joined(separator: ",") })
+            if distinctLangs.count > 1 {
+                extras.append(altLangs.prefix(2).joined(separator: ", "))
+            }
+        }
+        if alt.fileSizeBytes > 0 {
+            extras.append(MovieTitleFormatter.formatSize(alt.fileSizeBytes))
+        }
+        if extras.isEmpty {
+            return base
+        }
+        return "\(base) · \(extras.joined(separator: " · "))"
+    }
+
     private var progress: WatchProgress? {
         settings.progressMap[currentMovie.mediaKey]
     }
@@ -325,28 +356,36 @@ struct MovieDetailView: View {
                                         .buttonStyle(.plain)
                                     }
 
-                                    // Multi-Version Switcher (1080p vs 4K Vault)
+                                    // Clean Available Versions Switcher (Quality / HDR / Dolby Vision / Differentiators)
                                     if !alternateVersions.isEmpty {
+                                        let alts = alternateVersions
                                         VStack(alignment: .leading, spacing: 8) {
-                                            Text("OTHER VERSIONS IN LIBRARY")
+                                            Text("AVAILABLE VERSIONS")
                                                 .font(.caption2.weight(.bold))
                                                 .tracking(0.8)
                                                 .foregroundStyle(.white.opacity(0.45))
                                                 .padding(.top, 4)
 
-                                            HStack(spacing: 8) {
-                                                ForEach(alternateVersions) { alt in
-                                                    Button {
-                                                        launchPlayback(alt)
-                                                    } label: {
-                                                        Label(alt.is4K ? "Play Archive Copy" : "Play Standard Copy", systemImage: alt.is4K ? "archivebox" : "film")
-                                                            .font(.caption.weight(.bold))
+                                            ScrollView(.horizontal, showsIndicators: false) {
+                                                HStack(spacing: 8) {
+                                                    ForEach(alts) { alt in
+                                                        Button {
+                                                            launchPlayback(alt)
+                                                        } label: {
+                                                            HStack(spacing: 6) {
+                                                                Image(systemName: "play.fill")
+                                                                    .font(.system(size: 10, weight: .bold))
+                                                                Text(versionChipLabel(for: alt, among: alts))
+                                                                    .font(.caption.weight(.bold))
+                                                                    .lineLimit(1)
+                                                            }
                                                             .foregroundStyle(.white)
                                                             .padding(.horizontal, 14)
                                                             .padding(.vertical, 9)
                                                             .frostedCapsule(strokeOpacity: 0.14)
+                                                        }
+                                                        .buttonStyle(.plain)
                                                     }
-                                                    .buttonStyle(.plain)
                                                 }
                                             }
                                         }
@@ -358,13 +397,23 @@ struct MovieDetailView: View {
 
                                 // Overview, Genres, Cast & Scene Bookmarks
                                 VStack(alignment: .leading, spacing: 16) {
-                                    if !currentMovie.meta.overview.isEmpty || !currentMovie.meta.genres.isEmpty || !currentMovie.meta.cast.isEmpty {
+                                    if !currentMovie.meta.overview.isEmpty || !currentMovie.meta.genres.isEmpty || !currentMovie.meta.cast.isEmpty || !detectedAudioLanguages.isEmpty {
                                         VStack(alignment: .leading, spacing: 11) {
                                             if !currentMovie.meta.overview.isEmpty {
                                                 Text(currentMovie.meta.overview)
                                                     .font(.subheadline)
                                                     .foregroundStyle(.white.opacity(0.88))
                                                     .lineSpacing(4)
+                                            }
+
+                                            if !detectedAudioLanguages.isEmpty {
+                                                HStack(alignment: .top, spacing: 8) {
+                                                    Text("Audio")
+                                                        .foregroundStyle(.white.opacity(0.48))
+                                                    Text(detectedAudioLanguages.joined(separator: ", "))
+                                                        .foregroundStyle(.white.opacity(0.88))
+                                                }
+                                                .font(.footnote)
                                             }
 
                                             if !currentMovie.meta.genres.isEmpty {

@@ -37,6 +37,8 @@ struct HomeView: View {
     @State private var selectedFranchise: FranchiseGroup?
     @State private var selectedShelf: ShelfSheetItem?
     @State private var showCastSheet = false
+    @State private var showSettingsSheet = false
+    @State private var showArchivesSheet = false
     @State private var heroIndex = 0
     @State private var searchText = ""
     @State private var activeFilter: HomeQuickFilter = .all
@@ -139,7 +141,7 @@ struct HomeView: View {
                         )
                     }
                 )
-                .padding(.bottom, 148)
+                .padding(.bottom, 96)
             }
             .coordinateSpace(name: "homeScroll")
             .onPreferenceChange(HomeScrollOffsetKey.self) { minY in
@@ -160,6 +162,8 @@ struct HomeView: View {
                       selectedFranchise == nil,
                       selectedShelf == nil,
                       !showCastSheet,
+                      !showSettingsSheet,
+                      !showArchivesSheet,
                       !playback.isPresented,
                       !hideFloatingHeader else { return }
                 withAnimation(.easeInOut(duration: 0.55)) {
@@ -174,22 +178,8 @@ struct HomeView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "play.tv.fill")
-                            .font(.system(size: 14, weight: .semibold))
-                        Text("Kino")
-                            .font(.system(size: 17, weight: .bold, design: .rounded))
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .frostedCapsule(strokeOpacity: 0.10)
-                    .opacity(hideFloatingHeader ? 0 : 1)
-                    .allowsHitTesting(!hideFloatingHeader)
-                }
-
-                ToolbarItem(placement: .topBarTrailing) {
                     Button {
+                        impactHaptic.impactOccurred()
                         showCastSheet = true
                     } label: {
                         HStack(spacing: 5) {
@@ -204,7 +194,37 @@ struct HomeView: View {
                         }
                         .padding(.horizontal, 11)
                         .padding(.vertical, 6)
-                        .frostedCapsule(strokeOpacity: 0.10)
+                        .frostedCapsule(strokeOpacity: 0.12)
+                    }
+                    .opacity(hideFloatingHeader ? 0 : 1)
+                    .allowsHitTesting(!hideFloatingHeader)
+                }
+
+                ToolbarItem(placement: .topBarTrailing) {
+                    HStack(spacing: 8) {
+                        if settings.showArchivesTab {
+                            Button {
+                                impactHaptic.impactOccurred()
+                                showArchivesSheet = true
+                            } label: {
+                                Image(systemName: "archivebox.fill")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 34, height: 34)
+                                    .frostedCircle(strokeOpacity: 0.12)
+                            }
+                        }
+
+                        Button {
+                            impactHaptic.impactOccurred()
+                            showSettingsSheet = true
+                        } label: {
+                            Image(systemName: "gearshape.fill")
+                                .font(.system(size: 14.5, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 34, height: 34)
+                                .frostedCircle(strokeOpacity: 0.12)
+                        }
                     }
                     .opacity(hideFloatingHeader ? 0 : 1)
                     .allowsHitTesting(!hideFloatingHeader)
@@ -241,6 +261,14 @@ struct HomeView: View {
             }
             .sheet(isPresented: $showCastSheet) {
                 CastSheetView()
+                    .fontDesign(.rounded)
+            }
+            .sheet(isPresented: $showSettingsSheet) {
+                SettingsView()
+                    .fontDesign(.rounded)
+            }
+            .sheet(isPresented: $showArchivesSheet) {
+                Vault4KView()
                     .fontDesign(.rounded)
             }
         }
@@ -722,7 +750,7 @@ struct HomeView: View {
                 } else {
                     Text("No movies loaded yet.")
                         .foregroundStyle(.secondary)
-                    Button("Sync Kino Library") {
+                    Button("Sync Cinemon Library") {
                         Task { await repo.refreshAll(force: true) }
                     }
                     .font(.subheadline.weight(.semibold))

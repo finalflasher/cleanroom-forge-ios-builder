@@ -121,8 +121,19 @@ enum MovieCategorizer {
             return catHollywood
         }
 
+        let fnLowerEarly = (rawFilename ?? "").lowercased()
+        let fnIsMultiOrEngDub = fnLowerEarly.contains("english") || fnLowerEarly.contains("eng") ||
+            fnLowerEarly.contains("dual") || fnLowerEarly.contains("multi")
+        let southSearchText = fnIsMultiOrEngDub ? "\(title.lowercased()) \(onlineText)" : "\(titleAndFile) \(onlineText)"
+        let shortBoundaryTokens: Set<String> = ["rrr", "kgf", "yash"]
+        let matchesSouth = southFallback.contains { token in
+            if shortBoundaryTokens.contains(token) {
+                return southSearchText.range(of: "(?:^|[^a-z0-9])\(token)(?=$|[^a-z0-9])", options: .regularExpression) != nil
+            }
+            return southSearchText.contains(token)
+        }
+        if matchesSouth { return catSouth }
         let allCombined = "\(titleAndFile) \(onlineText)"
-        if southFallback.contains(where: { allCombined.contains($0) }) { return catSouth }
         if bollywoodFallback.contains(where: { allCombined.contains($0) }) { return catBollywood }
 
         let fnLower = (rawFilename ?? "").lowercased()
@@ -136,7 +147,25 @@ enum MovieCategorizer {
 
     static func categoryFor(_ movie: MovieItem) -> String {
         if movie.seasonNum > 0 || movie.episodeNum > 0 { return catWebSeries }
-        if subCategories.contains(movie.meta.category) { return movie.meta.category }
+        if subCategories.contains(movie.meta.category) {
+            if movie.meta.category == catSouth {
+                let fnLower = (movie.rawFilename ?? "").lowercased()
+                let onlineLower = "\(movie.meta.overview) \(movie.meta.genres) \(movie.meta.cast)".lowercased()
+                let isMultiEng = fnLower.contains("english") || fnLower.contains("eng") || fnLower.contains("multi") || fnLower.contains("dual")
+                let confirmedSouth = wikiSouthSignals.contains(where: { onlineLower.contains($0) })
+                if isMultiEng && !confirmedSouth {
+                    return inferFromMetadata(
+                        title: movie.title,
+                        rawFilename: movie.rawFilename,
+                        overview: movie.meta.overview,
+                        genres: movie.meta.genres,
+                        cast: movie.meta.cast,
+                        isSeriesHint: movie.seasonNum > 0
+                    )
+                }
+            }
+            return movie.meta.category
+        }
         return inferFromMetadata(
             title: movie.title,
             rawFilename: movie.rawFilename,

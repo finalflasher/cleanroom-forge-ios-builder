@@ -197,16 +197,34 @@ struct SeriesDetailView: View {
                             .padding(.horizontal, 20)
                             .padding(.top, 6)
 
-                            if !series.representative.meta.overview.isEmpty {
-                                Text(series.representative.meta.overview)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.white.opacity(0.86))
-                                    .lineSpacing(4)
-                                    .padding(16)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .frostedSurface(cornerRadius: 18, strokeOpacity: 0.10)
-                                    .padding(.horizontal, 20)
-                                    .padding(.top, 16)
+                            let seriesLangs = MovieTitleFormatter.extractAudioLanguages(
+                                rawFilename: series.allEpisodesSorted.first?.rawFilename ?? series.representative.rawFilename,
+                                fallbackLanguage: series.representative.meta.languages,
+                                category: series.representative.category
+                            )
+                            if !series.representative.meta.overview.isEmpty || !seriesLangs.isEmpty {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    if !series.representative.meta.overview.isEmpty {
+                                        Text(series.representative.meta.overview)
+                                            .font(.subheadline)
+                                            .foregroundStyle(.white.opacity(0.86))
+                                            .lineSpacing(4)
+                                    }
+                                    if !seriesLangs.isEmpty {
+                                        HStack(alignment: .top, spacing: 8) {
+                                            Text("Audio")
+                                                .foregroundStyle(.white.opacity(0.48))
+                                            Text(seriesLangs.joined(separator: ", "))
+                                                .foregroundStyle(.white.opacity(0.88))
+                                        }
+                                        .font(.footnote)
+                                    }
+                                }
+                                .padding(16)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .frostedSurface(cornerRadius: 18, strokeOpacity: 0.10)
+                                .padding(.horizontal, 20)
+                                .padding(.top, 16)
                             }
 
                             // Nested Seasons -> Episodes

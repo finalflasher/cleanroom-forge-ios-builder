@@ -212,4 +212,99 @@ enum MovieTitleFormatter {
         let mb = Double(bytes) / (1024.0 * 1024.0)
         return String(format: "%.0f MB", mb)
     }
+
+    static func extractAudioLanguages(rawFilename: String?, fallbackLanguage: String? = nil, category: String = "") -> [String] {
+        var found: [String] = []
+        let source = rawFilename ?? ""
+        if !source.isEmpty {
+            let patterns: [(String, String)] = [
+                ("Hindi", "(?:^|[^a-zA-Z])(hindi|hin)(?=$|[^a-zA-Z])"),
+                ("English", "(?:^|[^a-zA-Z])(english|eng)(?=$|[^a-zA-Z])"),
+                ("Tamil", "(?:^|[^a-zA-Z])(tamil|tam)(?=$|[^a-zA-Z])"),
+                ("Telugu", "(?:^|[^a-zA-Z])(telugu|tel)(?=$|[^a-zA-Z])"),
+                ("Malayalam", "(?:^|[^a-zA-Z])(malayalam|mal)(?=$|[^a-zA-Z])"),
+                ("Kannada", "(?:^|[^a-zA-Z])(kannada|kan)(?=$|[^a-zA-Z])"),
+                ("Japanese", "(?:^|[^a-zA-Z])(japanese|jap|jpn)(?=$|[^a-zA-Z])"),
+                ("Korean", "(?:^|[^a-zA-Z])(korean|kor)(?=$|[^a-zA-Z])"),
+                ("Spanish", "(?:^|[^a-zA-Z])(spanish|spa)(?=$|[^a-zA-Z])"),
+                ("French", "(?:^|[^a-zA-Z])(french|fra|fre)(?=$|[^a-zA-Z])"),
+                ("German", "(?:^|[^a-zA-Z])(german|ger|deu)(?=$|[^a-zA-Z])"),
+                ("Italian", "(?:^|[^a-zA-Z])(italian|ita)(?=$|[^a-zA-Z])"),
+                ("Punjabi", "(?:^|[^a-zA-Z])(punjabi|pan)(?=$|[^a-zA-Z])"),
+                ("Marathi", "(?:^|[^a-zA-Z])(marathi|mar)(?=$|[^a-zA-Z])"),
+                ("Bengali", "(?:^|[^a-zA-Z])(bengali|ben)(?=$|[^a-zA-Z])"),
+                ("Chinese", "(?:^|[^a-zA-Z])(chinese|mandarin|cantonese|chi)(?=$|[^a-zA-Z])"),
+                ("Russian", "(?:^|[^a-zA-Z])(russian|rus)(?=$|[^a-zA-Z])")
+            ]
+            for (label, pat) in patterns {
+                if source.range(of: pat, options: [.regularExpression, .caseInsensitive]) != nil {
+                    found.append(label)
+                }
+            }
+            let lower = source.lowercased()
+            if lower.contains("dual") && found.count < 2 {
+                if found.contains("Hindi") && !found.contains("English") {
+                    found.append("English")
+                } else if found.contains("English") && !found.contains("Hindi") {
+                    found.insert("Hindi", at: 0)
+                } else if found.isEmpty {
+                    found.append("Dual Audio")
+                }
+            } else if lower.contains("multi") && found.isEmpty {
+                found.append("Multi Audio")
+            }
+        }
+
+        if found.isEmpty, let fb = fallbackLanguage?.trimmingCharacters(in: .whitespacesAndNewlines), !fb.isEmpty {
+            let parts = fb.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            found.append(contentsOf: parts)
+        }
+
+        if found.isEmpty {
+            switch category.lowercased() {
+            case "bollywood": found = ["Hindi"]
+            case "hollywood": found = ["English"]
+            default: break
+            }
+        }
+        return found
+    }
+
+    static func versionBaseLabel(for movie: MovieItem) -> String {
+        let upper = (movie.rawFilename ?? "").uppercased()
+        var parts: [String] = []
+
+        if movie.width >= 3000 || movie.height >= 1600 || upper.contains("2160P") || upper.contains("4K") || upper.contains("UHD") {
+            parts.append("4K")
+        } else if movie.width >= 1800 || movie.height >= 900 || upper.contains("1080P") {
+            parts.append("1080p")
+        } else if movie.width >= 1200 || movie.height >= 680 || upper.contains("720P") {
+            parts.append("720p")
+        } else if movie.albumId == KinoSettings.albumId4KVault {
+            parts.append("4K")
+        } else {
+            parts.append("HD")
+        }
+
+        let hasDv = upper.range(of: "(^|[^A-Z0-9])(DV|DOVI|DOLBY[.\s_-]?VISION)([^A-Z0-9]|$)", options: .regularExpression) != nil
+        let hasHdr10Plus = upper.contains("HDR10+") || upper.contains("HDR10PLUS")
+        let hasHdr = upper.contains("HDR")
+        if hasDv {
+            parts.append("Dolby Vision")
+        } else if hasHdr10Plus {
+            parts.append("HDR10+")
+        } else if hasHdr {
+            parts.append("HDR")
+        }
+
+        if upper.contains("IMAX") {
+            parts.append("IMAX")
+        } else if upper.contains("DIRECTOR") && upper.contains("CUT") {
+            parts.append("Director's Cut")
+        } else if upper.contains("EXTENDED") {
+            parts.append("Extended")
+        }
+
+        return parts.joined(separator: " ")
+    }
 }

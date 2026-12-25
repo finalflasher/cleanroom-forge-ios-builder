@@ -3,6 +3,7 @@ import SwiftUI
 struct Vault4KView: View {
     @ObservedObject var repo = KinoRepository.shared
     @State private var selectedEntry: CatalogEntry?
+    @Environment(\.dismiss) private var dismiss
 
     private let columns = [
         GridItem(.adaptive(minimum: 112, maximum: 150), spacing: 14)
@@ -57,10 +58,23 @@ struct Vault4KView: View {
                             .padding(.top, 8)
                         }
                     }
-                    .padding(.bottom, 148)
+                    .padding(.bottom, 44)
                 }
             }
             .navigationTitle("Archives")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 30, height: 30)
+                            .frostedCircle(strokeOpacity: 0.14)
+                    }
+                }
+            }
             .toolbarBackground(.hidden, for: .navigationBar)
             .refreshable {
                 await repo.refreshVault4K(force: true)

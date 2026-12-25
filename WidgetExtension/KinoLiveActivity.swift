@@ -133,7 +133,7 @@ struct KinoNowPlayingLiveActivity: Widget {
                         .foregroundStyle(.white)
                         .lineLimit(1)
 
-                    Text(context.state.isCasting ? "Casting to \(context.state.destinationName)" : "Kino · \(context.attributes.subtitle)")
+                    Text(context.state.isCasting ? "Casting to \(context.state.destinationName)" : "Cinemon · \(context.attributes.subtitle)")
                         .font(.system(size: 11.5, weight: .medium, design: .rounded))
                         .foregroundStyle(context.state.isCasting ? AnyShapeStyle(.green) : AnyShapeStyle(.white.opacity(0.68)))
                         .lineLimit(1)
