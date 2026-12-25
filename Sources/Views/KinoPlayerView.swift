@@ -289,12 +289,8 @@ struct KinoPlayerView: View {
 
     var body: some View {
         let dragProgress = min(max(dragDownOffset / 260.0, 0), 1)
-        let isDraggingDown = dragDownOffset > 1
         let controlsDragOpacity = max(0.0, 1.0 - Double(dragProgress) * 2.8)
-        let windowBleedOpacity = isDraggingDown ? max(0.0, 1.0 - Double(dragProgress) * 0.72) : 1.0
-        let windowContentBlur: CGFloat = isDraggingDown ? dragProgress * 8.0 : 0.0
-        let edgeFeatherInset: CGFloat = isDraggingDown ? min(26.0, 8.0 + dragProgress * 18.0) : 0.0
-        let edgeFeatherBlur: CGFloat = isDraggingDown ? min(28.0, 10.0 + dragProgress * 18.0) : 0.0
+        let windowBleedOpacity = max(0.0, 1.0 - Double(dragProgress) * 0.72)
 
         return ZStack {
             // Live frosted background blur that smoothly unblurs into the crisp Home screen as the player bleeds out
@@ -626,18 +622,11 @@ struct KinoPlayerView: View {
                         }
                     }
                     .frame(width: fullWidth, height: fullHeight)
-                    .blur(radius: windowContentBlur)
                     .mask {
-                        if isDraggingDown {
-                            RoundedRectangle(cornerRadius: 42, style: .continuous)
-                                .inset(by: edgeFeatherInset)
-                                .blur(radius: edgeFeatherBlur)
-                        } else {
-                            Rectangle()
-                        }
+                        SoftBleedEdgeMask(progress: dragProgress)
                     }
                     .opacity(windowBleedOpacity)
-                    .scaleEffect(max(0.86, 1.0 - (dragDownOffset / 1200.0)))
+                    .scaleEffect(max(0.88, 1.0 - (dragDownOffset / 1300.0)))
                     .offset(y: dragDownOffset)
                     .ignoresSafeArea()
                 }
@@ -1434,19 +1423,11 @@ struct KinoPlayerView: View {
                 }
                 .ignoresSafeArea()
             }
-            .blur(radius: dragDownOffset > 1 ? min(8.0, (dragDownOffset / 260.0) * 8.0) : 0)
             .mask {
-                if dragDownOffset > 1 {
-                    let p = min(max(dragDownOffset / 260.0, 0), 1)
-                    RoundedRectangle(cornerRadius: 42, style: .continuous)
-                        .inset(by: min(26.0, 8.0 + p * 18.0))
-                        .blur(radius: min(28.0, 10.0 + p * 18.0))
-                } else {
-                    Rectangle()
-                }
+                SoftBleedEdgeMask(progress: min(max(dragDownOffset / 260.0, 0), 1))
             }
-            .opacity(dragDownOffset > 1 ? max(0.0, 1.0 - Double(min(dragDownOffset / 260.0, 1.0)) * 0.72) : 1.0)
-            .scaleEffect(max(0.86, 1.0 - (dragDownOffset / 1200.0)))
+            .opacity(max(0.0, 1.0 - Double(min(dragDownOffset / 260.0, 1.0)) * 0.72))
+            .scaleEffect(max(0.88, 1.0 - (dragDownOffset / 1300.0)))
             .offset(y: dragDownOffset)
             .ignoresSafeArea()
             .simultaneousGesture(

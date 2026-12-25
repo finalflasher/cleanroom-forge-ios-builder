@@ -96,7 +96,44 @@ extension View {
     }
 }
 
-// MARK: - Unified App-Wide Blur-Bleed Swipe-Down Dismiss (Apple-Native Edge Bleed + Background Unblur)
+// MARK: - Unified App-Wide Blur-Bleed Swipe-Down Dismiss (120fps GPU Soft-Edge Bleed + Background Unblur)
+
+struct SoftBleedEdgeMask: View {
+    var progress: CGFloat
+
+    var body: some View {
+        let clamped = min(max(progress, 0), 1)
+        let edgeFrac = clamped * 0.22
+        let sideFrac = clamped * 0.16
+        let edgeAlpha = max(0.0, 1.0 - Double(min(1.0, clamped * 4.0)))
+
+        ZStack {
+            LinearGradient(
+                stops: [
+                    .init(color: .white.opacity(edgeAlpha), location: 0.0),
+                    .init(color: .white, location: max(0.001, edgeFrac)),
+                    .init(color: .white, location: min(0.999, 1.0 - edgeFrac)),
+                    .init(color: .white.opacity(edgeAlpha), location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            LinearGradient(
+                stops: [
+                    .init(color: .white.opacity(edgeAlpha), location: 0.0),
+                    .init(color: .white, location: max(0.001, sideFrac)),
+                    .init(color: .white, location: min(0.999, 1.0 - sideFrac)),
+                    .init(color: .white.opacity(edgeAlpha), location: 1.0)
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .blendMode(.destinationIn)
+        }
+        .compositingGroup()
+        .ignoresSafeArea()
+    }
+}
 
 struct KinoBlurBleedDismissModifier: ViewModifier {
     var showGrabber: Bool = false
@@ -107,11 +144,7 @@ struct KinoBlurBleedDismissModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let progress = min(max(dragOffset / 260.0, 0), 1)
-        let activeDrag = dragOffset > 1
-        let bleedOpacity = activeDrag ? max(0.0, 1.0 - Double(progress) * 0.72) : 1.0
-        let contentBlur: CGFloat = activeDrag ? progress * 7.5 : 0.0
-        let featherInset: CGFloat = activeDrag ? min(26.0, 8.0 + progress * 18.0) : 0.0
-        let featherBlur: CGFloat = activeDrag ? min(28.0, 10.0 + progress * 18.0) : 0.0
+        let bleedOpacity = max(0.0, 1.0 - Double(progress) * 0.72)
 
         ZStack {
             // Live frosted blur behind the modal that smoothly unblurs into the previous page as you swipe down
@@ -125,30 +158,11 @@ struct KinoBlurBleedDismissModifier: ViewModifier {
 
             content
                 .scrollDisabled(isDraggingDown)
-                .overlay(alignment: .top) {
-                    if showGrabber {
-                        Capsule()
-                            .fill(Color.white.opacity(0.28))
-                            .frame(width: 38, height: 4.5)
-                            .padding(.top, 8)
-                            .opacity(max(0.0, 1.0 - Double(progress) * 2.5))
-                            .allowsHitTesting(false)
-                    }
-                }
-                .blur(radius: contentBlur)
                 .mask {
-                    if activeDrag {
-                        RoundedRectangle(cornerRadius: 42, style: .continuous)
-                            .inset(by: featherInset)
-                            .blur(radius: featherBlur)
-                            .ignoresSafeArea()
-                    } else {
-                        Rectangle()
-                            .ignoresSafeArea()
-                    }
+                    SoftBleedEdgeMask(progress: progress)
                 }
                 .opacity(bleedOpacity)
-                .scaleEffect(max(0.88, 1.0 - (dragOffset / 1250.0)))
+                .scaleEffect(max(0.89, 1.0 - (dragOffset / 1350.0)))
                 .offset(y: dragOffset)
         }
         .ignoresSafeArea()
@@ -183,7 +197,7 @@ struct KinoBlurBleedDismissModifier: ViewModifier {
                             }
                         }
                     } else {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
                             dragOffset = 0
                         }
                     }

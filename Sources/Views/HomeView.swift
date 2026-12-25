@@ -226,7 +226,7 @@ struct HomeView: View {
                     GeometryReader { geo in
                         Color.clear.preference(
                             key: HomeScrollOffsetKey.self,
-                            value: geo.frame(in: .named("homeScroll")).minY
+                            value: geo.frame(in: .global).minY
                         )
                     }
                 )
@@ -338,16 +338,16 @@ struct HomeView: View {
                         .frostedCapsule(strokeOpacity: 0.18)
                         .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
                         .transition(.move(edge: .top).combined(with: .opacity))
-                    } else if !searchActive && pullDownOffset > 14 {
-                        let progress = min(max((pullDownOffset - 14) / 70.0, 0), 1)
+                    } else if !searchActive && pullDownOffset > 8 {
+                        let progress = min(max((pullDownOffset - 8) / 62.0, 0), 1)
                         Image(systemName: "arrow.clockwise")
                             .font(.system(size: 15, weight: .bold))
                             .foregroundStyle(.white)
-                            .rotationEffect(.degrees(Double(pullDownOffset - 14) * 3.4))
-                            .frame(width: 36, height: 36)
-                            .frostedCircle(strokeOpacity: 0.18)
-                            .shadow(color: .black.opacity(0.42), radius: 10, y: 4)
-                            .scaleEffect(0.65 + 0.35 * progress)
+                            .rotationEffect(.degrees(Double(pullDownOffset - 8) * 3.6))
+                            .frame(width: 38, height: 38)
+                            .frostedCircle(strokeOpacity: 0.22)
+                            .shadow(color: .black.opacity(0.45), radius: 10, y: 4)
+                            .scaleEffect(0.68 + 0.32 * progress)
                             .opacity(Double(progress))
                     }
                 }
