@@ -286,7 +286,7 @@ enum MovieTitleFormatter {
             parts.append("HD")
         }
 
-        let hasDv = upper.range(of: "(^|[^A-Z0-9])(DV|DOVI|DOLBY[.\s_-]?VISION)([^A-Z0-9]|$)", options: .regularExpression) != nil
+        let hasDv = upper.range(of: "(^|[^A-Z0-9])(DV|DOVI|DOLBY[.\\s_-]?VISION)([^A-Z0-9]|$)", options: .regularExpression) != nil
         let hasHdr10Plus = upper.contains("HDR10+") || upper.contains("HDR10PLUS")
         let hasHdr = upper.contains("HDR")
         if hasDv {
