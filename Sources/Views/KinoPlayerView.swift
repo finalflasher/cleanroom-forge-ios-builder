@@ -2352,6 +2352,27 @@ struct PlayerSubtitlesSheetView: View {
 
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 16) {
+                        // Primary "Off" button pinned right at the top
+                        Button {
+                            playback.disableSubtitles()
+                            dismiss()
+                        } label: {
+                            HStack {
+                                Text("Off")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                Spacer()
+                                if playback.activeSubtitleLabel == "Off" {
+                                    Image(systemName: "checkmark")
+                                        .font(.subheadline.weight(.bold))
+                                        .foregroundStyle(.white)
+                                }
+                            }
+                            .padding(14)
+                            .frostedSurface(cornerRadius: 14, strokeOpacity: playback.activeSubtitleLabel == "Off" ? 0.22 : 0.10)
+                        }
+                        .buttonStyle(.plain)
+
                         // Subtitle Appearance Controls
                         VStack(alignment: .leading, spacing: 12) {
                             Text("APPEARANCE")
@@ -2402,23 +2423,6 @@ struct PlayerSubtitlesSheetView: View {
                         }
                         .padding(14)
                         .frostedSurface(cornerRadius: 16, strokeOpacity: 0.10)
-
-                        Button {
-                            playback.disableSubtitles()
-                            dismiss()
-                        } label: {
-                            HStack {
-                                Text("Off")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(.white)
-                                Spacer()
-                                if playback.activeSubtitleLabel == "Off" {
-                                    Image(systemName: "checkmark").foregroundStyle(.cyan)
-                                }
-                            }
-                            .padding(14)
-                            .frostedSurface(cornerRadius: 14, strokeOpacity: 0.10)
-                        }
 
                         if !playback.embeddedSubtitleNames.isEmpty {
                             Text("EMBEDDED TRACKS")

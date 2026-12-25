@@ -131,6 +131,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
 
     private func configurePlayerDefaults() {
         player.allowsExternalPlayback = true
+        player.appliesMediaSelectionCriteriaAutomatically = false
         player.usesExternalPlaybackWhileExternalScreenIsActive = true
         player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
         player.automaticallyWaitsToMinimizeStalling = true
@@ -791,6 +792,9 @@ final class PlaybackEngine: NSObject, ObservableObject {
             let names = group.options.map { $0.displayName }
             await MainActor.run {
                 self.embeddedSubtitleNames = names
+                if self.activeSubtitleLabel == "Off" {
+                    item.select(nil, in: group)
+                }
             }
         }
     }
