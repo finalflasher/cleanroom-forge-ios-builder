@@ -904,13 +904,21 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/cinemon_icon.png?v=8",
       "tintColor": "#1C1C1E",
       "category": "entertainment",
-      "version": "1.9.0",
+      "version": "1.10.0",
       "versionDate": "2026-12-25",
-      "versionDescription": "Cinemon v1.9.0 (Build 10): Fixed AirPlay 2 TV streaming via LAN proxy & false TV Display lock; eliminated phone+TV dual audio leak during casting & added iPhone hardware volume button control for TV volume; 1:1 square Control Center/Lock Screen artwork with real timestamps; fluid Apple-style Search bar glide with smooth fade-in/out & empty-space/clear dismiss; pure monochrome Frosted Glass UI (zero green accents), top-left Casting pill opening Cast Remote directly, single-screen Cast Remote fit, Watchlist/Mark Watched removed, and per-version audio languages in Available Versions.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.9.0/Kino.ipa",
-      "size": 2941892,
+      "versionDescription": "Cinemon v1.10.0 (Build 11): Complete Apple Music / Apple TV native redesign of the Cast Remote (clean top grabber with swipe-down minimize, zero top void/clutter, large hero poster, left-aligned title + \u22ef menu, borderless transport & volume, minimal 3-icon footer). Fixed AirPlay 2 TV streaming with AVAudioSession .longFormVideo policy and rewritten high-throughput LAN HTTP Range proxy serving both cached/offline local files and remote Google Photos streams with strict video/mp4 Content-Type.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.10.0/Kino.ipa",
+      "size": 2927406,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.10.0",
+          "date": "2026-12-25",
+          "localizedDescription": "Cinemon v1.10.0 (Build 11): Complete Apple Music / Apple TV native redesign of the Cast Remote (clean top grabber with swipe-down minimize, zero top void/clutter, large hero poster, left-aligned title + \u22ef menu, borderless transport & volume, minimal 3-icon footer). Fixed AirPlay 2 TV streaming with AVAudioSession .longFormVideo policy and rewritten high-throughput LAN HTTP Range proxy serving both cached/offline local files and remote Google Photos streams with strict video/mp4 Content-Type.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.10.0/Kino.ipa",
+          "size": 2927406,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "1.9.0",
           "date": "2026-12-25",
