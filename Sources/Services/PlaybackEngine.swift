@@ -1339,7 +1339,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
-    private static func makeSquareArtwork(from image: UIImage, targetSize: CGFloat = 600) -> UIImage {
+    nonisolated private static func makeSquareArtwork(from image: UIImage, targetSize: CGFloat = 600) -> UIImage {
         let size = image.size
         guard size.width > 0, size.height > 0 else { return image }
         let scale = max(targetSize / size.width, targetSize / size.height)
