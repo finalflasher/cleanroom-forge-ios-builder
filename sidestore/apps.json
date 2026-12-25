@@ -904,13 +904,22 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/cinemon_icon.png?v=8",
       "tintColor": "#1C1C1E",
       "category": "entertainment",
-      "version": "1.11.2",
-      "versionDate": "2026-12-25T13:38:59Z",
-      "versionDescription": "v1.11.2 (Build 14): iPhone hardware Volume Up/Down & Cast slider now directly control Samsung/Smart TV hardware volume over LAN during AirPlay & DLNA; buttery smooth live-reveal swipe-down minimize with concentric corners (zero snap-back glitch); dead-center Play/Pause & \u00b110s player controls; real episode titles & thumbnails for web series (zero 1080p/AMZN/E Sub clutter); full-screen edge-to-edge Movie & Series detail pages; edge-to-edge pull-to-refresh with visible spinning refresh icon; non-black Mini Player thumbnail with stronger bottom scrim; and balanced Hero page dots.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.2/Kino.ipa",
-      "size": 3011969,
+      "version": "1.11.3",
+      "versionDate": "2026-12-25T16:05:30Z",
+      "versionDescription": "v1.11.3 (Build 15): 120Hz zero-flicker swipe-down minimize using global coordinateSpace (fixes 1-frame up/down jitter); true edge-to-edge fullscreen player & Cast Remote (removes top black cut bar and bottom Home screen peek); snappy Mini Player handoff with zero blank gap; auto-hide Volume/Brightness HUD on swipe-down; full-screen Settings & Archives panels with 100% monochrome matte silver/white toggles (zero green); and automatic E Sub / release tag cleanup on app launch.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.3/Kino.ipa",
+      "size": 3028953,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.11.3",
+          "buildVersion": "15",
+          "date": "2026-12-25T16:05:30Z",
+          "localizedDescription": "v1.11.3 (Build 15): 120Hz zero-flicker swipe-down minimize using global coordinateSpace (fixes 1-frame up/down jitter); true edge-to-edge fullscreen player & Cast Remote (removes top black cut bar and bottom Home screen peek); snappy Mini Player handoff with zero blank gap; auto-hide Volume/Brightness HUD on swipe-down; full-screen Settings & Archives panels with 100% monochrome matte silver/white toggles (zero green); and automatic E Sub / release tag cleanup on app launch.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.3/Kino.ipa",
+          "size": 3028953,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "1.11.2",
           "buildVersion": "14",
