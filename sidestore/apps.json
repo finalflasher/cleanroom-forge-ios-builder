@@ -904,13 +904,22 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/kino_icon.png?v=2",
       "tintColor": "#1C1C1E",
       "category": "entertainment",
-      "version": "1.3.0",
-      "versionDate": "2026-12-25",
-      "versionDescription": "v1.3.0: Full Kino player gestures (Left Brightness / Right Volume / Horizontal Scrub / Double-Tap \u00b110s / Screen Lock / Ends at HH:MM), Smart Auto-4K -> DASH fast-seek & resume, real-time Audio Delay (\u00b150ms) & Night Mode Dialogue Boost, 120fps lag-free swipeable bottom tab bar & background-priority posters, Auto-Next Episode countdown, Subtitles (Embedded + OpenSubtitles), Skip Intro, Sleep Timer, Scene Bookmarks, Watched badges, Franchise Collections, Multi-Version switcher, 18+ PIN lock, and Offline Downloads.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.3.0/Kino.ipa",
-      "size": 1721803,
+      "version": "1.4.0",
+      "versionDate": "2026-12-25T04:39:23Z",
+      "versionDescription": "v1.4.0 (Build 5):\n\u2022 Clean Apple TV+ Player redesign with full readable movie title, live HDR/HDR10/DV badge, custom thin frosted scrubber & bottom action dock\n\u2022 YouTube-style Live Video Mini Player (minimize via top button or swipe-down, tap to expand, \u00d7 to close)\n\u2022 Auto-restore full-screen playback from Picture-in-Picture on returning to Kino\n\u2022 Minimal 3-tab concentric capsule bar (Home \u00b7 4K \u00b7 Settings) + inline Home Search Bar & 1-Tap Surprise Me picker\n\u2022 Upgraded Cinemeta + Metahub + interleaved 4K Vault poster engine with 3 background workers, on-demand priority loading & 1-Tap Refresh Poster\n\u2022 Manual Landscape/Portrait Rotate button (overrides iOS Orientation Lock), Long-Press 2x speed, Dual-Audio track switcher, In-Player Episodes drawer, Subtitle Appearance controls, Live Stream Info/Buffer Health, Recently Watched history & 100% unified SF Pro Rounded font",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.4.0/Kino.ipa",
+      "size": 1834760,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.4.0",
+          "buildVersion": "5",
+          "date": "2026-12-25T04:39:23Z",
+          "localizedDescription": "v1.4.0 (Build 5):\n\u2022 Clean Apple TV+ Player redesign with full readable movie title, live HDR/HDR10/DV badge, custom thin frosted scrubber & bottom action dock\n\u2022 YouTube-style Live Video Mini Player (minimize via top button or swipe-down, tap to expand, \u00d7 to close)\n\u2022 Auto-restore full-screen playback from Picture-in-Picture on returning to Kino\n\u2022 Minimal 3-tab concentric capsule bar (Home \u00b7 4K \u00b7 Settings) + inline Home Search Bar & 1-Tap Surprise Me picker\n\u2022 Upgraded Cinemeta + Metahub + interleaved 4K Vault poster engine with 3 background workers, on-demand priority loading & 1-Tap Refresh Poster\n\u2022 Manual Landscape/Portrait Rotate button (overrides iOS Orientation Lock), Long-Press 2x speed, Dual-Audio track switcher, In-Player Episodes drawer, Subtitle Appearance controls, Live Stream Info/Buffer Health, Recently Watched history & 100% unified SF Pro Rounded font",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.4.0/Kino.ipa",
+          "size": 1834760,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "1.3.0",
           "buildVersion": "4",
