@@ -110,20 +110,20 @@ struct SoftBleedEdgeMask: View {
         ZStack {
             LinearGradient(
                 stops: [
-                    .init(color: .white.opacity(edgeAlpha), location: 0.0),
-                    .init(color: .white, location: max(0.001, edgeFrac)),
-                    .init(color: .white, location: min(0.999, 1.0 - edgeFrac)),
-                    .init(color: .white.opacity(edgeAlpha), location: 1.0)
+                    .init(color: Color.white.opacity(edgeAlpha), location: 0.0),
+                    .init(color: Color.white, location: max(0.001, edgeFrac)),
+                    .init(color: Color.white, location: min(0.999, 1.0 - edgeFrac)),
+                    .init(color: Color.white.opacity(edgeAlpha), location: 1.0)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
             LinearGradient(
                 stops: [
-                    .init(color: .white.opacity(edgeAlpha), location: 0.0),
-                    .init(color: .white, location: max(0.001, sideFrac)),
-                    .init(color: .white, location: min(0.999, 1.0 - sideFrac)),
-                    .init(color: .white.opacity(edgeAlpha), location: 1.0)
+                    .init(color: Color.white.opacity(edgeAlpha), location: 0.0),
+                    .init(color: Color.white, location: max(0.001, sideFrac)),
+                    .init(color: Color.white, location: min(0.999, 1.0 - sideFrac)),
+                    .init(color: Color.white.opacity(edgeAlpha), location: 1.0)
                 ],
                 startPoint: .leading,
                 endPoint: .trailing
