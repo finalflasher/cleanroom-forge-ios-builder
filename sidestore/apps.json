@@ -904,13 +904,20 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/cinemon_icon.png?v=8",
       "tintColor": "#1C1C1E",
       "category": "entertainment",
-      "version": "1.11.9",
+      "version": "1.11.10",
       "versionDate": "2026-12-26",
-      "versionDescription": "Hardware UIViewPropertyAnimator smooth unblur backdrop (zero pops), wide multi-stop zero-edge SoftBleedEdgeMask, modal UIViewController.view pan bridge for Movie/Series Detail & Settings swipe-down, and native KVO Home pull-down reload icon.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.9/Kino.ipa",
-      "size": 3074782,
+      "versionDescription": "Locked-120fps native UIKit CALayer swipe-down dismiss (zero SwiftUI re-render during drag), static frosted blur during drag with smooth unblur on release app-wide, single-texture zero-edge soft bleed mask, and strict Archives isolation in More Like This & Quick Filters.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.10/Kino.ipa",
+      "size": 3070138,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.11.10",
+          "date": "2026-12-26",
+          "localizedDescription": "Locked-120fps native UIKit CALayer swipe-down dismiss (zero SwiftUI re-render during drag), static frosted blur during drag with smooth unblur on release app-wide, single-texture zero-edge soft bleed mask, and strict Archives isolation in More Like This & Quick Filters.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.10/Kino.ipa",
+          "size": 3070138
+        },
         {
           "version": "1.11.9",
           "date": "2026-12-26",
