@@ -1,5 +1,8 @@
 {
-  "version": "15.2.0",
-  "build": "75",
-  "notes": "Orbis v15.2.0: Switched to lean GraphCutSeamFinder(COST_COLOR_GRAD) with Hugin Core (libpano13) + WrapHeal360, removed manual ParallaxTrim/poleTrim mask carving hacks so ceiling fans stay intact, and turned Multi-Engine Compare (Debug) OFF by default."
+  "version": "15.3.0",
+  "build": "76",
+  "notes": "Orbis v15.3.0 (Build 76): Fixed \u00b1180\u00b0 white ceiling/curtain vertical seam in WrapHeal360 (smooth 225..248 highlight rolloff, wider 220px warp band & 14px feather), switched default engine to AI-GYRO for intact fans/AC/cabinets, fixed 88% progress bar freeze with real stage progress, and moved Photos add-only permission upfront on launch.",
+  "title": "Orbis v15.3.0",
+  "description": "Orbis v15.3.0 (Build 76): Fixed \u00b1180\u00b0 white ceiling/curtain vertical seam in WrapHeal360 (smooth 225..248 highlight rolloff, wider 220px warp band & 14px feather), switched default engine to AI-GYRO for intact fans/AC/cabinets, fixed 88% progress bar freeze with real stage progress, and moved Photos add-only permission upfront on launch.",
+  "caption": "Orbis v15.3.0 (Build 76): Fixed \u00b1180\u00b0 white ceiling/curtain vertical seam in WrapHeal360 (smooth 225..248 highlight rolloff, wider 220px warp band & 14px feather), switched default engine to AI-GYRO for intact fans/AC/cabinets, fixed 88% progress bar freeze with real stage progress, and moved Photos add-only permission upfront on launch."
 }
