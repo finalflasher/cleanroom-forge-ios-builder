@@ -921,12 +921,12 @@
       "minOSVersion": "17.0",
       "versions": [
         {
-          "version": "1.13.4",
-          "buildVersion": "37",
-          "date": "2026-12-26T21:33:13Z",
+          "version": "1.13.5",
+          "buildVersion": "38",
+          "date": "2026-12-26T23:00:53Z",
           "localizedDescription": "v1.13.4 (Build 37): Home hero poster blur now starts below Dynamic Island, heavy blur to top border bleeding 240pt beyond it with long smooth fade-to-black gradient (no visible border line), poster offset down 80pt to compensate so heads stay clear; detail/series top blur likewise heavier with longer black fade.",
-          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.13.4/Kino.ipa",
-          "size": 3145802
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.13.5/Kino.ipa",
+          "size": 3146137
         },
         {
           "version": "1.13.3",
