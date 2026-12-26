@@ -171,21 +171,22 @@ enum KinoSoftBleedMaskFactory {
 struct SoftBleedEdgeMask: View {
     var progress: CGFloat
 
-    var body: some View {
+    private var maskScale: CGFloat {
         let clamped = min(max(progress, 0), 1)
-        let scale: CGFloat
         if clamped <= 0.16 {
             let t = clamped / 0.16
             let eased = 1.0 - pow(1.0 - t, 2.0)
-            scale = 2.48 - eased * 1.40
+            return 2.48 - eased * 1.40
         } else {
             let t = (clamped - 0.16) / 0.84
-            scale = max(0.34, 1.08 - t * 0.74)
+            return max(0.34, 1.08 - t * 0.74)
         }
+    }
 
+    var body: some View {
         Image(uiImage: KinoSoftBleedMaskFactory.sharedUIImage)
             .resizable()
-            .scaleEffect(scale)
+            .scaleEffect(maskScale)
             .ignoresSafeArea()
     }
 }
