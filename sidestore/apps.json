@@ -904,13 +904,20 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/cinemon_icon.png?v=8",
       "tintColor": "#1C1C1E",
       "category": "entertainment",
-      "version": "1.11.8",
+      "version": "1.11.9",
       "versionDate": "2026-12-26",
-      "versionDescription": "Native UIKit UIPanGestureRecognizer bridge for zero-jitter, zero-stutter, zero-snap 120fps swipe-down blur-bleed dismiss across all modals (Movie/Series Detail, Settings, Archives, Franchise & Shelves).",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.8/Kino.ipa",
-      "size": 3058167,
+      "versionDescription": "Hardware UIViewPropertyAnimator smooth unblur backdrop (zero pops), wide multi-stop zero-edge SoftBleedEdgeMask, modal UIViewController.view pan bridge for Movie/Series Detail & Settings swipe-down, and native KVO Home pull-down reload icon.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.9/Kino.ipa",
+      "size": 3074782,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.11.9",
+          "date": "2026-12-26",
+          "localizedDescription": "Hardware UIViewPropertyAnimator smooth unblur backdrop (zero pops), wide multi-stop zero-edge SoftBleedEdgeMask, modal UIViewController.view pan bridge for Movie/Series Detail & Settings swipe-down, and native KVO Home pull-down reload icon.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.9/Kino.ipa",
+          "size": 3074782
+        },
         {
           "version": "1.11.8",
           "date": "2026-12-26",
