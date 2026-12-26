@@ -904,13 +904,21 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/cinemon_icon.png?v=8",
       "tintColor": "#1C1C1E",
       "category": "entertainment",
-      "version": "1.11.10",
+      "version": "1.12.0",
       "versionDate": "2026-12-26",
-      "versionDescription": "Locked-120fps native UIKit CALayer swipe-down dismiss (zero SwiftUI re-render during drag), static frosted blur during drag with smooth unblur on release app-wide, single-texture zero-edge soft bleed mask, and strict Archives isolation in More Like This & Quick Filters.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.10/Kino.ipa",
-      "size": 3070138,
+      "versionDescription": "Fixed app launch crash when already connected to AirPlay (eliminated CastManager/PlaybackEngine singleton deadlock), immediate 0pt top-edge feather dissolve with zero sharp edge near Dynamic Island, removed Default Audio Delay & fixed Settings top header overlap, and Home pull-down hero blur-bleed with hero auto-slide paused during pull-down.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.12.0/Kino.ipa",
+      "size": 3069866,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.12.0",
+          "buildVersion": "23",
+          "date": "2026-12-26",
+          "localizedDescription": "Fixed app launch crash when already connected to AirPlay (eliminated CastManager/PlaybackEngine singleton deadlock), immediate 0pt top-edge feather dissolve with zero sharp edge near Dynamic Island, removed Default Audio Delay & fixed Settings top header overlap, and Home pull-down hero blur-bleed with hero auto-slide paused during pull-down.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.12.0/Kino.ipa",
+          "size": 3069866
+        },
         {
           "version": "1.11.10",
           "date": "2026-12-26",
@@ -1043,7 +1051,7 @@
           "NSLocalNetworkUsageDescription": "Kino searches your local Wi-Fi network to discover AirPlay, Chromecast, and DLNA Smart TVs so you can cast movies to your TV or external display."
         }
       },
-      "buildVersion": "22"
+      "buildVersion": "23"
     }
   ],
   "news": [
