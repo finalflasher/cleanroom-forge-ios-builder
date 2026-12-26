@@ -172,18 +172,19 @@ enum KinoSoftBleedMaskFactory {
     ///   eliminating any hard horizontal seam before handing off to the circular/oval radial dissolve.
     static func makeOutwardTopBleedImage(
         from host: UIView,
-        bleedHeight: CGFloat = 120,
-        overlapHeight: CGFloat = 32
+        bleedHeight: CGFloat = 76,
+        overlapHeight: CGFloat = 72
     ) -> UIImage? {
         let w = host.bounds.width
-        guard w > 16, host.bounds.height > bleedHeight else { return nil }
+        let sampleH = max(bleedHeight, overlapHeight)
+        guard w > 16, host.bounds.height > sampleH else { return nil }
         let totalH = bleedHeight + overlapHeight
 
         let sampleFormat = UIGraphicsImageRendererFormat()
         sampleFormat.scale = 0.25
         sampleFormat.opaque = true
         let sampleRenderer = UIGraphicsImageRenderer(
-            size: CGSize(width: w, height: bleedHeight),
+            size: CGSize(width: w, height: sampleH),
             format: sampleFormat
         )
         let topStrip = sampleRenderer.image { _ in
@@ -199,18 +200,18 @@ enum KinoSoftBleedMaskFactory {
         )
         let combined = combinedRenderer.image { ctx in
             let cg = ctx.cgContext
-            // Top bleedHeight (y: 0..bleedHeight -> off-screen -120..0): vertically mirrored so seam at y=0 matches 1:1
+            // Top bleedHeight (y: 0..bleedHeight -> off-screen -76..0): vertically mirrored so seam at y=0 matches 1:1
             cg.saveGState()
             cg.clip(to: CGRect(x: 0, y: 0, width: w, height: bleedHeight))
             cg.translateBy(x: 0, y: bleedHeight)
             cg.scaleBy(x: 1, y: -1)
-            topStrip.draw(in: CGRect(x: 0, y: 0, width: w, height: bleedHeight))
+            topStrip.draw(in: CGRect(x: 0, y: 0, width: w, height: sampleH))
             cg.restoreGState()
 
-            // Bottom overlapHeight (y: bleedHeight..totalH -> behind host 0..+32): direct continuation
+            // Bottom overlapHeight (y: bleedHeight..totalH -> ON TOP of host 0..+72): direct continuation
             cg.saveGState()
             cg.clip(to: CGRect(x: 0, y: bleedHeight, width: w, height: overlapHeight))
-            topStrip.draw(in: CGRect(x: 0, y: bleedHeight, width: w, height: bleedHeight))
+            topStrip.draw(in: CGRect(x: 0, y: bleedHeight, width: w, height: sampleH))
             cg.restoreGState()
         }
 
@@ -219,7 +220,7 @@ enum KinoSoftBleedMaskFactory {
         let clamped = ciInput.clampedToExtent()
         guard let blurFilter = CIFilter(name: "CIGaussianBlur") else { return nil }
         blurFilter.setValue(clamped, forKey: kCIInputImageKey)
-        blurFilter.setValue(8.5, forKey: kCIInputRadiusKey)
+        blurFilter.setValue(10.0, forKey: kCIInputRadiusKey)
         guard let blurredCI = blurFilter.outputImage?.cropped(to: ciInput.extent),
               let blurredCG = ciContext.createCGImage(blurredCI, from: ciInput.extent) else {
             return nil
@@ -244,9 +245,11 @@ enum KinoSoftBleedMaskFactory {
 
         bmpCtx.draw(blurredCG, in: CGRect(x: 0, y: 0, width: pw, height: ph))
 
-        let bleedRampEnd = bleedHeight * 0.92
-        let overlapFadeStart = bleedHeight + 6.0
-        let overlapFadeSpan = max(1.0, overlapHeight - 6.0)
+        // Straddles y=0 with 100% opaque blur (-8pt..+16pt) ON TOP of host so the hard top edge is completely erased,
+        // fading smoothly outward (-76..-8pt) and progressively inward (+16..+72pt below Dynamic Island)
+        let bleedRampEnd = max(1.0, bleedHeight - 8.0)
+        let overlapFadeStart = bleedHeight + 16.0
+        let overlapFadeSpan = max(1.0, overlapHeight - 16.0)
 
         for y in 0..<ph {
             let vPt = (CGFloat(y) + 0.5) / CGFloat(ph) * totalH
@@ -471,12 +474,14 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
             return nil
         }
 
-        private func installTopBleed(behind target: UIView) {
+        private func installTopBleed(above target: UIView) {
+            topBleedContainer?.layer.mask = nil
             topBleedContainer?.removeFromSuperview()
             topBleedContainer = nil
+            bleedMaskLayer = nil
             guard let parent = target.superview else { return }
-            let bleedH: CGFloat = 72
-            let overlapH: CGFloat = 24
+            let bleedH: CGFloat = 76
+            let overlapH: CGFloat = 72
             guard let bleedImg = KinoSoftBleedMaskFactory.makeOutwardTopBleedImage(
                 from: target,
                 bleedHeight: bleedH,
@@ -504,7 +509,8 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
             wrapper.layer.mask = bMask
             bleedMaskLayer = bMask
 
-            parent.insertSubview(wrapper, belowSubview: target)
+            // Insert ABOVE target so the blurred straddle (-8pt..+16pt) completely covers y=0 with ZERO horizontal line
+            parent.insertSubview(wrapper, aboveSubview: target)
             topBleedContainer = wrapper
         }
 
@@ -598,7 +604,7 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
                         primarySV.setContentOffset(CGPoint(x: primarySV.contentOffset.x, y: topEdge), animated: false)
                     }
                 }
-                installTopBleed(behind: host)
+                installTopBleed(above: host)
                 let initMaskFrame = maskFrame(for: host.bounds, pullDistance: 0)
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
@@ -754,54 +760,6 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
     }
 }
 
-/// Progressive top status-bar / Dynamic Island blur that keeps the top edge (`y = 0`) softly blurred
-/// down to just below Dynamic Island (`~68pt`, tapering smoothly to 0% crisp) so the outward top bleed-out
-/// continues seamlessly from already-blurred pixels with ZERO sharp-to-blur horizontal line on swipe-down.
-private struct KinoTopProgressiveBlurBar: UIViewRepresentable {
-    final class ProgressiveBlurContainer: UIView {
-        private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
-        private let maskGradient = CAGradientLayer()
-
-        override init(frame: CGRect) {
-            super.init(frame: frame)
-            backgroundColor = .clear
-            isUserInteractionEnabled = false
-            blurView.isUserInteractionEnabled = false
-            blurView.frame = bounds
-            blurView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            addSubview(blurView)
-
-            maskGradient.colors = [
-                UIColor.white.withAlphaComponent(1.0).cgColor,
-                UIColor.white.withAlphaComponent(0.90).cgColor,
-                UIColor.white.withAlphaComponent(0.42).cgColor,
-                UIColor.white.withAlphaComponent(0.0).cgColor
-            ]
-            maskGradient.locations = [0.0, 0.36, 0.72, 1.0]
-            maskGradient.startPoint = CGPoint(x: 0.5, y: 0.0)
-            maskGradient.endPoint = CGPoint(x: 0.5, y: 1.0)
-            layer.mask = maskGradient
-        }
-
-        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            blurView.frame = bounds
-            maskGradient.frame = bounds
-            CATransaction.commit()
-        }
-    }
-
-    func makeUIView(context: Context) -> ProgressiveBlurContainer {
-        ProgressiveBlurContainer()
-    }
-
-    func updateUIView(_ uiView: ProgressiveBlurContainer, context: Context) {}
-}
-
 struct KinoBlurBleedDismissModifier: ViewModifier {
     var showGrabber: Bool = false
     @Environment(\.dismiss) private var dismiss
@@ -809,14 +767,25 @@ struct KinoBlurBleedDismissModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .overlay(alignment: .top) {
-                GeometryReader { geo in
-                    let barHeight = max(62, geo.safeAreaInsets.top + 12)
-                    KinoTopProgressiveBlurBar()
-                        .frame(width: geo.size.width, height: barHeight)
-                        .ignoresSafeArea(edges: .top)
-                }
-                .frame(height: 1)
-                .allowsHitTesting(false)
+                // Native SwiftUI progressive top blur (top bezel -> just below Dynamic Island, 74pt)
+                // Always renders cleanly at rest without UIKit CALayer.mask backdrop stripping
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .frame(height: 74)
+                    .mask(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .white, location: 0.0),
+                                .init(color: .white.opacity(0.92), location: 0.42),
+                                .init(color: .white.opacity(0.42), location: 0.72),
+                                .init(color: .clear, location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .ignoresSafeArea(edges: .top)
+                    .allowsHitTesting(false)
             }
             .background(
                 KinoNativeModalPanDismissBridge {
