@@ -904,13 +904,21 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/cinemon_icon.png?v=8",
       "tintColor": "#1C1C1E",
       "category": "entertainment",
-      "version": "1.12.8",
-      "versionDate": "2026-12-26T11:53:03Z",
-      "versionDescription": "v1.12.8 (Build 31): Permanent top-cut window above Dynamic Island (0..64pt) paired with a permanently mounted continuous Gaussian top blur bleed (-84pt to +66pt) inside the unified circular radial mask \u2014 zero pop on drag start/snap-back and zero double-alpha horizontal seam at y=0.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.12.8/Kino.ipa",
-      "size": 3134250,
+      "version": "1.12.9",
+      "versionDate": "2026-12-26T12:45:59Z",
+      "versionDescription": "v1.12.9 (Build 32): Replaced stale snapshot top bleed with a single live per-movie/series extended blurred poster (-110pt above top edge to +118pt below Dynamic Island) rendered natively inside the modal window \u2014 updates instantly for every title including More Like This, with zero border split and zero pop.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.12.9/Kino.ipa",
+      "size": 3139821,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.12.9",
+          "buildVersion": "32",
+          "date": "2026-12-26T12:45:59Z",
+          "localizedDescription": "v1.12.9 (Build 32): Replaced stale snapshot top bleed with a single live per-movie/series extended blurred poster (-110pt above top edge to +118pt below Dynamic Island) rendered natively inside the modal window \u2014 updates instantly for every title including More Like This, with zero border split and zero pop.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.12.9/Kino.ipa",
+          "size": 3139821
+        },
         {
           "version": "1.12.8",
           "buildVersion": "31",
@@ -1115,7 +1123,7 @@
           "NSLocalNetworkUsageDescription": "Kino searches your local Wi-Fi network to discover AirPlay, Chromecast, and DLNA Smart TVs so you can cast movies to your TV or external display."
         }
       },
-      "buildVersion": "31"
+      "buildVersion": "32"
     }
   ],
   "news": [
