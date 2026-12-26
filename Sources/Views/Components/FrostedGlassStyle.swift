@@ -1,4 +1,6 @@
 import SwiftUI
+import UIKit
+import CoreImage
 
 // MARK: - Kino Frosted Glass Design System (Matte Frosted Glass + SF Pro Rounded)
 
@@ -160,6 +162,132 @@ enum KinoSoftBleedMaskFactory {
     static var sharedCGImage: CGImage? {
         sharedUIImage.cgImage
     }
+
+    private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+
+    /// Generates a lightweight, pre-blurred outward top bleed-out texture from the top strip of a modal.
+    /// Positioned outside the window top edge (`y = -bleedHeight...overlapHeight`) behind the modal so:
+    /// - At rest (`dy = 0`) it sits completely off-screen / behind the opaque modal (100% crisp normal UI).
+    /// - From the very first 1px of pull-down it glides seamlessly into view from outside the top bezel,
+    ///   eliminating any hard horizontal seam before handing off to the circular/oval radial dissolve.
+    static func makeOutwardTopBleedImage(
+        from host: UIView,
+        bleedHeight: CGFloat = 120,
+        overlapHeight: CGFloat = 32
+    ) -> UIImage? {
+        let w = host.bounds.width
+        guard w > 16, host.bounds.height > bleedHeight else { return nil }
+        let totalH = bleedHeight + overlapHeight
+
+        let sampleFormat = UIGraphicsImageRendererFormat()
+        sampleFormat.scale = 0.25
+        sampleFormat.opaque = true
+        let sampleRenderer = UIGraphicsImageRenderer(
+            size: CGSize(width: w, height: bleedHeight),
+            format: sampleFormat
+        )
+        let topStrip = sampleRenderer.image { _ in
+            host.drawHierarchy(in: host.bounds, afterScreenUpdates: false)
+        }
+
+        let combinedFormat = UIGraphicsImageRendererFormat()
+        combinedFormat.scale = 0.25
+        combinedFormat.opaque = true
+        let combinedRenderer = UIGraphicsImageRenderer(
+            size: CGSize(width: w, height: totalH),
+            format: combinedFormat
+        )
+        let combined = combinedRenderer.image { ctx in
+            let cg = ctx.cgContext
+            // Top bleedHeight (y: 0..bleedHeight -> off-screen -120..0): vertically mirrored so seam at y=0 matches 1:1
+            cg.saveGState()
+            cg.clip(to: CGRect(x: 0, y: 0, width: w, height: bleedHeight))
+            cg.translateBy(x: 0, y: bleedHeight)
+            cg.scaleBy(x: 1, y: -1)
+            topStrip.draw(in: CGRect(x: 0, y: 0, width: w, height: bleedHeight))
+            cg.restoreGState()
+
+            // Bottom overlapHeight (y: bleedHeight..totalH -> behind host 0..+32): direct continuation
+            cg.saveGState()
+            cg.clip(to: CGRect(x: 0, y: bleedHeight, width: w, height: overlapHeight))
+            topStrip.draw(in: CGRect(x: 0, y: bleedHeight, width: w, height: bleedHeight))
+            cg.restoreGState()
+        }
+
+        guard let combinedCG = combined.cgImage else { return nil }
+        let ciInput = CIImage(cgImage: combinedCG)
+        let clamped = ciInput.clampedToExtent()
+        guard let blurFilter = CIFilter(name: "CIGaussianBlur") else { return nil }
+        blurFilter.setValue(clamped, forKey: kCIInputImageKey)
+        blurFilter.setValue(9.5, forKey: kCIInputRadiusKey)
+        guard let blurredCI = blurFilter.outputImage?.cropped(to: ciInput.extent),
+              let blurredCG = ciContext.createCGImage(blurredCI, from: ciInput.extent) else {
+            return nil
+        }
+
+        let pw = blurredCG.width
+        let ph = blurredCG.height
+        guard pw > 0, ph > 0 else { return nil }
+
+        var pixels = [UInt8](repeating: 0, count: pw * ph * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
+        guard let bmpCtx = CGContext(
+            data: &pixels,
+            width: pw,
+            height: ph,
+            bitsPerComponent: 8,
+            bytesPerRow: pw * 4,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo.rawValue
+        ) else { return nil }
+
+        bmpCtx.draw(blurredCG, in: CGRect(x: 0, y: 0, width: pw, height: ph))
+
+        let bleedRampEnd = bleedHeight * 0.92
+        let overlapFadeStart = bleedHeight + 6.0
+        let overlapFadeSpan = max(1.0, overlapHeight - 6.0)
+
+        for y in 0..<ph {
+            let vPt = (CGFloat(y) + 0.5) / CGFloat(ph) * totalH
+            let vy: CGFloat
+            if vPt < bleedRampEnd {
+                let t = max(0, min(1, vPt / bleedRampEnd))
+                vy = t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+            } else if vPt > overlapFadeStart {
+                let t = max(0, min(1, 1.0 - (vPt - overlapFadeStart) / overlapFadeSpan))
+                vy = t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+            } else {
+                vy = 1.0
+            }
+
+            // Gentle horizontal corner rounding toward the upper outer bleed
+            let topFraction = max(0, min(1, 1.0 - vPt / bleedHeight))
+            let cornerSoftWidth = 0.04 + topFraction * 0.18
+
+            for x in 0..<pw {
+                let u = (CGFloat(x) + 0.5) / CGFloat(pw)
+                let edgeDist = min(u, 1.0 - u)
+                let hx: CGFloat
+                if edgeDist < cornerSoftWidth {
+                    let t = max(0, min(1, edgeDist / cornerSoftWidth))
+                    hx = t * t * (3.0 - 2.0 * t)
+                } else {
+                    hx = 1.0
+                }
+
+                let a = vy * hx
+                let off = (y * pw + x) * 4
+                pixels[off] = UInt8(max(0, min(255, Int((CGFloat(pixels[off]) * a).rounded()))))
+                pixels[off + 1] = UInt8(max(0, min(255, Int((CGFloat(pixels[off + 1]) * a).rounded()))))
+                pixels[off + 2] = UInt8(max(0, min(255, Int((CGFloat(pixels[off + 2]) * a).rounded()))))
+                pixels[off + 3] = UInt8(max(0, min(255, Int((CGFloat(pixels[off + 3]) * a).rounded()))))
+            }
+        }
+
+        guard let outCG = bmpCtx.makeImage() else { return nil }
+        return UIImage(cgImage: outCG)
+    }
 }
 
 /// Single-texture GPU soft-bleed mask for SwiftUI views (e.g. KinoPlayerView).
@@ -261,6 +389,7 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
         var onDismiss: () -> Void
         weak var hostView: UIView?
         private var backdropContainer: UIView?
+        private var topBleedContainer: UIView?
         private var maskLayer: CALayer?
         private var startTranslationY: CGFloat = 0
         private var isDismissing = false
@@ -331,6 +460,8 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
             hostView = nil
             backdropContainer?.removeFromSuperview()
             backdropContainer = nil
+            topBleedContainer?.removeFromSuperview()
+            topBleedContainer = nil
             maskLayer = nil
         }
 
@@ -350,19 +481,47 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
             return nil
         }
 
+        private func installTopBleed(behind target: UIView) {
+            topBleedContainer?.removeFromSuperview()
+            topBleedContainer = nil
+            guard let parent = target.superview else { return }
+            let bleedH: CGFloat = 120
+            let overlapH: CGFloat = 32
+            guard let bleedImg = KinoSoftBleedMaskFactory.makeOutwardTopBleedImage(
+                from: target,
+                bleedHeight: bleedH,
+                overlapHeight: overlapH
+            ) else { return }
+
+            // Same frame & center as target so applying target.transform stays 100% pixel-locked with zero drift
+            let wrapper = UIView(frame: target.frame)
+            wrapper.backgroundColor = .clear
+            wrapper.clipsToBounds = false
+            wrapper.isUserInteractionEnabled = false
+
+            let imgView = UIImageView(image: bleedImg)
+            imgView.frame = CGRect(x: 0, y: -bleedH, width: target.bounds.width, height: bleedH + overlapH)
+            imgView.contentMode = .scaleToFill
+            imgView.isUserInteractionEnabled = false
+            wrapper.addSubview(imgView)
+
+            parent.insertSubview(wrapper, belowSubview: target)
+            topBleedContainer = wrapper
+        }
+
         private func maskFrame(for bounds: CGRect, pullDistance: CGFloat) -> CGRect {
-            // 0pt: oval mask expanded outside bounds (scale 2.48 -> 100% solid screen, zero rest bleed, zero pop)
-            // 0..60pt: soft circular/oval edge glides smoothly in from outside top/corners
-            // 60..380pt: continuously shrinks inward as a soft circular vignette toward center
+            // 0pt: oval mask expanded outside bounds (scale 2.48 -> 100% solid screen, zero rest bleed)
+            // 0..60pt: glides smoothly from outside into top/corners (blending seamlessly into outward topBleedContainer)
+            // 60..380pt: continuously shrinks inward as a soft circular/oval vignette toward center
             let p = min(max(pullDistance / 380.0, 0), 1)
             let scale: CGFloat
             if p <= 0.16 {
                 let t = p / 0.16
-                let eased = 1.0 - pow(1.0 - t, 2.0)
-                scale = 2.48 - eased * 1.40
+                let eased = 1.0 - pow(1.0 - t, 2.4)
+                scale = 2.48 - eased * 1.42
             } else {
                 let t = (p - 0.16) / 0.84
-                scale = max(0.34, 1.08 - t * 0.74)
+                scale = max(0.34, 1.06 - t * 0.72)
             }
             let insetFactor = (1.0 - scale) * 0.5
             return bounds.insetBy(dx: bounds.width * insetFactor, dy: bounds.height * insetFactor)
@@ -440,10 +599,13 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
                         primarySV.setContentOffset(CGPoint(x: primarySV.contentOffset.x, y: topEdge), animated: false)
                     }
                 }
+                installTopBleed(behind: host)
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
                 let ml = ensureMaskLayer(on: host)
                 ml.frame = maskFrame(for: host.bounds, pullDistance: 0)
+                topBleedContainer?.transform = .identity
+                topBleedContainer?.alpha = 1.0
                 backdropContainer?.alpha = 1.0
                 CATransaction.commit()
 
@@ -453,10 +615,15 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
                 let scale = max(0.88, 1.0 - (ty / 1350.0))
                 let contentAlpha = max(0.35, 1.0 - progress * 0.60)
 
+                let xform = CGAffineTransform(translationX: 0, y: ty).scaledBy(x: scale, y: scale)
+                let bleedHandoff = 1.0 - min(max((ty - 45.0) / 135.0, 0.0), 1.0)
+
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
-                host.transform = CGAffineTransform(translationX: 0, y: ty).scaledBy(x: scale, y: scale)
+                host.transform = xform
                 host.alpha = contentAlpha
+                topBleedContainer?.transform = xform
+                topBleedContainer?.alpha = contentAlpha * bleedHandoff
                 let ml = ensureMaskLayer(on: host)
                 ml.frame = maskFrame(for: host.bounds, pullDistance: ty)
                 // Backdrop stays 100% statically blurred during drag — zero GPU blur kernel stutter
@@ -469,16 +636,21 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
                     isDismissing = true
                     impactHaptic.impactOccurred()
                     let dropY = max(host.bounds.height * 0.42, ty + 140)
+                    let dropXform = CGAffineTransform(translationX: 0, y: dropY).scaledBy(x: 0.84, y: 0.84)
                     UIView.animate(
                         withDuration: 0.28,
                         delay: 0,
                         options: [.curveEaseOut, .beginFromCurrentState]
                     ) {
-                        host.transform = CGAffineTransform(translationX: 0, y: dropY).scaledBy(x: 0.84, y: 0.84)
+                        host.transform = dropXform
                         host.alpha = 0.0
+                        self.topBleedContainer?.transform = dropXform
+                        self.topBleedContainer?.alpha = 0.0
                         // Smoothly unblur into the crisp previous page ONLY on release
                         self.backdropContainer?.alpha = 0.0
                     } completion: { _ in
+                        self.topBleedContainer?.removeFromSuperview()
+                        self.topBleedContainer = nil
                         self.backdropContainer?.removeFromSuperview()
                         self.backdropContainer = nil
                         self.onDismiss()
@@ -493,10 +665,14 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
                     ) {
                         host.transform = .identity
                         host.alpha = 1.0
+                        self.topBleedContainer?.transform = .identity
+                        self.topBleedContainer?.alpha = 1.0
                         self.maskLayer?.frame = self.maskFrame(for: host.bounds, pullDistance: 0)
                     } completion: { finished in
                         if finished && !self.isDismissing {
                             host.layer.mask = nil
+                            self.topBleedContainer?.removeFromSuperview()
+                            self.topBleedContainer = nil
                             self.backdropContainer?.alpha = 0.0
                         }
                     }
