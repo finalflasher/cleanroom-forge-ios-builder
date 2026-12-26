@@ -575,7 +575,7 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
 }
 
 /// One single continuous live-blurred extension of the current movie/series poster
-/// extending seamlessly from -110pt ABOVE the screen top bezel down to +118pt (below Dynamic Island).
+/// extending seamlessly from -190pt ABOVE the screen top bezel down to +158pt (below Dynamic Island), heavy blur + long fade-to-black.
 /// - Uses the actual live poster (never a stale snapshot from a previous movie!)
 /// - One single blur inside vs outside the top border (zero double-alpha seam, zero pop on drag/release)
 /// - Rides natively inside the modal hostView so it dissolves inside the exact same unified circular mask.
@@ -590,27 +590,43 @@ struct KinoExtendedTopPosterBlur: View {
                 fallbackUrlString: fallbackUrl
             )
             .id(posterUrl + "|" + fallbackUrl)
-            .frame(width: geo.size.width + 40, height: 260)
-            .blur(radius: 26, opaque: true)
-            .frame(width: geo.size.width, height: 228, alignment: .top)
+            .frame(width: geo.size.width + 140, height: 380)
+            .blur(radius: 44, opaque: true)
+            .frame(width: geo.size.width, height: 348, alignment: .top)
             .clipped()
             .mask(
                 LinearGradient(
                     stops: [
                         .init(color: .clear, location: 0.0),
-                        .init(color: .white.opacity(0.65), location: 0.22),
-                        .init(color: .white, location: 0.42),
-                        .init(color: .white, location: 0.62),
-                        .init(color: .white.opacity(0.42), location: 0.80),
+                        .init(color: .white.opacity(0.55), location: 0.20),
+                        .init(color: .white, location: 0.40),
+                        .init(color: .white, location: 0.66),
+                        .init(color: .white.opacity(0.45), location: 0.86),
                         .init(color: .clear, location: 1.0)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
             )
-            .offset(y: -110)
+            .offset(y: -190)
+            .overlay(alignment: .top) {
+                LinearGradient(
+                    stops: [
+                        .init(color: .black.opacity(0.94), location: 0.0),
+                        .init(color: .black.opacity(0.66), location: 0.42),
+                        .init(color: .black.opacity(0.34), location: 0.68),
+                        .init(color: .black.opacity(0.12), location: 0.88),
+                        .init(color: .clear, location: 1.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(width: geo.size.width, height: 348)
+                .offset(y: -190)
+                .allowsHitTesting(false)
+            }
         }
-        .frame(height: 118)
+        .frame(height: 158)
         .ignoresSafeArea(edges: .top)
         .allowsHitTesting(false)
     }
