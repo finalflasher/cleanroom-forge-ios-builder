@@ -42,6 +42,7 @@ struct SeriesDetailView: View {
     }
 
     var body: some View {
+        ZStack(alignment: .top) {
         NavigationStack {
             GeometryReader { proxy in
                 let pageWidth = max(proxy.size.width, 320)
@@ -280,6 +281,12 @@ struct SeriesDetailView: View {
                     }
                 }
             }
+        }
+
+        KinoExtendedTopPosterBlur(
+            posterUrl: series.representative.displayPosterUrl,
+            fallbackUrl: series.representative.displayBackdropUrl
+        )
         }
     }
 

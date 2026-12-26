@@ -180,6 +180,7 @@ struct MovieDetailView: View {
     }
 
     var body: some View {
+        ZStack(alignment: .top) {
         NavigationStack {
             GeometryReader { proxy in
                 let pageWidth = max(proxy.size.width, 320)
@@ -551,6 +552,12 @@ struct MovieDetailView: View {
         .sheet(isPresented: $showCastSheet) {
             CastSheetView(movieToCast: currentMovie)
                 .fontDesign(.rounded)
+        }
+
+        KinoExtendedTopPosterBlur(
+            posterUrl: currentMovie.displayPosterUrl,
+            fallbackUrl: currentMovie.displayBackdropUrl
+        )
         }
     }
 
