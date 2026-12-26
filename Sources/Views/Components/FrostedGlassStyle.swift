@@ -371,8 +371,16 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
                 let t = (p - 0.16) / 0.84
                 scale = max(0.34, 1.06 - t * 0.72)
             }
-            let insetFactor = (1.0 - scale) * 0.5
-            return bounds.insetBy(dx: bounds.width * insetFactor, dy: bounds.height * insetFactor)
+            let insetX = bounds.width * (1.0 - scale) * 0.5
+            let insetTop = bounds.height * (1.0 - scale) * 0.5
+            // Lock bottom edge so half-oval mask never clips bottom content on deep pulls
+            let insetBottom = min(0, insetTop)
+            return CGRect(
+                x: bounds.minX + insetX,
+                y: bounds.minY + insetTop,
+                width: bounds.width - insetX * 2.0,
+                height: bounds.height - insetTop - insetBottom
+            )
         }
 
         private func ensureMaskLayer(on target: UIView) -> CALayer {

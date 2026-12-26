@@ -155,6 +155,7 @@ struct HomeView: View {
     @State private var activeFilter: HomeQuickFilter = .all
     @State private var hideFloatingHeader = false
     @State private var pullDownOffset: CGFloat = 0
+    @State private var scrolledDownOffset: CGFloat = 0
     @State private var isSearchMode = false
     @State private var hasTypedInSearch = false
     @State private var refreshToastMessage: String? = nil
@@ -343,6 +344,9 @@ struct HomeView: View {
                         if abs(pullDown - pullDownOffset) > 0.5 {
                             pullDownOffset = pullDown
                         }
+                        if abs(scrolledDown - scrolledDownOffset) > 1.0 {
+                            scrolledDownOffset = scrolledDown
+                        }
                         if pullDown >= 66 && !didTriggerPullHaptic && !isPullRefreshing {
                             didTriggerPullHaptic = true
                             impactHaptic.impactOccurred()
@@ -418,34 +422,36 @@ struct HomeView: View {
                 ZStack(alignment: .top) {
                     Color(red: 0.03, green: 0.035, blue: 0.05)
 
-                    // Soft blurred bleed of the active hero thumbnail into the top pull-down area (zero black padding)
-                    if !searchActive, !repo.heroEntries.isEmpty, pullDownOffset > 0 {
+                    // Seamless continuous blurred bleed of the active hero thumbnail (exact baseHeight aspect scale,
+                    // always ready at rest so pulling down has ZERO opacity pop and ZERO horizontal seam)
+                    if !searchActive, !repo.heroEntries.isEmpty {
                         let safeIdx = min(max(heroIndex, 0), repo.heroEntries.count - 1)
                         let activeHero = repo.heroEntries[safeIdx].representative
-                        let bleedHeight = topSafeInset + pullDownOffset + 140
-                        ZStack {
+                        let bleedHeight = max(topSafeInset + pullDownOffset + 180, 260)
+                        let scrollFade = max(0.0, 1.0 - Double(scrolledDownOffset) / 140.0)
+                        ZStack(alignment: .top) {
                             KinoCachedImage(
                                 urlString: activeHero.displayPosterUrl,
                                 fallbackUrlString: activeHero.displayBackdropUrl
                             )
-                            .scaledToFill()
-                            .frame(width: screenWidth + 60, height: bleedHeight + 60, alignment: .top)
-                            .blur(radius: 26, opaque: true)
+                            .frame(width: screenWidth + 60, height: 504 + 60, alignment: .top)
+                            .blur(radius: 28, opaque: true)
+                            .frame(width: screenWidth, height: bleedHeight, alignment: .top)
                             .clipped()
 
                             LinearGradient(
                                 stops: [
-                                    .init(color: Color.black.opacity(0.24), location: 0.0),
-                                    .init(color: Color.black.opacity(0.10), location: 0.65),
+                                    .init(color: .clear, location: 0.0),
+                                    .init(color: .clear, location: 0.65),
                                     .init(color: Color(red: 0.03, green: 0.035, blue: 0.05), location: 1.0)
                                 ],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
                         }
-                        .frame(width: screenWidth, height: bleedHeight)
+                        .frame(width: screenWidth, height: bleedHeight, alignment: .top)
                         .clipped()
-                        .opacity(min(1.0, Double(pullDownOffset) / 4.0))
+                        .opacity(scrollFade)
                         .allowsHitTesting(false)
                     }
                 }
@@ -472,6 +478,22 @@ struct HomeView: View {
                             refreshToastMessage = nil
                         }
                     }
+                }
+            }
+            .overlay(alignment: .top) {
+                if !searchActive {
+                    LinearGradient(
+                        stops: [
+                            .init(color: Color.black.opacity(0.28), location: 0.0),
+                            .init(color: Color.black.opacity(0.10), location: 0.55),
+                            .init(color: .clear, location: 1.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: topSafeInset + 52)
+                    .ignoresSafeArea(edges: .top)
+                    .allowsHitTesting(false)
                 }
             }
             .overlay(alignment: .top) {
@@ -876,8 +898,8 @@ struct HomeView: View {
                                 LinearGradient(
                                     stops: [
                                         .init(color: .clear, location: 0.0),
-                                        .init(color: .white.opacity(0.35), location: 0.05),
-                                        .init(color: .white, location: 0.16),
+                                        .init(color: .white.opacity(0.42), location: 0.09),
+                                        .init(color: .white, location: 0.22),
                                         .init(color: .white, location: 1.0)
                                     ],
                                     startPoint: .top,
@@ -885,22 +907,21 @@ struct HomeView: View {
                                 )
                             )
 
-                            // Gradual top-edge blur bleed (TOP BORDER ONLY — full-width, zero left/right fade!)
+                            // Gradual top-edge blur bleed (TOP BORDER ONLY — exact baseHeight aspect scale, full-width, zero left/right fade!)
                             KinoCachedImage(
                                 urlString: movie.displayPosterUrl,
                                 fallbackUrlString: movie.displayBackdropUrl
                             )
-                            .frame(width: screenWidth + 40, height: 180, alignment: .top)
-                            .blur(radius: 26, opaque: true)
-                            .frame(width: screenWidth, height: 120, alignment: .top)
+                            .frame(width: screenWidth + 60, height: baseHeight + 60, alignment: .top)
+                            .blur(radius: 28, opaque: true)
+                            .frame(width: screenWidth, height: 140, alignment: .top)
                             .clipped()
                             .mask(
                                 LinearGradient(
                                     stops: [
                                         .init(color: .clear, location: 0.0),
-                                        .init(color: .white.opacity(0.85), location: 0.14),
-                                        .init(color: .white, location: 0.34),
-                                        .init(color: .white.opacity(0.45), location: 0.68),
+                                        .init(color: .white.opacity(0.75), location: 0.18),
+                                        .init(color: .white.opacity(0.55), location: 0.50),
                                         .init(color: .clear, location: 1.0)
                                     ],
                                     startPoint: .top,
@@ -911,11 +932,12 @@ struct HomeView: View {
                         }
                         .frame(width: screenWidth, height: baseHeight + extraPull, alignment: .top)
 
+                        // Bottom readability fade ONLY (zero top scrim inside TabView so y = 0 has NO horizontal line!)
                         LinearGradient(
                             stops: [
-                                .init(color: .black.opacity(0.32), location: 0.0),
-                                .init(color: .clear, location: 0.25),
-                                .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.55), location: 0.65),
+                                .init(color: .clear, location: 0.0),
+                                .init(color: .clear, location: 0.42),
+                                .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.55), location: 0.68),
                                 .init(color: Color(red: 0.03, green: 0.035, blue: 0.05), location: 1.0)
                             ],
                             startPoint: .top,
