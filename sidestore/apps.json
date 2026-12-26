@@ -904,13 +904,21 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/cinemon_icon.png?v=8",
       "tintColor": "#1C1C1E",
       "category": "entertainment",
-      "version": "1.12.4",
-      "versionDate": "2026-12-26T10:17:14Z",
-      "versionDescription": "v1.12.4 (Build 27): Fixed detached floating top bleed bar during deeper swipe-down (tighter 72pt outward top bleed now dissolves smoothly over 16-58pt right before the circular radial mask takes over) and made release-to-dismiss background unblur 2x slower (0.60s / 0.58s) for a silky cinematic transition.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.12.4/Kino.ipa",
-      "size": 3130637,
+      "version": "1.12.5",
+      "versionDate": "2026-12-26T10:33:42Z",
+      "versionDescription": "v1.12.5 (Build 28): Unified circular radial mask across both the outward top bleed-out and main panel (zero separate box fade, one continuous organic circular dissolve from top bleed into the panel) plus 2x slower silky unblur on dismiss.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.12.5/Kino.ipa",
+      "size": 3131536,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.12.5",
+          "buildVersion": "28",
+          "date": "2026-12-26T10:33:42Z",
+          "localizedDescription": "v1.12.5 (Build 28): Unified circular radial mask across both the outward top bleed-out and main panel (zero separate box fade, one continuous organic circular dissolve from top bleed into the panel) plus 2x slower silky unblur on dismiss.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.12.5/Kino.ipa",
+          "size": 3131536
+        },
         {
           "version": "1.12.4",
           "buildVersion": "27",
@@ -1083,7 +1091,7 @@
           "NSLocalNetworkUsageDescription": "Kino searches your local Wi-Fi network to discover AirPlay, Chromecast, and DLNA Smart TVs so you can cast movies to your TV or external display."
         }
       },
-      "buildVersion": "27"
+      "buildVersion": "28"
     }
   ],
   "news": [
