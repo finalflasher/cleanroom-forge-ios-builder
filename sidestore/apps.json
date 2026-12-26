@@ -900,7 +900,7 @@
       "bundleIdentifier": "com.finalflasher.kino",
       "developerName": "finalflasher",
       "subtitle": "Personal Cinema & TV Casting",
-      "localizedDescription": "Native Apple TV-style cinema app for iPhone & iPad synced with your Kino Google Photos Main Library and isolated 4K Vault. Features zero-key IMDb/Wikipedia posters, AirPlay 2 + Chromecast + DLNA Smart TV + USB-C/HDMI External Display casting, and Lock-Screen / Screen-Off continuous playback.",
+      "localizedDescription": "Native Apple TV-style cinema app for iPhone & iPad synced with your Cinemon Google Photos Main Library and isolated Archives. Features zero-key IMDb/Wikipedia posters, AirPlay 2 + Chromecast + DLNA Smart TV + USB-C/HDMI External Display casting, and Lock-Screen / Screen-Off continuous playback.",
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/cinemon_icon.png?v=8",
       "tintColor": "#1C1C1E",
       "category": "entertainment",
@@ -916,14 +916,16 @@
           "date": "2026-12-26",
           "localizedDescription": "Locked-120fps native UIKit CALayer swipe-down dismiss (zero SwiftUI re-render during drag), static frosted blur during drag with smooth unblur on release app-wide, single-texture zero-edge soft bleed mask, and strict Archives isolation in More Like This & Quick Filters.",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.10/Kino.ipa",
-          "size": 3070138
+          "size": 3070138,
+          "buildVersion": "22"
         },
         {
           "version": "1.11.9",
           "date": "2026-12-26",
           "localizedDescription": "Hardware UIViewPropertyAnimator smooth unblur backdrop (zero pops), wide multi-stop zero-edge SoftBleedEdgeMask, modal UIViewController.view pan bridge for Movie/Series Detail & Settings swipe-down, and native KVO Home pull-down reload icon.",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.9/Kino.ipa",
-          "size": 3074782
+          "size": 3074782,
+          "buildVersion": "21"
         },
         {
           "version": "1.11.8",
@@ -1040,7 +1042,8 @@
         "privacy": {
           "NSLocalNetworkUsageDescription": "Kino searches your local Wi-Fi network to discover AirPlay, Chromecast, and DLNA Smart TVs so you can cast movies to your TV or external display."
         }
-      }
+      },
+      "buildVersion": "22"
     }
   ],
   "news": [
