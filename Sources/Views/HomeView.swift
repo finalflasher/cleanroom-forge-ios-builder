@@ -462,7 +462,7 @@ struct HomeView: View {
                 }
             }
             .overlay(alignment: .top) {
-                Group {
+                ZStack {
                     if isPullRefreshing {
                         HStack(spacing: 8) {
                             ProgressView()
@@ -476,7 +476,7 @@ struct HomeView: View {
                         .padding(.vertical, 8)
                         .frostedCapsule(strokeOpacity: 0.18)
                         .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
-                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .transition(.opacity)
                     } else if let msg = refreshToastMessage {
                         HStack(spacing: 7) {
                             Image(systemName: "checkmark.circle.fill")
@@ -490,7 +490,7 @@ struct HomeView: View {
                         .padding(.vertical, 8)
                         .frostedCapsule(strokeOpacity: 0.18)
                         .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
-                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .transition(.opacity)
                     } else if !searchActive && pullDownOffset > 6 {
                         let progress = min(max((pullDownOffset - 6) / 56.0, 0), 1)
                         Image(systemName: "arrow.clockwise")
@@ -502,6 +502,7 @@ struct HomeView: View {
                             .shadow(color: .black.opacity(0.5), radius: 10, y: 4)
                             .scaleEffect(0.62 + 0.38 * progress)
                             .opacity(Double(progress))
+                            .transition(.identity)
                     }
                 }
                 .padding(.top, 8)
@@ -845,7 +846,8 @@ struct HomeView: View {
     private func heroCarousel(screenWidth: CGFloat) -> some View {
         let heroes = repo.heroEntries
         let baseHeight: CGFloat = 504
-        let extraPull: CGFloat = 0
+        let bleedAbove: CGFloat = 140
+        let totalSlideHeight = baseHeight + bleedAbove
 
         return VStack(spacing: 0) {
             TabView(selection: $heroIndex) {
@@ -853,43 +855,70 @@ struct HomeView: View {
                     let movie = entry.representative
                     ZStack(alignment: .bottom) {
                         ZStack(alignment: .top) {
+                            // 1. Sharp hero poster (100% sharp below Dynamic Island ~95pt so faces stay crystal clear!)
                             KinoCachedImage(
                                 urlString: movie.displayPosterUrl,
                                 fallbackUrlString: movie.displayBackdropUrl
                             )
-                            .frame(width: screenWidth, height: baseHeight + extraPull, alignment: .top)
+                            .frame(width: screenWidth, height: baseHeight, alignment: .top)
                             .clipped()
                             .mask(
                                 LinearGradient(
                                     stops: [
                                         .init(color: .clear, location: 0.0),
-                                        .init(color: .clear, location: 0.04),
-                                        .init(color: .white.opacity(0.32), location: 0.16),
-                                        .init(color: .white.opacity(0.85), location: 0.28),
-                                        .init(color: .white, location: 0.36),
+                                        .init(color: .white.opacity(0.35), location: 0.06),
+                                        .init(color: .white.opacity(0.92), location: 0.16),
+                                        .init(color: .white, location: 0.20),
                                         .init(color: .white, location: 1.0)
                                     ],
                                     startPoint: .top,
                                     endPoint: .bottom
                                 )
                             )
+                            .padding(.top, bleedAbove)
 
-                            // Tall gradual top-edge blur bleed (starts well below Dynamic Island, blurs & fades smoothly into pure black — TOP ONLY, crisp left/right!)
+                            // 2. Stage-1 progressive light-to-medium blur (Dynamic Island zone -> smoothly bridges sharp poster to heavy bleed)
                             KinoCachedImage(
                                 urlString: movie.displayPosterUrl,
                                 fallbackUrlString: movie.displayBackdropUrl
                             )
-                            .frame(width: screenWidth + 60, height: baseHeight + 60, alignment: .top)
-                            .blur(radius: 28, opaque: true)
-                            .frame(width: screenWidth, height: 220, alignment: .top)
+                            .frame(width: screenWidth + 68, height: baseHeight + 68, alignment: .top)
+                            .blur(radius: 14, opaque: true)
+                            .frame(width: screenWidth, height: 145, alignment: .top)
                             .clipped()
                             .mask(
                                 LinearGradient(
                                     stops: [
                                         .init(color: .clear, location: 0.0),
-                                        .init(color: .white.opacity(0.55), location: 0.20),
-                                        .init(color: .white.opacity(0.95), location: 0.42),
-                                        .init(color: .white.opacity(0.52), location: 0.72),
+                                        .init(color: .white.opacity(0.85), location: 0.20),
+                                        .init(color: .white.opacity(0.90), location: 0.55),
+                                        .init(color: .white.opacity(0.40), location: 0.80),
+                                        .init(color: .clear, location: 1.0)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                            .padding(.top, bleedAbove - 25)
+                            .allowsHitTesting(false)
+
+                            // 3. Stage-2 tall heavy outward blur-fade bleed (extends 140pt ABOVE the frame, slowly fading into pure black!)
+                            KinoCachedImage(
+                                urlString: movie.displayPosterUrl,
+                                fallbackUrlString: movie.displayBackdropUrl
+                            )
+                            .frame(width: screenWidth + 68, height: baseHeight + 68, alignment: .top)
+                            .blur(radius: 34, opaque: true)
+                            .frame(width: screenWidth, height: 225, alignment: .top)
+                            .clipped()
+                            .mask(
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: .clear, location: 0.0),
+                                        .init(color: .white.opacity(0.28), location: 0.24),
+                                        .init(color: .white.opacity(0.72), location: 0.48),
+                                        .init(color: .white, location: 0.64),
+                                        .init(color: .white.opacity(0.55), location: 0.82),
                                         .init(color: .clear, location: 1.0)
                                     ],
                                     startPoint: .top,
@@ -898,14 +927,14 @@ struct HomeView: View {
                             )
                             .allowsHitTesting(false)
                         }
-                        .frame(width: screenWidth, height: baseHeight + extraPull, alignment: .top)
+                        .frame(width: screenWidth, height: totalSlideHeight, alignment: .top)
 
                         // Bottom readability fade ONLY (zero top scrim inside TabView so y = 0 has NO horizontal line!)
                         LinearGradient(
                             stops: [
                                 .init(color: .clear, location: 0.0),
-                                .init(color: .clear, location: 0.42),
-                                .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.55), location: 0.68),
+                                .init(color: .clear, location: 0.56),
+                                .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.55), location: 0.76),
                                 .init(color: Color(red: 0.03, green: 0.035, blue: 0.05), location: 1.0)
                             ],
                             startPoint: .top,
@@ -979,15 +1008,14 @@ struct HomeView: View {
                         .frame(width: screenWidth)
                         .padding(.bottom, 4)
                     }
-                    .frame(width: screenWidth, height: baseHeight + extraPull)
+                    .frame(width: screenWidth, height: totalSlideHeight)
                     .clipped()
                     .tag(idx)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
-            .frame(height: baseHeight + extraPull)
-            .offset(y: -extraPull)
-            .frame(height: baseHeight, alignment: .bottom)
+            .frame(height: totalSlideHeight)
+            .padding(.top, -bleedAbove)
 
             if heroes.count > 1 {
                 HStack(spacing: 7) {
