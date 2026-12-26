@@ -904,13 +904,21 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/cinemon_icon.png?v=8",
       "tintColor": "#1C1C1E",
       "category": "entertainment",
-      "version": "1.12.2",
-      "versionDate": "2026-12-26T08:59:53Z",
-      "versionDescription": "v1.12.2 (Build 25): True circular/oval radial swipe-down dissolve (100% normal edge-to-edge at rest with zero side bleed, smooth top/corner dissolve entering from outside on pull-down, and organic rounded radial fade instead of a rectangular box) plus simplified Apple-style categorized Settings.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.12.2/Kino.ipa",
-      "size": 3125214,
+      "version": "1.12.3",
+      "versionDate": "2026-12-26T09:55:55Z",
+      "versionDescription": "v1.12.3 (Build 26): Off-screen outward top blur bleed-out gliding seamlessly into view from 1px of pull-down (zero top horizontal seam, zero abrupt fade-in, 100% crisp full-screen at rest) before handing off smoothly to the outside-to-inside circular/oval radial dissolve.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.12.3/Kino.ipa",
+      "size": 3130696,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.12.3",
+          "buildVersion": "26",
+          "date": "2026-12-26T09:55:55Z",
+          "localizedDescription": "v1.12.3 (Build 26): Off-screen outward top blur bleed-out gliding seamlessly into view from 1px of pull-down (zero top horizontal seam, zero abrupt fade-in, 100% crisp full-screen at rest) before handing off smoothly to the outside-to-inside circular/oval radial dissolve.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.12.3/Kino.ipa",
+          "size": 3130696
+        },
         {
           "version": "1.12.2",
           "buildVersion": "25",
@@ -1067,7 +1075,7 @@
           "NSLocalNetworkUsageDescription": "Kino searches your local Wi-Fi network to discover AirPlay, Chromecast, and DLNA Smart TVs so you can cast movies to your TV or external display."
         }
       },
-      "buildVersion": "25"
+      "buildVersion": "26"
     }
   ],
   "news": [
