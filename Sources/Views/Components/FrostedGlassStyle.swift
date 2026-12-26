@@ -261,22 +261,8 @@ enum KinoSoftBleedMaskFactory {
                 vy = 1.0
             }
 
-            // Gentle horizontal corner rounding toward the upper outer bleed
-            let topFraction = max(0, min(1, 1.0 - vPt / bleedHeight))
-            let cornerSoftWidth = 0.04 + topFraction * 0.18
-
             for x in 0..<pw {
-                let u = (CGFloat(x) + 0.5) / CGFloat(pw)
-                let edgeDist = min(u, 1.0 - u)
-                let hx: CGFloat
-                if edgeDist < cornerSoftWidth {
-                    let t = max(0, min(1, edgeDist / cornerSoftWidth))
-                    hx = t * t * (3.0 - 2.0 * t)
-                } else {
-                    hx = 1.0
-                }
-
-                let a = vy * hx
+                let a = vy
                 let off = (y * pw + x) * 4
                 pixels[off] = UInt8(max(0, min(255, Int((CGFloat(pixels[off]) * a).rounded()))))
                 pixels[off + 1] = UInt8(max(0, min(255, Int((CGFloat(pixels[off + 1]) * a).rounded()))))
@@ -391,6 +377,7 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
         weak var hostView: UIView?
         private var backdropContainer: UIView?
         private var topBleedContainer: UIView?
+        private var bleedMaskLayer: CALayer?
         private var maskLayer: CALayer?
         private var startTranslationY: CGFloat = 0
         private var isDismissing = false
@@ -461,8 +448,10 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
             hostView = nil
             backdropContainer?.removeFromSuperview()
             backdropContainer = nil
+            topBleedContainer?.layer.mask = nil
             topBleedContainer?.removeFromSuperview()
             topBleedContainer = nil
+            bleedMaskLayer = nil
             maskLayer = nil
         }
 
@@ -505,6 +494,15 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
             imgView.contentMode = .scaleToFill
             imgView.isUserInteractionEnabled = false
             wrapper.addSubview(imgView)
+
+            // Attach the EXACT same circular radial mask layer to topBleedContainer so the outward top bleed
+            // fades strictly inside the unified circular dissolve area — never as a separate fading box
+            let bMask = CALayer()
+            bMask.contents = KinoSoftBleedMaskFactory.sharedCGImage
+            bMask.contentsGravity = .resize
+            bMask.frame = maskFrame(for: target.bounds, pullDistance: 0)
+            wrapper.layer.mask = bMask
+            bleedMaskLayer = bMask
 
             parent.insertSubview(wrapper, belowSubview: target)
             topBleedContainer = wrapper
@@ -601,10 +599,12 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
                     }
                 }
                 installTopBleed(behind: host)
+                let initMaskFrame = maskFrame(for: host.bounds, pullDistance: 0)
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
                 let ml = ensureMaskLayer(on: host)
-                ml.frame = maskFrame(for: host.bounds, pullDistance: 0)
+                ml.frame = initMaskFrame
+                bleedMaskLayer?.frame = initMaskFrame
                 topBleedContainer?.transform = .identity
                 topBleedContainer?.alpha = 1.0
                 backdropContainer?.alpha = 1.0
@@ -617,19 +617,17 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
                 let contentAlpha = max(0.35, 1.0 - progress * 0.60)
 
                 let xform = CGAffineTransform(translationX: 0, y: ty).scaledBy(x: scale, y: scale)
-                // Smoothly hand off outward top bleed over ty 16..58pt BEFORE the circular vignette erodes past y=0,
-                // so the top bleed never floats detached above the shrinking circular panel
-                let rawBleed = 1.0 - min(max((ty - 16.0) / 42.0, 0.0), 1.0)
-                let bleedHandoff = rawBleed * rawBleed * (3.0 - 2.0 * rawBleed)
+                let mf = maskFrame(for: host.bounds, pullDistance: ty)
 
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
                 host.transform = xform
                 host.alpha = contentAlpha
                 topBleedContainer?.transform = xform
-                topBleedContainer?.alpha = contentAlpha * bleedHandoff
+                topBleedContainer?.alpha = contentAlpha
                 let ml = ensureMaskLayer(on: host)
-                ml.frame = maskFrame(for: host.bounds, pullDistance: ty)
+                ml.frame = mf
+                bleedMaskLayer?.frame = mf
                 // Backdrop stays 100% statically blurred during drag — zero GPU blur kernel stutter
                 CATransaction.commit()
 
@@ -659,8 +657,10 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
                     ) {
                         self.backdropContainer?.alpha = 0.0
                     } completion: { _ in
+                        self.topBleedContainer?.layer.mask = nil
                         self.topBleedContainer?.removeFromSuperview()
                         self.topBleedContainer = nil
+                        self.bleedMaskLayer = nil
                         self.backdropContainer?.removeFromSuperview()
                         self.backdropContainer = nil
                         self.onDismiss()
@@ -673,16 +673,20 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
                         initialSpringVelocity: 0.3,
                         options: [.beginFromCurrentState]
                     ) {
+                        let resetMF = self.maskFrame(for: host.bounds, pullDistance: 0)
                         host.transform = .identity
                         host.alpha = 1.0
                         self.topBleedContainer?.transform = .identity
                         self.topBleedContainer?.alpha = 1.0
-                        self.maskLayer?.frame = self.maskFrame(for: host.bounds, pullDistance: 0)
+                        self.maskLayer?.frame = resetMF
+                        self.bleedMaskLayer?.frame = resetMF
                     } completion: { finished in
                         if finished && !self.isDismissing {
                             host.layer.mask = nil
+                            self.topBleedContainer?.layer.mask = nil
                             self.topBleedContainer?.removeFromSuperview()
                             self.topBleedContainer = nil
+                            self.bleedMaskLayer = nil
                             self.backdropContainer?.alpha = 0.0
                         }
                     }
