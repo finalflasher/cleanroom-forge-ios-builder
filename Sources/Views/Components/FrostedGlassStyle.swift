@@ -357,7 +357,8 @@ struct KinoStaticBlurBackdrop: UIViewRepresentable {
             let target: CGFloat = visible ? 1.0 : 0.0
             guard abs(alpha - target) > 0.001 else { return }
             if animated {
-                UIView.animate(withDuration: 0.26, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+                let dur: TimeInterval = visible ? 0.24 : 0.58
+                UIView.animate(withDuration: dur, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState]) {
                     self.alpha = target
                 }
             } else {
@@ -485,8 +486,8 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
             topBleedContainer?.removeFromSuperview()
             topBleedContainer = nil
             guard let parent = target.superview else { return }
-            let bleedH: CGFloat = 120
-            let overlapH: CGFloat = 32
+            let bleedH: CGFloat = 72
+            let overlapH: CGFloat = 24
             guard let bleedImg = KinoSoftBleedMaskFactory.makeOutwardTopBleedImage(
                 from: target,
                 bleedHeight: bleedH,
@@ -616,7 +617,10 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
                 let contentAlpha = max(0.35, 1.0 - progress * 0.60)
 
                 let xform = CGAffineTransform(translationX: 0, y: ty).scaledBy(x: scale, y: scale)
-                let bleedHandoff = 1.0 - min(max((ty - 45.0) / 135.0, 0.0), 1.0)
+                // Smoothly hand off outward top bleed over ty 16..58pt BEFORE the circular vignette erodes past y=0,
+                // so the top bleed never floats detached above the shrinking circular panel
+                let rawBleed = 1.0 - min(max((ty - 16.0) / 42.0, 0.0), 1.0)
+                let bleedHandoff = rawBleed * rawBleed * (3.0 - 2.0 * rawBleed)
 
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
@@ -638,7 +642,7 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
                     let dropY = max(host.bounds.height * 0.42, ty + 140)
                     let dropXform = CGAffineTransform(translationX: 0, y: dropY).scaledBy(x: 0.84, y: 0.84)
                     UIView.animate(
-                        withDuration: 0.28,
+                        withDuration: 0.34,
                         delay: 0,
                         options: [.curveEaseOut, .beginFromCurrentState]
                     ) {
@@ -646,7 +650,13 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
                         host.alpha = 0.0
                         self.topBleedContainer?.transform = dropXform
                         self.topBleedContainer?.alpha = 0.0
-                        // Smoothly unblur into the crisp previous page ONLY on release
+                    }
+                    // 2x slower, silky smooth unblur into the crisp previous page ONLY on release
+                    UIView.animate(
+                        withDuration: 0.60,
+                        delay: 0,
+                        options: [.curveEaseInOut, .beginFromCurrentState]
+                    ) {
                         self.backdropContainer?.alpha = 0.0
                     } completion: { _ in
                         self.topBleedContainer?.removeFromSuperview()
