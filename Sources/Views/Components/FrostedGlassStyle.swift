@@ -104,34 +104,24 @@ extension View {
 /// Zero per-frame mask recomputation, zero hard edges on all 4 sides & corners, locked 120fps.
 enum KinoSoftBleedMaskFactory {
     static let sharedUIImage: UIImage = {
-        let w = 160
-        let h = 320
+        let w = 16
+        let h = 256
         var pixels = [UInt8](repeating: 0, count: w * h * 4)
-        // True circular / super-rounded oval radial vignette (L2.4 norm):
-        // Solid opaque core inside r <= 0.54, smooth quintic radial fade to 0.0 at r == 1.0.
-        // Never collapses into a hard rectangular box when pulled down!
-        let innerR: Float = 0.54
-        let pNorm: Float = 2.4
+        // Pure TOP-EDGE-ONLY vertical quintic fade (ZERO oval, ZERO left/right fade, ZERO bottom fade!)
+        // Top 38% glides smoothly from alpha 0.0 -> 1.0; remaining 62% is 100% solid full-width.
+        let fadeFraction: Float = 0.38
 
         for y in 0..<h {
-            let ny = ((Float(y) + 0.5) / Float(h)) * 2.0 - 1.0
-            // Half-oval arch: smooth radial fade across Top, Top-Left, Top-Right, Left & Right ONLY (ZERO bottom fade!)
-            let nyTop: Float = ny < 0 ? fabsf(ny) : 0.0
-            let py = powf(nyTop, pNorm)
+            let u = (Float(y) + 0.5) / Float(h)
+            let alphaF: Float
+            if u >= fadeFraction {
+                alphaF = 1.0
+            } else {
+                let t = max(0.0, min(1.0, u / fadeFraction))
+                alphaF = t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+            }
+            let a = UInt8(max(0, min(255, Int((alphaF * 255.0).rounded()))))
             for x in 0..<w {
-                let nx = ((Float(x) + 0.5) / Float(w)) * 2.0 - 1.0
-                let d = powf(powf(fabsf(nx), pNorm) + py, 1.0 / pNorm)
-                let alphaF: Float
-                if d <= innerR {
-                    alphaF = 1.0
-                } else if d >= 1.0 {
-                    alphaF = 0.0
-                } else {
-                    let t = 1.0 - (d - innerR) / (1.0 - innerR)
-                    // Quintic smootherstep for buttery circular dissolve
-                    alphaF = t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
-                }
-                let a = UInt8(max(0, min(255, Int((alphaF * 255.0).rounded()))))
                 let off = (y * w + x) * 4
                 pixels[off] = 255
                 pixels[off + 1] = 255
@@ -176,23 +166,24 @@ enum KinoSoftBleedMaskFactory {
 struct SoftBleedEdgeMask: View {
     var progress: CGFloat
 
-    private var maskScale: CGFloat {
+    private var topFadeLocation: CGFloat {
         let clamped = min(max(progress, 0), 1)
-        if clamped <= 0.16 {
-            let t = clamped / 0.16
-            let eased = 1.0 - pow(1.0 - t, 2.0)
-            return 2.48 - eased * 1.40
-        } else {
-            let t = (clamped - 0.16) / 0.84
-            return max(0.34, 1.08 - t * 0.74)
-        }
+        let eased = 1.0 - pow(1.0 - clamped, 2.0)
+        return eased * 0.34
     }
 
     var body: some View {
-        Image(uiImage: KinoSoftBleedMaskFactory.sharedUIImage)
-            .resizable()
-            .scaleEffect(maskScale)
-            .ignoresSafeArea()
+        let loc = topFadeLocation
+        LinearGradient(
+            stops: [
+                .init(color: loc > 0.002 ? .clear : .white, location: 0.0),
+                .init(color: .white, location: max(0.001, loc)),
+                .init(color: .white, location: 1.0)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .ignoresSafeArea()
     }
 }
 
@@ -358,28 +349,19 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
         }
 
         private func maskFrame(for bounds: CGRect, pullDistance: CGFloat) -> CGRect {
-            // 0pt: oval mask expanded outside bounds (scale 2.48 -> 100% solid screen, zero rest bleed)
-            // 0..60pt: glides smoothly from outside into top/corners (blending seamlessly into outward topBleedContainer)
-            // 60..380pt: continuously shrinks inward as a soft circular/oval vignette toward center
-            let p = min(max(pullDistance / 380.0, 0), 1)
-            let scale: CGFloat
-            if p <= 0.16 {
-                let t = p / 0.16
-                let eased = 1.0 - pow(1.0 - t, 2.4)
-                scale = 2.48 - eased * 1.42
-            } else {
-                let t = (p - 0.16) / 0.84
-                scale = max(0.34, 1.06 - t * 0.72)
-            }
-            let insetX = bounds.width * (1.0 - scale) * 0.5
-            let insetTop = bounds.height * (1.0 - scale) * 0.5
-            // Lock bottom edge so half-oval mask never clips bottom content on deep pulls
-            let insetBottom = min(0, insetTop)
+            // Pure TOP-EDGE-ONLY fade (100% full-width left/right, 100% solid bottom, zero oval!)
+            // At 0pt: top feather sits completely above bounds.minY (100% solid at rest, zero rest bleed).
+            // As pullDistance increases: top feather glides smoothly downward across the top edge.
+            let p = min(max(pullDistance / 260.0, 0), 1)
+            let eased = 1.0 - pow(1.0 - p, 2.2)
+            let startTopY = -bounds.height * 0.48
+            let endTopY = bounds.height * 0.12
+            let topY = startTopY + eased * (endTopY - startTopY)
             return CGRect(
-                x: bounds.minX + insetX,
-                y: bounds.minY + insetTop,
-                width: bounds.width - insetX * 2.0,
-                height: bounds.height - insetTop - insetBottom
+                x: bounds.minX,
+                y: bounds.minY + topY,
+                width: bounds.width,
+                height: bounds.height - topY
             )
         }
 
@@ -467,10 +449,10 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
             case .changed:
                 let ty = max(0, rawY - startTranslationY)
                 let progress = min(max(ty / 260.0, 0), 1)
-                let scale = max(0.88, 1.0 - (ty / 1350.0))
                 let contentAlpha = max(0.35, 1.0 - progress * 0.60)
 
-                let xform = CGAffineTransform(translationX: 0, y: ty).scaledBy(x: scale, y: scale)
+                // 1:1 full scale (zero scale-down — left & right edges stay pinned to screen bezel!)
+                let xform = CGAffineTransform(translationX: 0, y: ty)
                 let mf = maskFrame(for: host.bounds, pullDistance: ty)
 
                 CATransaction.begin()
@@ -489,7 +471,7 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
                     isDismissing = true
                     impactHaptic.impactOccurred()
                     let dropY = max(host.bounds.height * 0.42, ty + 140)
-                    let dropXform = CGAffineTransform(translationX: 0, y: dropY).scaledBy(x: 0.84, y: 0.84)
+                    let dropXform = CGAffineTransform(translationX: 0, y: dropY)
                     UIView.animate(
                         withDuration: 0.34,
                         delay: 0,

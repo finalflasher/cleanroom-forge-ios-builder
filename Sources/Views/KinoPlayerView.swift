@@ -626,7 +626,6 @@ struct KinoPlayerView: View {
                         SoftBleedEdgeMask(progress: dragProgress)
                     }
                     .opacity(windowBleedOpacity)
-                    .scaleEffect(max(0.88, 1.0 - (dragDownOffset / 1300.0)))
                     .offset(y: dragDownOffset)
                     .ignoresSafeArea()
                 }
@@ -1439,7 +1438,6 @@ struct KinoPlayerView: View {
                 SoftBleedEdgeMask(progress: min(max(dragDownOffset / 380.0, 0), 1))
             }
             .opacity(isDismissingOut ? 0.0 : max(0.35, 1.0 - Double(min(dragDownOffset / 260.0, 1.0)) * 0.60))
-            .scaleEffect(max(0.88, 1.0 - (dragDownOffset / 1300.0)))
             .offset(y: dragDownOffset)
             .ignoresSafeArea()
             .simultaneousGesture(

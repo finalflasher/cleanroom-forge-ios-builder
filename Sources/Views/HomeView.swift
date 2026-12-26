@@ -419,43 +419,8 @@ struct HomeView: View {
                 }
             }
             .background(
-                ZStack(alignment: .top) {
-                    Color(red: 0.03, green: 0.035, blue: 0.05)
-
-                    // Seamless continuous blurred bleed of the active hero thumbnail (exact baseHeight aspect scale,
-                    // always ready at rest so pulling down has ZERO opacity pop and ZERO horizontal seam)
-                    if !searchActive, !repo.heroEntries.isEmpty {
-                        let safeIdx = min(max(heroIndex, 0), repo.heroEntries.count - 1)
-                        let activeHero = repo.heroEntries[safeIdx].representative
-                        let bleedHeight = max(topSafeInset + pullDownOffset + 180, 260)
-                        let scrollFade = max(0.0, 1.0 - Double(scrolledDownOffset) / 140.0)
-                        ZStack(alignment: .top) {
-                            KinoCachedImage(
-                                urlString: activeHero.displayPosterUrl,
-                                fallbackUrlString: activeHero.displayBackdropUrl
-                            )
-                            .frame(width: screenWidth + 60, height: 504 + 60, alignment: .top)
-                            .blur(radius: 28, opaque: true)
-                            .frame(width: screenWidth, height: bleedHeight, alignment: .top)
-                            .clipped()
-
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .clear, location: 0.0),
-                                    .init(color: .clear, location: 0.65),
-                                    .init(color: Color(red: 0.03, green: 0.035, blue: 0.05), location: 1.0)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        }
-                        .frame(width: screenWidth, height: bleedHeight, alignment: .top)
-                        .clipped()
-                        .opacity(scrollFade)
-                        .allowsHitTesting(false)
-                    }
-                }
-                .ignoresSafeArea()
+                Color(red: 0.03, green: 0.035, blue: 0.05)
+                    .ignoresSafeArea()
             )
             .ignoresSafeArea(edges: .top)
             .scrollDismissesKeyboard(.interactively)
@@ -539,7 +504,7 @@ struct HomeView: View {
                             .opacity(Double(progress))
                     }
                 }
-                .padding(.top, topSafeInset + 10)
+                .padding(.top, 8)
                 .allowsHitTesting(false)
             }
             .toolbar {
@@ -898,8 +863,10 @@ struct HomeView: View {
                                 LinearGradient(
                                     stops: [
                                         .init(color: .clear, location: 0.0),
-                                        .init(color: .white.opacity(0.42), location: 0.09),
-                                        .init(color: .white, location: 0.22),
+                                        .init(color: .clear, location: 0.04),
+                                        .init(color: .white.opacity(0.32), location: 0.16),
+                                        .init(color: .white.opacity(0.85), location: 0.28),
+                                        .init(color: .white, location: 0.36),
                                         .init(color: .white, location: 1.0)
                                     ],
                                     startPoint: .top,
@@ -907,21 +874,22 @@ struct HomeView: View {
                                 )
                             )
 
-                            // Gradual top-edge blur bleed (TOP BORDER ONLY — exact baseHeight aspect scale, full-width, zero left/right fade!)
+                            // Tall gradual top-edge blur bleed (starts well below Dynamic Island, blurs & fades smoothly into pure black — TOP ONLY, crisp left/right!)
                             KinoCachedImage(
                                 urlString: movie.displayPosterUrl,
                                 fallbackUrlString: movie.displayBackdropUrl
                             )
                             .frame(width: screenWidth + 60, height: baseHeight + 60, alignment: .top)
                             .blur(radius: 28, opaque: true)
-                            .frame(width: screenWidth, height: 140, alignment: .top)
+                            .frame(width: screenWidth, height: 220, alignment: .top)
                             .clipped()
                             .mask(
                                 LinearGradient(
                                     stops: [
                                         .init(color: .clear, location: 0.0),
-                                        .init(color: .white.opacity(0.75), location: 0.18),
-                                        .init(color: .white.opacity(0.55), location: 0.50),
+                                        .init(color: .white.opacity(0.55), location: 0.20),
+                                        .init(color: .white.opacity(0.95), location: 0.42),
+                                        .init(color: .white.opacity(0.52), location: 0.72),
                                         .init(color: .clear, location: 1.0)
                                     ],
                                     startPoint: .top,
