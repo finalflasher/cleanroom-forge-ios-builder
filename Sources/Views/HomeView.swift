@@ -846,7 +846,7 @@ struct HomeView: View {
     private func heroCarousel(screenWidth: CGFloat) -> some View {
         let heroes = repo.heroEntries
         let baseHeight: CGFloat = 504
-        // Extra top bleed: blur + black gradient now extend 240pt ABOVE the
+        // Extra top bleed (v1.13.4): blur + black gradient now extend 240pt ABOVE the
         // visible top border (was 140), so the poster edge dissolves well
         // outside the window instead of showing a border line inside the blur.
         let bleedAbove: CGFloat = 240
