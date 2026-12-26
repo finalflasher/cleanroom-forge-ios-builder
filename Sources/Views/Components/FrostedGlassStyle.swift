@@ -105,8 +105,9 @@ enum KinoSoftBleedMaskFactory {
         let w = 128
         let h = 256
         var pixels = [UInt8](repeating: 0, count: w * h * 4)
-        let marginX: Float = 0.17
-        let marginY: Float = 0.18
+        // Rich quintic feather on all 4 sides & corners (always active at bezel, eats continuously inward on drag)
+        let marginX: Float = 0.12
+        let marginY: Float = 0.10
 
         @inline(__always)
         func smoothFeather(_ u: Float, margin: Float) -> Float {
@@ -161,13 +162,15 @@ enum KinoSoftBleedMaskFactory {
 /// Single-texture GPU soft-bleed mask for SwiftUI views (e.g. KinoPlayerView).
 /// At progress == 0 the solid center expands past screen bounds (100% opaque, zero pop);
 /// as progress grows, the cosine feather glides smoothly inward with zero hard edges.
+/// Single-texture GPU soft-bleed mask for SwiftUI views (e.g. KinoPlayerView).
+/// Pre-feathered at rest (progress == 0 -> scale 1.0, zero sharp 1px line) and continuously
+/// shrinks inward toward the center (1.0 -> 0.22) as you pull further down.
 struct SoftBleedEdgeMask: View {
     var progress: CGFloat
 
     var body: some View {
         let clamped = min(max(progress, 0), 1)
-        let t = min(1.0, clamped / 0.045)
-        let scale = 1.0 + 0.54 * (1.0 - t)
+        let scale = max(0.22, 1.0 - clamped * 0.78)
 
         Image(uiImage: KinoSoftBleedMaskFactory.sharedUIImage)
             .resizable()
@@ -266,6 +269,12 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
         func attach(to target: UIView) {
             guard hostView !== target else {
                 ensureBackdrop(behind: target)
+                if !isDismissing, panGesture.state == .possible, let ml = maskLayer, ml.frame != maskFrame(for: target.bounds, pullDistance: 0) {
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    ml.frame = maskFrame(for: target.bounds, pullDistance: 0)
+                    CATransaction.commit()
+                }
                 return
             }
             detach()
@@ -274,6 +283,12 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
             target.addGestureRecognizer(panGesture)
             hostView = target
             ensureBackdrop(behind: target)
+            // Pre-attach soft edge-bleed mask at rest so even the very first 1px of pull-down has zero sharp line and zero pop
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            let ml = ensureMaskLayer(on: target)
+            ml.frame = maskFrame(for: target.bounds, pullDistance: 0)
+            CATransaction.commit()
         }
 
         private func ensureBackdrop(behind target: UIView) {
@@ -335,10 +350,12 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
             return nil
         }
 
-        private func maskFrame(for bounds: CGRect, progress: CGFloat) -> CGRect {
-            let t = min(1.0, max(0.0, progress / 0.045))
-            let insetFactor = -0.26 * (1.0 - t)
-            return bounds.insetBy(dx: bounds.width * insetFactor, dy: bounds.height * insetFactor)
+        private func maskFrame(for bounds: CGRect, pullDistance: CGFloat) -> CGRect {
+            // Continuous inward dissolve: 0pt = pre-feathered bezel (inset 0), deeper pull = smoothly eats inward toward center
+            let p = min(max(pullDistance / 380.0, 0), 1)
+            let insetX = bounds.width * (p * 0.38)
+            let insetY = bounds.height * (p * 0.38)
+            return bounds.insetBy(dx: insetX, dy: insetY)
         }
 
         private func ensureMaskLayer(on target: UIView) -> CALayer {
@@ -351,7 +368,7 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
             let layer = CALayer()
             layer.contents = KinoSoftBleedMaskFactory.sharedCGImage
             layer.contentsGravity = .resize
-            layer.frame = maskFrame(for: target.bounds, progress: 0)
+            layer.frame = maskFrame(for: target.bounds, pullDistance: 0)
             target.layer.mask = layer
             maskLayer = layer
             return layer
@@ -416,7 +433,7 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
                 let ml = ensureMaskLayer(on: host)
-                ml.frame = maskFrame(for: host.bounds, progress: 0)
+                ml.frame = maskFrame(for: host.bounds, pullDistance: 0)
                 backdropContainer?.alpha = 1.0
                 CATransaction.commit()
 
@@ -431,7 +448,7 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
                 host.transform = CGAffineTransform(translationX: 0, y: ty).scaledBy(x: scale, y: scale)
                 host.alpha = contentAlpha
                 let ml = ensureMaskLayer(on: host)
-                ml.frame = maskFrame(for: host.bounds, progress: progress)
+                ml.frame = maskFrame(for: host.bounds, pullDistance: ty)
                 // Backdrop stays 100% statically blurred during drag — zero GPU blur kernel stutter
                 CATransaction.commit()
 
@@ -466,10 +483,9 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
                     ) {
                         host.transform = .identity
                         host.alpha = 1.0
-                        self.maskLayer?.frame = self.maskFrame(for: host.bounds, progress: 0)
+                        self.maskLayer?.frame = self.maskFrame(for: host.bounds, pullDistance: 0)
                     } completion: { finished in
                         if finished && !self.isDismissing {
-                            host.layer.mask = nil
                             self.backdropContainer?.alpha = 0.0
                         }
                     }

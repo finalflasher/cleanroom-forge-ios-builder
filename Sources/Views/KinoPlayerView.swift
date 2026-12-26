@@ -291,9 +291,10 @@ struct KinoPlayerView: View {
     }
 
     var body: some View {
-        let dragProgress = min(max(dragDownOffset / 260.0, 0), 1)
-        let controlsDragOpacity = max(0.0, 1.0 - Double(dragProgress) * 2.8)
+        let dragProgress = min(max(dragDownOffset / 380.0, 0), 1)
+        let controlsDragOpacity = max(0.0, 1.0 - Double(min(max(dragDownOffset / 120.0, 0), 1)))
         let windowBleedOpacity = isDismissingOut ? 0.0 : max(0.35, 1.0 - Double(dragProgress) * 0.60)
+        let blackCanvasOpacity = isDismissingOut ? 0.0 : max(0.0, 1.0 - Double(min(max(dragDownOffset / 65.0, 0), 1)))
 
         return ZStack {
             // Static frosted blur during drag (zero GPU kernel churn); smoothly unblurs ONLY on release
@@ -319,6 +320,7 @@ struct KinoPlayerView: View {
 
                     ZStack {
                         Color.black
+                            .opacity(blackCanvasOpacity)
 
                         // Video Surface
                         KinoPlayerSurfaceView()
@@ -1434,7 +1436,7 @@ struct KinoPlayerView: View {
                 .ignoresSafeArea()
             }
             .mask {
-                SoftBleedEdgeMask(progress: min(max(dragDownOffset / 260.0, 0), 1))
+                SoftBleedEdgeMask(progress: min(max(dragDownOffset / 380.0, 0), 1))
             }
             .opacity(isDismissingOut ? 0.0 : max(0.35, 1.0 - Double(min(dragDownOffset / 260.0, 1.0)) * 0.60))
             .scaleEffect(max(0.88, 1.0 - (dragDownOffset / 1300.0)))
