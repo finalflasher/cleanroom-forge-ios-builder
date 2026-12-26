@@ -904,13 +904,21 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/cinemon_icon.png?v=8",
       "tintColor": "#1C1C1E",
       "category": "entertainment",
-      "version": "1.13.0",
-      "versionDate": "2026-12-26T13:10:53Z",
-      "versionDescription": "v1.13.0 (Build 33): Half-oval arch swipe-down dissolve (fades Top, Top-Left, Top-Right, Left & Right only with zero bottom edge fade), extended obsidian top bleed on Settings, and top-border-only extended blur bleed on Home page auto-swiping hero banners (crisp left/right edges).",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.13.0/Kino.ipa",
-      "size": 3152214,
+      "version": "1.13.1",
+      "versionDate": "2026-12-26T13:56:06Z",
+      "versionDescription": "v1.13.1 (Build 34): Fixed Home hero pull-down horizontal dark line by removing the top scrim from inside TabView slides (pinned to screen top instead), matching pull-down blurred backdrop aspect scale & blur(radius: 28) at rest for zero-seam bleed, and locking the half-oval swipe-down mask bottom edge against deep-pull clipping.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.13.1/Kino.ipa",
+      "size": 3154086,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.13.1",
+          "buildVersion": "34",
+          "date": "2026-12-26T13:56:06Z",
+          "localizedDescription": "v1.13.1 (Build 34): Fixed Home hero pull-down horizontal dark line by removing the top scrim from inside TabView slides (pinned to screen top instead), matching pull-down blurred backdrop aspect scale & blur(radius: 28) at rest for zero-seam bleed, and locking the half-oval swipe-down mask bottom edge against deep-pull clipping.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.13.1/Kino.ipa",
+          "size": 3154086
+        },
         {
           "version": "1.13.0",
           "buildVersion": "33",
@@ -998,131 +1006,6 @@
           "localizedDescription": "Fixed app launch crash when already connected to AirPlay (eliminated CastManager/PlaybackEngine singleton deadlock), immediate 0pt top-edge feather dissolve with zero sharp edge near Dynamic Island, removed Default Audio Delay & fixed Settings top header overlap, and Home pull-down hero blur-bleed with hero auto-slide paused during pull-down.",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.12.0/Kino.ipa",
           "size": 3069866
-        },
-        {
-          "version": "1.11.10",
-          "date": "2026-12-26",
-          "localizedDescription": "Locked-120fps native UIKit CALayer swipe-down dismiss (zero SwiftUI re-render during drag), static frosted blur during drag with smooth unblur on release app-wide, single-texture zero-edge soft bleed mask, and strict Archives isolation in More Like This & Quick Filters.",
-          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.10/Kino.ipa",
-          "size": 3070138,
-          "buildVersion": "22"
-        },
-        {
-          "version": "1.11.9",
-          "date": "2026-12-26",
-          "localizedDescription": "Hardware UIViewPropertyAnimator smooth unblur backdrop (zero pops), wide multi-stop zero-edge SoftBleedEdgeMask, modal UIViewController.view pan bridge for Movie/Series Detail & Settings swipe-down, and native KVO Home pull-down reload icon.",
-          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.9/Kino.ipa",
-          "size": 3074782,
-          "buildVersion": "21"
-        },
-        {
-          "version": "1.11.8",
-          "date": "2026-12-26",
-          "localizedDescription": "Native UIKit UIPanGestureRecognizer bridge for zero-jitter, zero-stutter, zero-snap 120fps swipe-down blur-bleed dismiss across all modals (Movie/Series Detail, Settings, Archives, Franchise & Shelves).",
-          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.8/Kino.ipa",
-          "size": 3058167
-        },
-        {
-          "version": "1.11.7",
-          "date": "2026-12-25",
-          "localizedDescription": "Locked-120fps SoftBleedEdgeMask (eliminates top blur-mode lag & restore snap), true edge-to-edge full-screen Movie/Series Detail & Settings (zero top black cut behind Dynamic Island), poster-area swipe-down blur-bleed dismiss, and fixed Home pull-to-refresh spinning indicator + hero stretch.",
-          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.7/Kino.ipa",
-          "size": 3050841,
-          "minOSVersion": "17.0"
-        },
-        {
-          "version": "1.11.6",
-          "date": "2026-12-25",
-          "localizedDescription": "App-wide Apple-style blur-bleed swipe-down dismiss with background unblur reveal across Cast Remote, Settings, Archives, Movie/Series Detail, Franchise & Shelf pages; SideStore-safe Bonjour TV volume bridge (Sony BRAVIA CastV2 + Samsung Tizen WebSocket); and hides non-working Fit/Crop/Stretch buttons during wireless AirPlay/Chromecast.",
-          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.6/Kino.ipa",
-          "size": 3056278,
-          "minOSVersion": "17.0"
-        },
-        {
-          "version": "1.11.5",
-          "date": "2026-12-25",
-          "localizedDescription": "Critical AirPlay Volume Freeze Fix (off-main-thread SSDP + instant Smart TV UPnP hardware volume via iPhone volume buttons), soft blur-bleed minimize animation with background blur-to-unblur reveal, Portrait Cinema Ambient Glow completely removed, fixed top scrim cut line, and fixed resume-seek buffering spinner.",
-          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.5/Kino.ipa",
-          "size": 3033077,
-          "minOSVersion": "17.0"
-        },
-        {
-          "version": "1.11.4",
-          "date": "2026-12-25",
-          "localizedDescription": "Subtitles Off fix: disables iOS automatic embedded subtitle selection when Off is selected, and pins the Off button right at the top of the Subtitles menu. Includes all v1.11.3 fullscreen, monochrome toggle, and zero-flicker minimize fixes.",
-          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.4/Kino.ipa",
-          "size": 3031337,
-          "minOSVersion": "17.0"
-        },
-        {
-          "version": "1.11.3",
-          "buildVersion": "15",
-          "date": "2026-12-25T16:05:30Z",
-          "localizedDescription": "v1.11.3 (Build 15): 120Hz zero-flicker swipe-down minimize using global coordinateSpace (fixes 1-frame up/down jitter); true edge-to-edge fullscreen player & Cast Remote (removes top black cut bar and bottom Home screen peek); snappy Mini Player handoff with zero blank gap; auto-hide Volume/Brightness HUD on swipe-down; full-screen Settings & Archives panels with 100% monochrome matte silver/white toggles (zero green); and automatic E Sub / release tag cleanup on app launch.",
-          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.3/Kino.ipa",
-          "size": 3028953,
-          "minOSVersion": "17.0"
-        },
-        {
-          "version": "1.11.2",
-          "buildVersion": "14",
-          "date": "2026-12-25T13:38:59Z",
-          "localizedDescription": "v1.11.2 (Build 14): iPhone hardware Volume Up/Down & Cast slider now directly control Samsung/Smart TV hardware volume over LAN during AirPlay & DLNA; buttery smooth live-reveal swipe-down minimize with concentric corners (zero snap-back glitch); dead-center Play/Pause & \u00b110s player controls; real episode titles & thumbnails for web series (zero 1080p/AMZN/E Sub clutter); full-screen edge-to-edge Movie & Series detail pages; edge-to-edge pull-to-refresh with visible spinning refresh icon; non-black Mini Player thumbnail with stronger bottom scrim; and balanced Hero page dots.",
-          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.2/Kino.ipa",
-          "size": 3011969,
-          "minOSVersion": "17.0"
-        },
-        {
-          "version": "1.11.1",
-          "buildVersion": "13",
-          "date": "2026-12-25T11:55:46Z",
-          "localizedDescription": "v1.11.1 (Build 13): Fixed Up Next tap / player window slide-up presentation (animate root view instead of UIWindow transform), added full pull-to-refresh library database sync with confirmation toast, fixed Hero poster top framing, added CamelCase title splitting (CosmosLaundromat -> Cosmos Laundromat) & YouTube thumbnail fallback for Blender/Disney/indie short films.",
-          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.1/Kino.ipa",
-          "size": 2957208,
-          "minOSVersion": "17.0"
-        },
-        {
-          "version": "1.11.0",
-          "buildVersion": "12",
-          "date": "2026-12-25T11:25:24Z",
-          "localizedDescription": "v1.11.0 (Build 12): Real native AirPlay 2 TV & speaker volume slider + hardware buttons, zero-flicker frosted Cast Remote menu, smooth vertical slide-up/down player transition, edge-to-edge hero poster top-bar fix, bottom-grounded concentric iPhone-corner Mini Player, smart relevance search ranking + Include Archives in Search toggle (OFF by default), Apple TV+ Detail redesign with deduplicated versions (no raw file sizes), and Bollywood/Hollywood categorizer fixes.",
-          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.11.0/Kino.ipa",
-          "size": 2945376,
-          "minOSVersion": "17.0"
-        },
-        {
-          "version": "1.10.0",
-          "date": "2026-12-25",
-          "localizedDescription": "Cinemon v1.10.0 (Build 11): Complete Apple Music / Apple TV native redesign of the Cast Remote (clean top grabber with swipe-down minimize, zero top void/clutter, large hero poster, left-aligned title + \u22ef menu, borderless transport & volume, minimal 3-icon footer). Fixed AirPlay 2 TV streaming with AVAudioSession .longFormVideo policy and rewritten high-throughput LAN HTTP Range proxy serving both cached/offline local files and remote Google Photos streams with strict video/mp4 Content-Type.",
-          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.10.0/Kino.ipa",
-          "size": 2927406,
-          "minOSVersion": "17.0"
-        },
-        {
-          "version": "1.9.0",
-          "date": "2026-12-25",
-          "localizedDescription": "Cinemon v1.9.0 (Build 10): Fixed AirPlay 2 TV streaming via LAN proxy & false TV Display lock; eliminated phone+TV dual audio leak during casting & added iPhone hardware volume button control for TV volume; 1:1 square Control Center/Lock Screen artwork with real timestamps; fluid Apple-style Search bar glide with smooth fade-in/out & empty-space/clear dismiss; pure monochrome Frosted Glass UI (zero green accents), top-left Casting pill opening Cast Remote directly, single-screen Cast Remote fit, Watchlist/Mark Watched removed, and per-version audio languages in Available Versions.",
-          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.9.0/Kino.ipa",
-          "size": 2941892,
-          "minOSVersion": "17.0"
-        },
-        {
-          "version": "1.8.0",
-          "buildVersion": "9",
-          "date": "2026-12-25T08:35:50Z",
-          "localizedDescription": "Cinemon v1.8.0 (Build 9): Fixed Seek-to-DASH target timestamp landing (pauses & verifies readyToPlay seek so scrubbing forward never restarts from 0:00 while preserving Original 4K from start), fixed Cast Remote horizontal overflow & Apple minimal layout, fixed Search keyboard focus drop after first letter, deduplicated Search results across Main & Archives, and locked Home Hero title width.",
-          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.8.0/Kino.ipa",
-          "size": 2900452,
-          "minOSVersion": "17.0"
-        },
-        {
-          "version": "1.7.0",
-          "buildVersion": "8",
-          "date": "2026-12-25T08:04:00Z",
-          "localizedDescription": "Cinemon v1.7.0 (Build 8): Rebranded to Cinemon with a flat minimal Apple-style icon, removed bottom sliding tab bar (Cast top-left, Settings top-right, Archives shortcut when enabled), rebuilt matte frosted player options menu (no landscape clipping, no scroll reset, pauses auto-hide), clean quality labels, fixed Portrait Cinema Ambient Glow, fixed South misclassification on multi-audio Hollywood movies, and added clean Available Versions & Audio Languages on detail pages.",
-          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.7.0/Kino.ipa",
-          "size": 2891554,
-          "minOSVersion": "17.0"
         }
       ],
       "appPermissions": {
@@ -1131,7 +1014,7 @@
           "NSLocalNetworkUsageDescription": "Kino searches your local Wi-Fi network to discover AirPlay, Chromecast, and DLNA Smart TVs so you can cast movies to your TV or external display."
         }
       },
-      "buildVersion": "33"
+      "buildVersion": "34"
     }
   ],
   "news": [
