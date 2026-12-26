@@ -391,24 +391,8 @@ final class StitchJobManager: ObservableObject {
                     )
                 }
 
-                let ticker = Task { @MainActor in
-                    while !Task.isCancelled {
-                        try? await Task.sleep(nanoseconds: 1_500_000_000)
-                        guard let cur = self.currentJob, cur.id == jobID, !cur.isCompleted, !cur.isPaused else { break }
-                        if cur.progress < 0.88 {
-                            let next = min(0.88, cur.progress + 0.008)
-                            self.currentJob?.progress = next
-                            self.updateDynamicIsland(
-                                progress: next,
-                                stageText: cur.stageText,
-                                isCompleted: false,
-                                hasError: false,
-                                isPaused: false,
-                                force: true
-                            )
-                        }
-                    }
-                }
+                // v15.3.0: Real stage-driven progress (removed blind +0.8% timer that raced ahead & froze at 88%)
+                let ticker = Task { @MainActor in }
 
                 let rootDir = self.queueRootURL
                 let shots: [CapturedShot] = await Task.detached(priority: .userInitiated) {

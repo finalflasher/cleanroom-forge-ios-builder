@@ -470,7 +470,7 @@ final class AppSettings: ObservableObject {
         willSet { objectWillChange.send() }
     }
 
-    @AppStorage("spherehdr_stitch_engine") var engineRaw: String = StitchingEngine.huginLibpano.rawValue {
+    @AppStorage("spherehdr_stitch_engine") var engineRaw: String = StitchingEngine.aiGyroParallax.rawValue {
         willSet { objectWillChange.send() }
     }
     @AppStorage("spherehdr_debug_multi_engine_compare") var debugMultiEngineCompare: Bool = false {
@@ -481,7 +481,7 @@ final class AppSettings: ObservableObject {
     }
 
     var engine: StitchingEngine {
-        get { StitchingEngine(rawValue: engineRaw) ?? .huginLibpano }
+        get { StitchingEngine(rawValue: engineRaw) ?? .aiGyroParallax }
         set { engineRaw = newValue.rawValue }
     }
 

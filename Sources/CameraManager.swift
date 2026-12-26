@@ -3,6 +3,7 @@ import AVFoundation
 import AudioToolbox
 import UIKit
 import SwiftUI
+import Photos
 
 final class CameraManager: NSObject, ObservableObject {
     let session = AVCaptureSession()
@@ -59,12 +60,14 @@ final class CameraManager: NSObject, ObservableObject {
             DispatchQueue.main.async { self.isAuthorized = true }
             configureSession(lens: currentLens)
             startTelemetry()
+            requestPhotosAddPermissionIfNeeded()
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
                 DispatchQueue.main.async { self?.isAuthorized = granted }
                 if granted {
                     self?.configureSession(lens: self?.currentLens ?? .ultraWide)
                     self?.startTelemetry()
+                    self?.requestPhotosAddPermissionIfNeeded()
                 }
             }
         default:
@@ -72,6 +75,12 @@ final class CameraManager: NSObject, ObservableObject {
                 self.isAuthorized = false
                 self.statusError = "Camera access denied. Enable it in Settings > Orbis."
             }
+        }
+    }
+
+    private func requestPhotosAddPermissionIfNeeded() {
+        if PHPhotoLibrary.authorizationStatus(for: .addOnly) == .notDetermined {
+            PHPhotoLibrary.requestAuthorization(for: .addOnly) { _ in }
         }
     }
 

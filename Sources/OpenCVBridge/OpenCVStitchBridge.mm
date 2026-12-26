@@ -2751,7 +2751,7 @@ bool runGyroStabilizedDetailStitch(
 
                 // Step A: Estimate smooth vertical shift dy(y) across the ±180° seam via 1D strip NCC
                 const int kStripW = 16;
-                const int kMaxDy = 16;
+                const int kMaxDy = 28;
                 const int kWinH = 64;
                 cv::Mat grayL(H, kStripW, CV_32F), grayR(H, kStripW, CV_32F);
                 for (int y = 0; y < H; y++) {
@@ -2806,7 +2806,7 @@ bool runGyroStabilizedDetailStitch(
                     maxWrapDy = std::max(maxWrapDy, std::abs(d));
                 }
                 if (maxWrapDy >= 0.75f) {
-                    const int kWarpBand = std::min(160, kBand);
+                    const int kWarpBand = std::min(220, kBand);
                     cv::Mat leftSrc = finalF(cv::Rect(0, 0, kWarpBand, H)).clone();
                     cv::Mat rightSrc = finalF(cv::Rect(W - kWarpBand, 0, kWarpBand, H)).clone();
                     for (int y = 0; y < H; y++) {
@@ -2849,7 +2849,7 @@ bool runGyroStabilizedDetailStitch(
                         cv::Vec3f avgR = sumR * (1.0f / (float)cntR);
                         // Clamp per-row delta to ±45 (protects against genuine edge objects while erasing exposure steps)
                         cv::Vec3f diff = avgR - avgL;
-                        for (int c = 0; c < 3; c++) diff[c] = std::max(-45.0f, std::min(45.0f, diff[c]));
+                        for (int c = 0; c < 3; c++) diff[c] = std::max(-60.0f, std::min(60.0f, diff[c]));
                         deltaRGB.at<cv::Vec3f>(y, 0) = diff;
                         deltaW.at<float>(y, 0) = 1.0f;
                     }
@@ -2867,17 +2867,19 @@ bool runGyroStabilizedDetailStitch(
                         float t = 1.0f - (float)x / (float)kBand;
                         float s = 0.5f * t * t * (3.0f - 2.0f * t);
                         for (int c = 0; c < 3; c++) {
-                            // Protect >200 EDR highlights from shifting
+                            // v15.3.0: Smooth highlight protection (225..248) so bright white ceilings equalize seamlessly while clipped LEDs stay intact
                             float vR = row[x][c];
-                            if (vR < 200.0f) row[x][c] = std::max(0.0f, std::min(255.0f, vR - d[c] * s));
+                            float pR = (vR >= 248.0f) ? 0.0f : (vR > 225.0f ? (248.0f - vR) / 23.0f : 1.0f);
+                            row[x][c] = std::max(0.0f, std::min(255.0f, vR - d[c] * s * pR));
                             float vL = row[W - 1 - x][c];
-                            if (vL < 200.0f) row[W - 1 - x][c] = std::max(0.0f, std::min(255.0f, vL + d[c] * s));
+                            float pL = (vL >= 248.0f) ? 0.0f : (vL > 225.0f ? (248.0f - vL) / 23.0f : 1.0f);
+                            row[W - 1 - x][c] = std::max(0.0f, std::min(255.0f, vL + d[c] * s * pL));
                         }
                     }
                 }
 
                 // Step C: Micro 6px circular cross-feather right on the ±180° pixel seam
-                const int kFeather = 6;
+                const int kFeather = 14;
                 for (int y = 0; y < H; y++) {
                     cv::Vec3f *row = finalF.ptr<cv::Vec3f>(y);
                     cv::Vec3f seamMid = 0.5f * (row[0] + row[W - 1]);
