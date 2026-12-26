@@ -13,6 +13,7 @@ struct SettingsView: View {
     @State private var pinInput = ""
 
     var body: some View {
+        ZStack(alignment: .top) {
         NavigationStack {
             ZStack {
                 KinoAmbientBackdrop(accent: Color(red: 0.14, green: 0.18, blue: 0.28))
@@ -189,6 +190,23 @@ struct SettingsView: View {
             } message: {
                 Text("Enter your 18+ PIN to turn off content restriction.")
             }
+        }
+
+        // Extended top obsidian bleed (-110pt above top bezel to +44pt) for zero top edge line on swipe-down
+        LinearGradient(
+            stops: [
+                .init(color: .clear, location: 0.0),
+                .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.85), location: 0.32),
+                .init(color: Color(red: 0.03, green: 0.035, blue: 0.05), location: 0.68),
+                .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.0), location: 1.0)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .frame(height: 154)
+        .offset(y: -110)
+        .ignoresSafeArea(edges: .top)
+        .allowsHitTesting(false)
         }
     }
 

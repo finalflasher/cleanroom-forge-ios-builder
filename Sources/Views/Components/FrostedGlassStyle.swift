@@ -115,7 +115,9 @@ enum KinoSoftBleedMaskFactory {
 
         for y in 0..<h {
             let ny = ((Float(y) + 0.5) / Float(h)) * 2.0 - 1.0
-            let py = powf(fabsf(ny), pNorm)
+            // Half-oval arch: smooth radial fade across Top, Top-Left, Top-Right, Left & Right ONLY (ZERO bottom fade!)
+            let nyTop: Float = ny < 0 ? fabsf(ny) : 0.0
+            let py = powf(nyTop, pNorm)
             for x in 0..<w {
                 let nx = ((Float(x) + 0.5) / Float(w)) * 2.0 - 1.0
                 let d = powf(powf(fabsf(nx), pNorm) + py, 1.0 / pNorm)

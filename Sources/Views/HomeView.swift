@@ -430,13 +430,13 @@ struct HomeView: View {
                             )
                             .scaledToFill()
                             .frame(width: screenWidth + 60, height: bleedHeight + 60, alignment: .top)
-                            .blur(radius: 28)
+                            .blur(radius: 26, opaque: true)
                             .clipped()
 
                             LinearGradient(
                                 stops: [
-                                    .init(color: Color.black.opacity(0.32), location: 0.0),
-                                    .init(color: Color.black.opacity(0.18), location: 0.65),
+                                    .init(color: Color.black.opacity(0.24), location: 0.0),
+                                    .init(color: Color.black.opacity(0.10), location: 0.65),
                                     .init(color: Color(red: 0.03, green: 0.035, blue: 0.05), location: 1.0)
                                 ],
                                 startPoint: .top,
@@ -445,7 +445,7 @@ struct HomeView: View {
                         }
                         .frame(width: screenWidth, height: bleedHeight)
                         .clipped()
-                        .opacity(min(1.0, Double(pullDownOffset) / 14.0))
+                        .opacity(min(1.0, Double(pullDownOffset) / 4.0))
                         .allowsHitTesting(false)
                     }
                 }
@@ -865,12 +865,51 @@ struct HomeView: View {
                 ForEach(Array(heroes.enumerated()), id: \.element.id) { idx, entry in
                     let movie = entry.representative
                     ZStack(alignment: .bottom) {
-                        KinoCachedImage(
-                            urlString: movie.displayPosterUrl,
-                            fallbackUrlString: movie.displayBackdropUrl
-                        )
+                        ZStack(alignment: .top) {
+                            KinoCachedImage(
+                                urlString: movie.displayPosterUrl,
+                                fallbackUrlString: movie.displayBackdropUrl
+                            )
+                            .frame(width: screenWidth, height: baseHeight + extraPull, alignment: .top)
+                            .clipped()
+                            .mask(
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: .clear, location: 0.0),
+                                        .init(color: .white.opacity(0.35), location: 0.05),
+                                        .init(color: .white, location: 0.16),
+                                        .init(color: .white, location: 1.0)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+
+                            // Gradual top-edge blur bleed (TOP BORDER ONLY — full-width, zero left/right fade!)
+                            KinoCachedImage(
+                                urlString: movie.displayPosterUrl,
+                                fallbackUrlString: movie.displayBackdropUrl
+                            )
+                            .frame(width: screenWidth + 40, height: 180, alignment: .top)
+                            .blur(radius: 26, opaque: true)
+                            .frame(width: screenWidth, height: 120, alignment: .top)
+                            .clipped()
+                            .mask(
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: .clear, location: 0.0),
+                                        .init(color: .white.opacity(0.85), location: 0.14),
+                                        .init(color: .white, location: 0.34),
+                                        .init(color: .white.opacity(0.45), location: 0.68),
+                                        .init(color: .clear, location: 1.0)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                            .allowsHitTesting(false)
+                        }
                         .frame(width: screenWidth, height: baseHeight + extraPull, alignment: .top)
-                        .clipped()
 
                         LinearGradient(
                             stops: [
