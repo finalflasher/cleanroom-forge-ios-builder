@@ -219,7 +219,7 @@ enum KinoSoftBleedMaskFactory {
         let clamped = ciInput.clampedToExtent()
         guard let blurFilter = CIFilter(name: "CIGaussianBlur") else { return nil }
         blurFilter.setValue(clamped, forKey: kCIInputImageKey)
-        blurFilter.setValue(9.5, forKey: kCIInputRadiusKey)
+        blurFilter.setValue(8.5, forKey: kCIInputRadiusKey)
         guard let blurredCI = blurFilter.outputImage?.cropped(to: ciInput.extent),
               let blurredCG = ciContext.createCGImage(blurredCI, from: ciInput.extent) else {
             return nil
@@ -754,12 +754,70 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
     }
 }
 
+/// Progressive top status-bar / Dynamic Island blur that keeps the top edge (`y = 0`) softly blurred
+/// down to just below Dynamic Island (`~68pt`, tapering smoothly to 0% crisp) so the outward top bleed-out
+/// continues seamlessly from already-blurred pixels with ZERO sharp-to-blur horizontal line on swipe-down.
+private struct KinoTopProgressiveBlurBar: UIViewRepresentable {
+    final class ProgressiveBlurContainer: UIView {
+        private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+        private let maskGradient = CAGradientLayer()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .clear
+            isUserInteractionEnabled = false
+            blurView.isUserInteractionEnabled = false
+            blurView.frame = bounds
+            blurView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            addSubview(blurView)
+
+            maskGradient.colors = [
+                UIColor.white.withAlphaComponent(1.0).cgColor,
+                UIColor.white.withAlphaComponent(0.90).cgColor,
+                UIColor.white.withAlphaComponent(0.42).cgColor,
+                UIColor.white.withAlphaComponent(0.0).cgColor
+            ]
+            maskGradient.locations = [0.0, 0.36, 0.72, 1.0]
+            maskGradient.startPoint = CGPoint(x: 0.5, y: 0.0)
+            maskGradient.endPoint = CGPoint(x: 0.5, y: 1.0)
+            layer.mask = maskGradient
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            blurView.frame = bounds
+            maskGradient.frame = bounds
+            CATransaction.commit()
+        }
+    }
+
+    func makeUIView(context: Context) -> ProgressiveBlurContainer {
+        ProgressiveBlurContainer()
+    }
+
+    func updateUIView(_ uiView: ProgressiveBlurContainer, context: Context) {}
+}
+
 struct KinoBlurBleedDismissModifier: ViewModifier {
     var showGrabber: Bool = false
     @Environment(\.dismiss) private var dismiss
 
     func body(content: Content) -> some View {
         content
+            .overlay(alignment: .top) {
+                GeometryReader { geo in
+                    let barHeight = max(62, geo.safeAreaInsets.top + 12)
+                    KinoTopProgressiveBlurBar()
+                        .frame(width: geo.size.width, height: barHeight)
+                        .ignoresSafeArea(edges: .top)
+                }
+                .frame(height: 1)
+                .allowsHitTesting(false)
+            }
             .background(
                 KinoNativeModalPanDismissBridge {
                     var tx = Transaction()
