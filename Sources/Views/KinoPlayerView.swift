@@ -261,6 +261,7 @@ struct KinoPlayerView: View {
     @State private var dragDownOffset: CGFloat = 0
     @State private var minimizeStartDy: CGFloat = 0
     @State private var castDragStartDy: CGFloat? = nil
+    @State private var isDismissingOut: Bool = false
     @State private var longPressTask: Task<Void, Never>?
 
     // Kino Gesture HUDs (Brightness / Volume / Horizontal Scrub / Swipe-Down Minimize)
@@ -292,16 +293,11 @@ struct KinoPlayerView: View {
     var body: some View {
         let dragProgress = min(max(dragDownOffset / 260.0, 0), 1)
         let controlsDragOpacity = max(0.0, 1.0 - Double(dragProgress) * 2.8)
-        let windowBleedOpacity = max(0.0, 1.0 - Double(dragProgress) * 0.65)
-        let bleedCornerRadius = 48.0 * min(1.0, dragProgress * 2.5)
+        let windowBleedOpacity = isDismissingOut ? 0.0 : max(0.35, 1.0 - Double(dragProgress) * 0.60)
 
         return ZStack {
-            // Hardware-interpolated UIViewPropertyAnimator blur backdrop (zero .ultraThinMaterial opacity pops)
-            KinoInteractiveBlurBackdrop(intensity: max(0.0, 1.0 - dragProgress))
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-
-            Color.black.opacity(0.42 * Double(max(0.0, 1.0 - dragProgress)))
+            // Static frosted blur during drag (zero GPU kernel churn); smoothly unblurs ONLY on release
+            KinoStaticBlurBackdrop(isVisible: !isDismissingOut)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
 
@@ -624,7 +620,6 @@ struct KinoPlayerView: View {
                         }
                     }
                     .frame(width: fullWidth, height: fullHeight)
-                    .clipShape(RoundedRectangle(cornerRadius: bleedCornerRadius, style: .continuous))
                     .mask {
                         SoftBleedEdgeMask(progress: dragProgress)
                     }
@@ -780,13 +775,20 @@ struct KinoPlayerView: View {
         } else if gestureAxis == .minimizeDown {
             if dragDownOffset > 72 || value.predictedEndTranslation.height > 140 {
                 impactHaptic.impactOccurred()
-                let offscreenY = UIScreen.main.bounds.height + 60
+                let dropY = max(UIScreen.main.bounds.height * 0.42, dragDownOffset + 140)
                 KinoPlayerWindowManager.shared.skipNextHideAnimation = true
-                withAnimation(.easeIn(duration: 0.16)) {
-                    dragDownOffset = offscreenY
+                withAnimation(.easeOut(duration: 0.26)) {
+                    isDismissingOut = true
+                    dragDownOffset = dropY
                 }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.13) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) {
                     playback.minimizeToMiniPlayer()
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        isDismissingOut = false
+                        dragDownOffset = 0
+                    }
                 }
             } else {
                 withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
@@ -1431,11 +1433,10 @@ struct KinoPlayerView: View {
                 }
                 .ignoresSafeArea()
             }
-            .clipShape(RoundedRectangle(cornerRadius: 48.0 * min(1.0, min(max(dragDownOffset / 260.0, 0), 1) * 2.5), style: .continuous))
             .mask {
                 SoftBleedEdgeMask(progress: min(max(dragDownOffset / 260.0, 0), 1))
             }
-            .opacity(max(0.0, 1.0 - Double(min(dragDownOffset / 260.0, 1.0)) * 0.65))
+            .opacity(isDismissingOut ? 0.0 : max(0.35, 1.0 - Double(min(dragDownOffset / 260.0, 1.0)) * 0.60))
             .scaleEffect(max(0.88, 1.0 - (dragDownOffset / 1300.0)))
             .offset(y: dragDownOffset)
             .ignoresSafeArea()
@@ -1462,13 +1463,20 @@ struct KinoPlayerView: View {
                         guard !showCastMoreMenu, dragDownOffset > 0 else { return }
                         if dragDownOffset > 72 || value.predictedEndTranslation.height > 140 {
                             impactHaptic.impactOccurred()
-                            let offscreenY = UIScreen.main.bounds.height + 60
+                            let dropY = max(UIScreen.main.bounds.height * 0.42, dragDownOffset + 140)
                             KinoPlayerWindowManager.shared.skipNextHideAnimation = true
-                            withAnimation(.easeIn(duration: 0.16)) {
-                                dragDownOffset = offscreenY
+                            withAnimation(.easeOut(duration: 0.26)) {
+                                isDismissingOut = true
+                                dragDownOffset = dropY
                             }
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.13) {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) {
                                 playback.minimizeToMiniPlayer()
+                                var tx = Transaction()
+                                tx.disablesAnimations = true
+                                withTransaction(tx) {
+                                    isDismissingOut = false
+                                    dragDownOffset = 0
+                                }
                             }
                         } else {
                             withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {

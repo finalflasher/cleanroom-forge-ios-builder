@@ -98,159 +98,158 @@ extension View {
 
 // MARK: - Unified App-Wide Blur-Bleed Swipe-Down Dismiss (Native UIPanGestureRecognizer + 120fps Soft-Edge Bleed)
 
-/// Pure GPU multi-stop cosine-feathered 2-axis alpha mask — zero dynamic Gaussian blur,
-/// locked 120fps, and zero visible hard edges at any swipe progress > 0.
+/// Pre-rendered single-texture 128x256 cosine-feathered alpha mask (cached once).
+/// Zero per-frame mask recomputation, zero hard edges on all 4 sides & corners, locked 120fps.
+enum KinoSoftBleedMaskFactory {
+    static let sharedUIImage: UIImage = {
+        let w = 128
+        let h = 256
+        var pixels = [UInt8](repeating: 0, count: w * h * 4)
+        let marginX: Float = 0.17
+        let marginY: Float = 0.14
+
+        @inline(__always)
+        func smoothFeather(_ u: Float, margin: Float) -> Float {
+            let d = min(u, 1.0 - u)
+            if d >= margin { return 1.0 }
+            let t = max(0.0, min(1.0, d / margin))
+            // Quintic smootherstep for ultra-soft zero-edge dissolve
+            return t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+        }
+
+        for y in 0..<h {
+            let vy = (Float(y) + 0.5) / Float(h)
+            let ay = smoothFeather(vy, margin: marginY)
+            for x in 0..<w {
+                let vx = (Float(x) + 0.5) / Float(w)
+                let ax = smoothFeather(vx, margin: marginX)
+                let a = UInt8(max(0, min(255, Int((ax * ay * 255.0).rounded()))))
+                let off = (y * w + x) * 4
+                pixels[off] = 255
+                pixels[off + 1] = 255
+                pixels[off + 2] = 255
+                pixels[off + 3] = a
+            }
+        }
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
+        if let provider = CGDataProvider(data: Data(pixels) as CFData),
+           let cg = CGImage(
+               width: w,
+               height: h,
+               bitsPerComponent: 8,
+               bitsPerPixel: 32,
+               bytesPerRow: w * 4,
+               space: colorSpace,
+               bitmapInfo: bitmapInfo,
+               provider: provider,
+               decode: nil,
+               shouldInterpolate: true,
+               intent: .defaultIntent
+           ) {
+            return UIImage(cgImage: cg)
+        }
+        return UIImage()
+    }()
+
+    static var sharedCGImage: CGImage? {
+        sharedUIImage.cgImage
+    }
+}
+
+/// Single-texture GPU soft-bleed mask for SwiftUI views (e.g. KinoPlayerView).
+/// At progress == 0 the solid center expands past screen bounds (100% opaque, zero pop);
+/// as progress grows, the cosine feather glides smoothly inward with zero hard edges.
 struct SoftBleedEdgeMask: View {
     var progress: CGFloat
 
     var body: some View {
         let clamped = min(max(progress, 0), 1)
-        // Smoothstep ramp so outer edge dissolves over a wide feather immediately as drag starts
-        let ramp = min(1.0, clamped / 0.14)
-        let smooth = ramp * ramp * (3.0 - 2.0 * ramp)
-        let outerAlpha = Double(max(0.0, 1.0 - smooth))
-        let mid1Alpha = outerAlpha + (1.0 - outerAlpha) * 0.16
-        let mid2Alpha = outerAlpha + (1.0 - outerAlpha) * 0.50
-        let mid3Alpha = outerAlpha + (1.0 - outerAlpha) * 0.84
+        let t = min(1.0, clamped / 0.28)
+        let scale = 1.0 + 0.54 * (1.0 - t)
 
-        // Wide feather bands (starts at 14% vertical / 10% horizontal) so no razor line ever appears
-        let edgeFrac = 0.14 + clamped * 0.24
-        let sideFrac = 0.10 + clamped * 0.18
-
-        LinearGradient(
-            stops: [
-                .init(color: Color.white.opacity(outerAlpha), location: 0.0),
-                .init(color: Color.white.opacity(mid1Alpha), location: edgeFrac * 0.28),
-                .init(color: Color.white.opacity(mid2Alpha), location: edgeFrac * 0.58),
-                .init(color: Color.white.opacity(mid3Alpha), location: edgeFrac * 0.84),
-                .init(color: Color.white, location: edgeFrac),
-                .init(color: Color.white, location: 1.0 - edgeFrac),
-                .init(color: Color.white.opacity(mid3Alpha), location: 1.0 - edgeFrac * 0.84),
-                .init(color: Color.white.opacity(mid2Alpha), location: 1.0 - edgeFrac * 0.58),
-                .init(color: Color.white.opacity(mid1Alpha), location: 1.0 - edgeFrac * 0.28),
-                .init(color: Color.white.opacity(outerAlpha), location: 1.0)
-            ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-        .mask {
-            LinearGradient(
-                stops: [
-                    .init(color: Color.white.opacity(outerAlpha), location: 0.0),
-                    .init(color: Color.white.opacity(mid1Alpha), location: sideFrac * 0.28),
-                    .init(color: Color.white.opacity(mid2Alpha), location: sideFrac * 0.58),
-                    .init(color: Color.white.opacity(mid3Alpha), location: sideFrac * 0.84),
-                    .init(color: Color.white, location: sideFrac),
-                    .init(color: Color.white, location: 1.0 - sideFrac),
-                    .init(color: Color.white.opacity(mid3Alpha), location: 1.0 - sideFrac * 0.84),
-                    .init(color: Color.white.opacity(mid2Alpha), location: 1.0 - sideFrac * 0.58),
-                    .init(color: Color.white.opacity(mid1Alpha), location: 1.0 - sideFrac * 0.28),
-                    .init(color: Color.white.opacity(outerAlpha), location: 1.0)
-                ],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
-        }
-        .ignoresSafeArea()
+        Image(uiImage: KinoSoftBleedMaskFactory.sharedUIImage)
+            .resizable()
+            .scaleEffect(scale)
+            .ignoresSafeArea()
     }
 }
 
-/// Hardware-accelerated UIViewPropertyAnimator-driven UIVisualEffectView backdrop.
-/// Smoothly scrubs real GPU blur radius from 0.0 (crystal clear) to 1.0 (full dark frosted blur)
-/// at locked 120fps with zero .ultraThinMaterial opacity threshold pops or flickers.
-struct KinoInteractiveBlurBackdrop: UIViewRepresentable {
-    var intensity: CGFloat
+/// Static frosted dark blur backdrop that stays 100% constant during drag (zero GPU kernel churn)
+/// and smoothly fades/unblurs ONLY when dismissed on release.
+struct KinoStaticBlurBackdrop: UIViewRepresentable {
+    var isVisible: Bool
 
-    final class BlurContainerView: UIView {
-        private let effectView = UIVisualEffectView(effect: nil)
-        private var animator: UIViewPropertyAnimator?
-        private var currentIntensity: CGFloat = 0
+    final class BackdropView: UIView {
+        private let blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+        private let dimView = UIView()
 
         override init(frame: CGRect) {
             super.init(frame: frame)
             backgroundColor = .clear
             isUserInteractionEnabled = false
-            effectView.isUserInteractionEnabled = false
-            effectView.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(effectView)
+            blurView.isUserInteractionEnabled = false
+            blurView.translatesAutoresizingMaskIntoConstraints = false
+            dimView.isUserInteractionEnabled = false
+            dimView.backgroundColor = UIColor.black.withAlphaComponent(0.32)
+            dimView.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(blurView)
+            addSubview(dimView)
             NSLayoutConstraint.activate([
-                effectView.leadingAnchor.constraint(equalTo: leadingAnchor),
-                effectView.trailingAnchor.constraint(equalTo: trailingAnchor),
-                effectView.topAnchor.constraint(equalTo: topAnchor),
-                effectView.bottomAnchor.constraint(equalTo: bottomAnchor)
+                blurView.leadingAnchor.constraint(equalTo: leadingAnchor),
+                blurView.trailingAnchor.constraint(equalTo: trailingAnchor),
+                blurView.topAnchor.constraint(equalTo: topAnchor),
+                blurView.bottomAnchor.constraint(equalTo: bottomAnchor),
+                dimView.leadingAnchor.constraint(equalTo: leadingAnchor),
+                dimView.trailingAnchor.constraint(equalTo: trailingAnchor),
+                dimView.topAnchor.constraint(equalTo: topAnchor),
+                dimView.bottomAnchor.constraint(equalTo: bottomAnchor)
             ])
         }
 
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-        private func setupAnimatorIfNeeded() {
-            if let anim = animator, anim.state != .stopped { return }
-            effectView.effect = nil
-            let anim = UIViewPropertyAnimator(duration: 1.0, curve: .linear) { [weak self] in
-                self?.effectView.effect = UIBlurEffect(style: .systemUltraThinMaterialDark)
-            }
-            anim.pausesOnCompletion = true
-            anim.fractionComplete = 0
-            animator = anim
-        }
-
-        func setIntensity(_ value: CGFloat) {
-            let clamped = min(max(value, 0), 1)
-            currentIntensity = clamped
-            guard window != nil else { return }
-            setupAnimatorIfNeeded()
-            // Keep fraction strictly < 1.0 so UIKit never completes/stops the interactive blur
-            animator?.fractionComplete = clamped * 0.995
-        }
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            if window != nil {
-                setupAnimatorIfNeeded()
-                animator?.fractionComplete = currentIntensity * 0.995
+        func setVisible(_ visible: Bool, animated: Bool) {
+            let target: CGFloat = visible ? 1.0 : 0.0
+            guard abs(alpha - target) > 0.001 else { return }
+            if animated {
+                UIView.animate(withDuration: 0.26, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+                    self.alpha = target
+                }
             } else {
-                teardown()
+                alpha = target
             }
-        }
-
-        func teardown() {
-            animator?.stopAnimation(true)
-            animator = nil
-            effectView.effect = nil
-        }
-
-        deinit {
-            teardown()
         }
     }
 
-    func makeUIView(context: Context) -> BlurContainerView {
-        let v = BlurContainerView()
-        v.setIntensity(intensity)
+    func makeUIView(context: Context) -> BackdropView {
+        let v = BackdropView()
+        v.setVisible(isVisible, animated: false)
         return v
     }
 
-    func updateUIView(_ uiView: BlurContainerView, context: Context) {
-        uiView.setIntensity(intensity)
-    }
-
-    static func dismantleUIView(_ uiView: BlurContainerView, coordinator: ()) {
-        uiView.teardown()
+    func updateUIView(_ uiView: BackdropView, context: Context) {
+        uiView.setVisible(isVisible, animated: true)
     }
 }
 
-/// Native UIKit UIPanGestureRecognizer bridge attached to the modal's owning UIViewController.view.
-/// Cleanly takes exclusive precedence over vertical UIScrollView ONLY when scrolled to the top
-/// and swiping downward — eliminating 100% of rubber-band black gaps, jitter, and snaps.
-private struct KinoSwipeDownPanBridge: UIViewRepresentable {
-    var onChanged: (CGFloat) -> Void
-    var onEnded: (CGFloat, CGFloat) -> Void
+/// 100% Native UIKit CALayer swipe-down dismiss bridge for full-screen modals.
+/// - Drives transform, alpha, and cached single-texture soft-bleed CALayer mask directly on
+///   the modal's UIHostingController.view with ZERO SwiftUI @State re-renders during drag (locked 120fps).
+/// - Keeps a static frosted dark blur behind the modal during drag, and smoothly unblurs ONLY
+///   after the user releases to dismiss.
+private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
+    var onDismiss: () -> Void
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var onChanged: (CGFloat) -> Void
-        var onEnded: (CGFloat, CGFloat) -> Void
-        weak var attachedView: UIView?
+        var onDismiss: () -> Void
+        weak var hostView: UIView?
+        private var backdropContainer: UIView?
+        private var maskLayer: CALayer?
         private var startTranslationY: CGFloat = 0
+        private var isDismissing = false
+        private let impactHaptic = UIImpactFeedbackGenerator(style: .light)
 
         lazy var panGesture: UIPanGestureRecognizer = {
             let g = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
@@ -260,21 +259,64 @@ private struct KinoSwipeDownPanBridge: UIViewRepresentable {
             return g
         }()
 
-        init(onChanged: @escaping (CGFloat) -> Void, onEnded: @escaping (CGFloat, CGFloat) -> Void) {
-            self.onChanged = onChanged
-            self.onEnded = onEnded
+        init(onDismiss: @escaping () -> Void) {
+            self.onDismiss = onDismiss
         }
 
         func attach(to target: UIView) {
-            guard attachedView !== target else { return }
-            attachedView?.removeGestureRecognizer(panGesture)
+            guard hostView !== target else {
+                ensureBackdrop(behind: target)
+                return
+            }
+            detach()
+            target.backgroundColor = .clear
+            target.isOpaque = false
             target.addGestureRecognizer(panGesture)
-            attachedView = target
+            hostView = target
+            ensureBackdrop(behind: target)
+        }
+
+        private func ensureBackdrop(behind target: UIView) {
+            guard let parent = target.superview else { return }
+            if let existing = backdropContainer {
+                if existing.superview !== parent {
+                    parent.insertSubview(existing, belowSubview: target)
+                    existing.frame = parent.bounds
+                    existing.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                }
+                return
+            }
+            let container = UIView(frame: parent.bounds)
+            container.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            container.backgroundColor = .clear
+            container.alpha = 0.0
+            container.isUserInteractionEnabled = false
+
+            let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+            blur.frame = container.bounds
+            blur.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            blur.isUserInteractionEnabled = false
+            container.addSubview(blur)
+
+            let dim = UIView(frame: container.bounds)
+            dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            dim.backgroundColor = UIColor.black.withAlphaComponent(0.32)
+            dim.isUserInteractionEnabled = false
+            container.addSubview(dim)
+
+            parent.insertSubview(container, belowSubview: target)
+            backdropContainer = container
         }
 
         func detach() {
-            attachedView?.removeGestureRecognizer(panGesture)
-            attachedView = nil
+            hostView?.removeGestureRecognizer(panGesture)
+            hostView?.layer.mask = nil
+            hostView?.transform = .identity
+            hostView?.alpha = 1.0
+            hostView = nil
+            backdropContainer?.removeFromSuperview()
+            backdropContainer = nil
+            maskLayer = nil
         }
 
         private func isHorizontalScrollView(_ sv: UIScrollView) -> Bool {
@@ -293,14 +335,35 @@ private struct KinoSwipeDownPanBridge: UIViewRepresentable {
             return nil
         }
 
+        private func maskFrame(for bounds: CGRect, progress: CGFloat) -> CGRect {
+            let t = min(1.0, max(0.0, progress / 0.28))
+            let insetFactor = -0.26 * (1.0 - t)
+            return bounds.insetBy(dx: bounds.width * insetFactor, dy: bounds.height * insetFactor)
+        }
+
+        private func ensureMaskLayer(on target: UIView) -> CALayer {
+            if let existing = maskLayer {
+                if target.layer.mask !== existing {
+                    target.layer.mask = existing
+                }
+                return existing
+            }
+            let layer = CALayer()
+            layer.contents = KinoSoftBleedMaskFactory.sharedCGImage
+            layer.contentsGravity = .resize
+            layer.frame = maskFrame(for: target.bounds, progress: 0)
+            target.layer.mask = layer
+            maskLayer = layer
+            return layer
+        }
+
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            guard let pan = gestureRecognizer as? UIPanGestureRecognizer,
-                  let host = attachedView else { return false }
+            guard !isDismissing,
+                  let pan = gestureRecognizer as? UIPanGestureRecognizer,
+                  let host = hostView else { return false }
             let vel = pan.velocity(in: host)
-            // Must be a clear downward vertical swipe
             guard vel.y > 12, abs(vel.y) > abs(vel.x) * 1.15 else { return false }
 
-            // Check any vertical UIScrollView containing the touch
             let loc = pan.location(in: host)
             var hit = host.hitTest(loc, with: nil)
             while let cur = hit, cur !== host {
@@ -328,7 +391,6 @@ private struct KinoSwipeDownPanBridge: UIViewRepresentable {
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-            // Require vertical UIScrollView pan to wait for us so it never starts rubber-banding when at top
             if let sv = otherGestureRecognizer.view as? UIScrollView {
                 return !isHorizontalScrollView(sv)
             }
@@ -336,11 +398,14 @@ private struct KinoSwipeDownPanBridge: UIViewRepresentable {
         }
 
         @objc private func handlePan(_ pan: UIPanGestureRecognizer) {
-            guard let host = attachedView else { return }
-            let rawY = pan.translation(in: host).y
-            let vy = pan.velocity(in: host).y
+            guard !isDismissing, let host = hostView else { return }
+            let coordSpace = host.superview ?? host
+            let rawY = pan.translation(in: coordSpace).y
+            let vy = pan.velocity(in: coordSpace).y
+
             switch pan.state {
             case .began:
+                ensureBackdrop(behind: host)
                 startTranslationY = rawY
                 if let primarySV = findPrimaryVerticalScrollView(in: host) {
                     let topEdge = -primarySV.adjustedContentInset.top
@@ -348,14 +413,68 @@ private struct KinoSwipeDownPanBridge: UIViewRepresentable {
                         primarySV.setContentOffset(CGPoint(x: primarySV.contentOffset.x, y: topEdge), animated: false)
                     }
                 }
-                onChanged(0)
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                let ml = ensureMaskLayer(on: host)
+                ml.frame = maskFrame(for: host.bounds, progress: 0)
+                backdropContainer?.alpha = 1.0
+                CATransaction.commit()
+
             case .changed:
                 let ty = max(0, rawY - startTranslationY)
-                onChanged(ty)
+                let progress = min(max(ty / 260.0, 0), 1)
+                let scale = max(0.88, 1.0 - (ty / 1350.0))
+                let contentAlpha = max(0.35, 1.0 - progress * 0.60)
+
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                host.transform = CGAffineTransform(translationX: 0, y: ty).scaledBy(x: scale, y: scale)
+                host.alpha = contentAlpha
+                let ml = ensureMaskLayer(on: host)
+                ml.frame = maskFrame(for: host.bounds, progress: progress)
+                // Backdrop stays 100% statically blurred during drag — zero GPU blur kernel stutter
+                CATransaction.commit()
+
             case .ended, .cancelled, .failed:
                 let ty = max(0, rawY - startTranslationY)
                 startTranslationY = 0
-                onEnded(ty, vy)
+                if pan.state == .ended && (ty > 78 || (ty > 28 && vy > 520)) {
+                    isDismissing = true
+                    impactHaptic.impactOccurred()
+                    let dropY = max(host.bounds.height * 0.42, ty + 140)
+                    UIView.animate(
+                        withDuration: 0.28,
+                        delay: 0,
+                        options: [.curveEaseOut, .beginFromCurrentState]
+                    ) {
+                        host.transform = CGAffineTransform(translationX: 0, y: dropY).scaledBy(x: 0.84, y: 0.84)
+                        host.alpha = 0.0
+                        // Smoothly unblur into the crisp previous page ONLY on release
+                        self.backdropContainer?.alpha = 0.0
+                    } completion: { _ in
+                        self.backdropContainer?.removeFromSuperview()
+                        self.backdropContainer = nil
+                        self.onDismiss()
+                    }
+                } else {
+                    UIView.animate(
+                        withDuration: 0.30,
+                        delay: 0,
+                        usingSpringWithDamping: 0.88,
+                        initialSpringVelocity: 0.3,
+                        options: [.beginFromCurrentState]
+                    ) {
+                        host.transform = .identity
+                        host.alpha = 1.0
+                        self.maskLayer?.frame = self.maskFrame(for: host.bounds, progress: 0)
+                    } completion: { finished in
+                        if finished && !self.isDismissing {
+                            host.layer.mask = nil
+                            self.backdropContainer?.alpha = 0.0
+                        }
+                    }
+                }
+
             default:
                 break
             }
@@ -396,7 +515,7 @@ private struct KinoSwipeDownPanBridge: UIViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onChanged: onChanged, onEnded: onEnded)
+        Coordinator(onDismiss: onDismiss)
     }
 
     func makeUIView(context: Context) -> InstallerView {
@@ -410,8 +529,7 @@ private struct KinoSwipeDownPanBridge: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: InstallerView, context: Context) {
-        context.coordinator.onChanged = onChanged
-        context.coordinator.onEnded = onEnded
+        context.coordinator.onDismiss = onDismiss
     }
 
     static func dismantleUIView(_ uiView: InstallerView, coordinator: Coordinator) {
@@ -422,67 +540,21 @@ private struct KinoSwipeDownPanBridge: UIViewRepresentable {
 struct KinoBlurBleedDismissModifier: ViewModifier {
     var showGrabber: Bool = false
     @Environment(\.dismiss) private var dismiss
-    @State private var dragOffset: CGFloat = 0
-    private let impactHaptic = UIImpactFeedbackGenerator(style: .light)
 
     func body(content: Content) -> some View {
-        let progress = min(max(dragOffset / 260.0, 0), 1)
-        let bleedOpacity = max(0.0, 1.0 - Double(progress) * 0.65)
-        let cornerRadius = 48.0 * min(1.0, progress * 2.5)
-
-        ZStack {
-            // Smooth hardware-interpolated blur backdrop that unblurs cleanly into the previous page
-            KinoInteractiveBlurBackdrop(intensity: max(0.0, 1.0 - progress))
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-
-            Color.black.opacity(0.42 * Double(max(0.0, 1.0 - progress)))
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-
-            content
-                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                .mask {
-                    SoftBleedEdgeMask(progress: progress)
-                }
-                .opacity(bleedOpacity)
-                .scaleEffect(max(0.88, 1.0 - (dragOffset / 1300.0)))
-                .offset(y: dragOffset)
-        }
-        .ignoresSafeArea()
-        .background(
-            KinoSwipeDownPanBridge(
-                onChanged: { dy in
+        content
+            .ignoresSafeArea()
+            .background(
+                KinoNativeModalPanDismissBridge {
                     var tx = Transaction()
                     tx.disablesAnimations = true
                     withTransaction(tx) {
-                        dragOffset = dy
-                    }
-                },
-                onEnded: { dy, vy in
-                    if dy > 78 || (dy > 28 && vy > 520) {
-                        impactHaptic.impactOccurred()
-                        let offscreenY = UIScreen.main.bounds.height + 60
-                        withAnimation(.easeIn(duration: 0.16)) {
-                            dragOffset = offscreenY
-                        }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
-                            var tx = Transaction()
-                            tx.disablesAnimations = true
-                            withTransaction(tx) {
-                                dismiss()
-                            }
-                        }
-                    } else {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
-                            dragOffset = 0
-                        }
+                        dismiss()
                     }
                 }
+                .allowsHitTesting(false)
             )
-            .allowsHitTesting(false)
-        )
-        .presentationBackground(.clear)
+            .presentationBackground(.clear)
     }
 }
 

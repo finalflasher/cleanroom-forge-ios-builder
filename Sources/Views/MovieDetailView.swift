@@ -116,9 +116,11 @@ struct MovieDetailView: View {
         let currentTitleKey = currentMovie.title.lowercased()
         var seenTitles = Set<String>([currentTitleKey])
 
+        let allowArchives = settings.showArchivesTab || currentMovie.albumId == KinoSettings.albumId4KVault
         let scored: [(MovieItem, Int)] = repo.allVisibleMovies.compactMap { candidate in
             guard candidate.mediaKey != currentMovie.mediaKey else { return nil }
             guard candidate.seasonNum == 0 else { return nil }
+            if !allowArchives && candidate.albumId == KinoSettings.albumId4KVault { return nil }
             let tKey = candidate.title.lowercased()
             guard !seenTitles.contains(tKey) else { return nil }
 

@@ -246,17 +246,21 @@ struct HomeView: View {
         case .series:
             return repo.groupedMainCatalog.filter { $0.isSeries }
         case .bollywood:
-            return repo.groupedAllCatalog.filter { $0.category.localizedCaseInsensitiveContains("bollywood") }
+            let base = settings.showArchivesTab ? repo.groupedAllCatalog : repo.groupedMainCatalog
+            return base.filter { $0.category.localizedCaseInsensitiveContains("bollywood") }
         case .hollywood:
-            return repo.groupedAllCatalog.filter { $0.category.localizedCaseInsensitiveContains("hollywood") }
+            let base = settings.showArchivesTab ? repo.groupedAllCatalog : repo.groupedMainCatalog
+            return base.filter { $0.category.localizedCaseInsensitiveContains("hollywood") }
         case .anime:
-            return repo.groupedAllCatalog.filter {
+            let base = settings.showArchivesTab ? repo.groupedAllCatalog : repo.groupedMainCatalog
+            return base.filter {
                 $0.category.localizedCaseInsensitiveContains("anime") ||
                 $0.representative.meta.genres.localizedCaseInsensitiveContains("anime") ||
                 $0.representative.meta.genres.localizedCaseInsensitiveContains("animation")
             }
         case .south:
-            return repo.groupedAllCatalog.filter { $0.category.localizedCaseInsensitiveContains("south") }
+            let base = settings.showArchivesTab ? repo.groupedAllCatalog : repo.groupedMainCatalog
+            return base.filter { $0.category.localizedCaseInsensitiveContains("south") }
         }
     }
 

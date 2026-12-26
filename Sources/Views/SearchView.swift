@@ -12,7 +12,8 @@ struct SearchView: View {
     private var results: [CatalogEntry] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return [] }
-        return repo.groupedAllCatalog.filter { entry in
+        let catalog = KinoSettings.shared.includeArchivesInSearch ? repo.groupedAllCatalog : repo.groupedMainCatalog
+        return catalog.filter { entry in
             let m = entry.representative
             return entry.displayTitle.localizedCaseInsensitiveContains(q) ||
                 (m.rawFilename?.localizedCaseInsensitiveContains(q) ?? false) ||
