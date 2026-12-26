@@ -46,7 +46,11 @@ final class CastManager: ObservableObject {
     private var pendingAirPlayVolumeAfterScan: Float? = nil
 
     private init() {
-        refreshAirPlayAndExternalStatus()
+        // Defer initial AirPlay/route check off init() to prevent CastManager.shared <-> PlaybackEngine.shared
+        // dispatch_once singleton deadlock crash when already connected to AirPlay at app launch.
+        Task { @MainActor [weak self] in
+            self?.refreshAirPlayAndExternalStatus()
+        }
         NotificationCenter.default.addObserver(
             forName: AVAudioSession.routeChangeNotification,
             object: nil,
@@ -106,7 +110,10 @@ final class CastManager: ObservableObject {
         isExternalDisplayConnected = hasRealExternalScreen
 
         if wasAirPlay != isAirPlayActive {
-            PlaybackEngine.shared.handleAirPlayRouteChanged(isAirPlayActive: isAirPlayActive)
+            let activeNow = isAirPlayActive
+            Task { @MainActor in
+                PlaybackEngine.shared.handleAirPlayRouteChanged(isAirPlayActive: activeNow)
+            }
             if isAirPlayActive {
                 lastAirPlayVolumeStepLevel = AVAudioSession.sharedInstance().outputVolume
                 startChromecastBonjourDiscovery()

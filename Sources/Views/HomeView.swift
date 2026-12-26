@@ -407,12 +407,50 @@ struct HomeView: View {
                       !showSettingsSheet,
                       !showArchivesSheet,
                       !playback.isPresented,
-                      !hideFloatingHeader else { return }
+                      !hideFloatingHeader,
+                      pullDownOffset <= 2,
+                      !isPullRefreshing else { return }
                 withAnimation(.easeInOut(duration: 0.55)) {
                     heroIndex = (heroIndex + 1) % heroes.count
                 }
             }
-            .background(Color(red: 0.03, green: 0.035, blue: 0.05).ignoresSafeArea())
+            .background(
+                ZStack(alignment: .top) {
+                    Color(red: 0.03, green: 0.035, blue: 0.05)
+
+                    // Soft blurred bleed of the active hero thumbnail into the top pull-down area (zero black padding)
+                    if !searchActive, !repo.heroEntries.isEmpty, pullDownOffset > 0 {
+                        let safeIdx = min(max(heroIndex, 0), repo.heroEntries.count - 1)
+                        let activeHero = repo.heroEntries[safeIdx].representative
+                        let bleedHeight = topSafeInset + pullDownOffset + 140
+                        ZStack {
+                            KinoCachedImage(
+                                urlString: activeHero.displayPosterUrl,
+                                fallbackUrlString: activeHero.displayBackdropUrl
+                            )
+                            .scaledToFill()
+                            .frame(width: screenWidth + 60, height: bleedHeight + 60, alignment: .top)
+                            .blur(radius: 28)
+                            .clipped()
+
+                            LinearGradient(
+                                stops: [
+                                    .init(color: Color.black.opacity(0.32), location: 0.0),
+                                    .init(color: Color.black.opacity(0.18), location: 0.65),
+                                    .init(color: Color(red: 0.03, green: 0.035, blue: 0.05), location: 1.0)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        }
+                        .frame(width: screenWidth, height: bleedHeight)
+                        .clipped()
+                        .opacity(min(1.0, Double(pullDownOffset) / 14.0))
+                        .allowsHitTesting(false)
+                    }
+                }
+                .ignoresSafeArea()
+            )
             .ignoresSafeArea(edges: .top)
             .scrollDismissesKeyboard(.interactively)
             .refreshable {

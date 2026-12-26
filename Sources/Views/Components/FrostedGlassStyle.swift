@@ -106,7 +106,7 @@ enum KinoSoftBleedMaskFactory {
         let h = 256
         var pixels = [UInt8](repeating: 0, count: w * h * 4)
         let marginX: Float = 0.17
-        let marginY: Float = 0.14
+        let marginY: Float = 0.18
 
         @inline(__always)
         func smoothFeather(_ u: Float, margin: Float) -> Float {
@@ -166,7 +166,7 @@ struct SoftBleedEdgeMask: View {
 
     var body: some View {
         let clamped = min(max(progress, 0), 1)
-        let t = min(1.0, clamped / 0.28)
+        let t = min(1.0, clamped / 0.045)
         let scale = 1.0 + 0.54 * (1.0 - t)
 
         Image(uiImage: KinoSoftBleedMaskFactory.sharedUIImage)
@@ -336,7 +336,7 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
         }
 
         private func maskFrame(for bounds: CGRect, progress: CGFloat) -> CGRect {
-            let t = min(1.0, max(0.0, progress / 0.28))
+            let t = min(1.0, max(0.0, progress / 0.045))
             let insetFactor = -0.26 * (1.0 - t)
             return bounds.insetBy(dx: bounds.width * insetFactor, dy: bounds.height * insetFactor)
         }
@@ -543,7 +543,6 @@ struct KinoBlurBleedDismissModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .ignoresSafeArea()
             .background(
                 KinoNativeModalPanDismissBridge {
                     var tx = Transaction()
@@ -552,6 +551,7 @@ struct KinoBlurBleedDismissModifier: ViewModifier {
                         dismiss()
                     }
                 }
+                .ignoresSafeArea()
                 .allowsHitTesting(false)
             )
             .presentationBackground(.clear)

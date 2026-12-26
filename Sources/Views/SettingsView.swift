@@ -86,46 +86,6 @@ struct SettingsView: View {
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
 
-                            frostedDivider
-
-                            HStack(spacing: 12) {
-                                settingsIcon("waveform")
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Default Audio Delay")
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.white)
-                                    let sign = settings.defaultAudioDelayMs > 0 ? "+" : ""
-                                    Text("\(sign)\(settings.defaultAudioDelayMs) ms (Bluetooth / Soundbar sync)")
-                                        .font(.caption)
-                                        .foregroundStyle(settings.defaultAudioDelayMs == 0 ? .white.opacity(0.55) : .cyan)
-                                }
-                                Spacer()
-                                HStack(spacing: 6) {
-                                    Button {
-                                        settings.defaultAudioDelayMs = max(-500, settings.defaultAudioDelayMs - 50)
-                                    } label: {
-                                        Image(systemName: "minus")
-                                            .font(.caption.bold())
-                                            .foregroundStyle(.white)
-                                            .frame(width: 28, height: 28)
-                                            .background(Color.white.opacity(0.10), in: Circle())
-                                    }
-                                    .buttonStyle(.plain)
-
-                                    Button {
-                                        settings.defaultAudioDelayMs = min(1000, settings.defaultAudioDelayMs + 50)
-                                    } label: {
-                                        Image(systemName: "plus")
-                                            .font(.caption.bold())
-                                            .foregroundStyle(.white)
-                                            .frame(width: 28, height: 28)
-                                            .background(Color.white.opacity(0.10), in: Circle())
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
 
                             frostedDivider
 
