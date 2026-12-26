@@ -11,7 +11,6 @@ struct SettingsView: View {
     @State private var showPinSetupAlert = false
     @State private var showPinUnlockAlert = false
     @State private var pinInput = ""
-    @State private var pinError: String? = nil
 
     var body: some View {
         NavigationStack {
@@ -20,379 +19,76 @@ struct SettingsView: View {
 
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 20) {
-                        // Appearance & Panels
-                        settingsGroup("PANELS & DISPLAY") {
-                            HStack(spacing: 12) {
-                                settingsIcon("archivebox")
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Show Archives Panel")
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.white)
-                                    Text("Adds Archives shortcut to the top bar")
-                                        .font(.caption)
-                                        .foregroundStyle(.white.opacity(0.55))
-                                }
-                                Spacer()
-                                Toggle("", isOn: $settings.showArchivesTab)
-                                    .labelsHidden()
-                                    .tint(Color.white.opacity(0.42))
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-
-                            frostedDivider
-
-                            HStack(spacing: 12) {
-                                settingsIcon("magnifyingglass")
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Include Archives in Search")
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.white)
-                                    Text("Show archived titles in Home search results")
-                                        .font(.caption)
-                                        .foregroundStyle(.white.opacity(0.55))
-                                }
-                                Spacer()
-                                Toggle("", isOn: $settings.includeArchivesInSearch)
-                                    .labelsHidden()
-                                    .tint(Color.white.opacity(0.42))
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-
-                        }
-
-                        // Playback & Audio
-                        settingsGroup("PLAYBACK & AUDIO") {
-                            HStack(spacing: 12) {
-                                settingsIcon("sparkles.tv")
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Stream Quality")
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.white)
-                                    Text("Automatic quality & fast seek optimization")
-                                        .font(.caption2)
-                                        .foregroundStyle(.white.opacity(0.5))
-                                }
-                                Spacer()
-                                Picker("", selection: $settings.preferredQuality) {
-                                    ForEach(StreamQualityPreference.allCases) { q in
-                                        Text(q.displayName).tag(q)
-                                    }
-                                }
-                                .labelsHidden()
-                                .tint(.white.opacity(0.85))
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-
-
-                            frostedDivider
-
-                            HStack(spacing: 12) {
-                                settingsIcon("moon.stars")
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Night Mode (Dialogue Boost)")
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.white)
-                                    Text("Clarifies voices & softens loud explosions")
-                                        .font(.caption)
-                                        .foregroundStyle(.white.opacity(0.55))
-                                }
-                                Spacer()
-                                Toggle("", isOn: $settings.nightModeEnabled)
-                                    .labelsHidden()
-                                    .tint(Color.white.opacity(0.42))
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-
-                            frostedDivider
-
-                            HStack(spacing: 12) {
-                                settingsIcon("forward.end")
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Auto-Next Episode")
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.white)
-                                    Text("10s countdown before playing next episode")
-                                        .font(.caption)
-                                        .foregroundStyle(.white.opacity(0.55))
-                                }
-                                Spacer()
-                                Toggle("", isOn: $settings.autoNextEpisode)
-                                    .labelsHidden()
-                                    .tint(Color.white.opacity(0.42))
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-
-                            frostedDivider
-
-                            HStack(spacing: 12) {
-                                settingsIcon("lock.shield")
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Lock-Screen / Screen-Off Playback")
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.white)
-                                    Text("Keeps movies playing on TV & displays when locked")
-                                        .font(.caption)
-                                        .foregroundStyle(.white.opacity(0.55))
-                                }
-                                Spacer()
-                                Toggle("", isOn: $settings.lockScreenCastKeepAlive)
-                                    .labelsHidden()
-                                    .tint(Color.white.opacity(0.42))
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-
-                            frostedDivider
-
-                            HStack(spacing: 12) {
-                                settingsIcon("pip")
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Auto Picture-in-Picture")
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.white)
-                                    Text("Starts PiP on home swipe & auto-restores on return")
-                                        .font(.caption)
-                                        .foregroundStyle(.white.opacity(0.55))
-                                }
-                                Spacer()
-                                Toggle("", isOn: $settings.autoPiP)
-                                    .labelsHidden()
-                                    .tint(Color.white.opacity(0.42))
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                        }
-
-                        // Content & Safety (with 4-digit 18+ PIN Lock)
-                        settingsGroup("CONTENT & SAFETY") {
-                            HStack(spacing: 12) {
-                                settingsIcon("hand.raised")
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Restrict 18+ Content")
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.white)
-                                    Text(settings.kidsPin.isEmpty ? "Hides adult titles across Home, Archives & Search" : "Protected by 4-digit PIN lock")
-                                        .font(.caption)
-                                        .foregroundStyle(.white.opacity(0.55))
-                                }
-                                Spacer()
-                                Toggle("", isOn: Binding(
-                                    get: { settings.restrict18Plus },
-                                    set: { newValue in
-                                        if !newValue && !settings.kidsPin.isEmpty {
-                                            pinInput = ""
-                                            pinError = nil
-                                            showPinUnlockAlert = true
-                                        } else {
-                                            settings.restrict18Plus = newValue
-                                        }
-                                    }
-                                ))
-                                .labelsHidden()
-                                .tint(Color.white.opacity(0.42))
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-
-                            frostedDivider
-
-                            Button {
-                                pinInput = ""
-                                pinError = nil
-                                showPinSetupAlert = true
+                        // Primary Categories (Clean Apple-style Hub)
+                        settingsGroup("GENERAL") {
+                            NavigationLink {
+                                playbackSettingsPage
                             } label: {
-                                HStack(spacing: 12) {
-                                    settingsIcon("lock")
-                                    Text(settings.kidsPin.isEmpty ? "Set 4-Digit 18+ PIN Lock" : "Change / Remove 18+ PIN Lock")
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.white)
-                                    Spacer()
-                                    Text(settings.kidsPin.isEmpty ? "Off" : "Active")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(settings.kidsPin.isEmpty ? .white.opacity(0.45) : .green)
-                                }
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 12)
+                                categoryRow(
+                                    icon: "play.circle",
+                                    title: "Playback & Casting",
+                                    subtitle: "Quality, Night Mode, PiP & Lock-Screen",
+                                    trailing: settings.preferredQuality.displayName
+                                )
                             }
-                        }
-
-                        // Offline Downloads Storage
-                        settingsGroup("OFFLINE DOWNLOADS") {
-                            HStack(spacing: 12) {
-                                settingsIcon("arrow.down.circle")
-                                Text("Downloaded Titles")
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.white)
-                                Spacer()
-                                Text("\(downloads.downloads.count) · \(MovieTitleFormatter.formatSize(downloads.totalDownloadedBytes))")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.white.opacity(0.55))
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 12)
-
-                            if !downloads.downloads.isEmpty {
-                                frostedDivider
-                                Button {
-                                    showDeleteDownloadsConfirm = true
-                                } label: {
-                                    HStack(spacing: 12) {
-                                        settingsIcon("trash", isDestructive: true)
-                                        Text("Delete All Offline Downloads")
-                                            .font(.subheadline.weight(.semibold))
-                                            .foregroundStyle(.red.opacity(0.92))
-                                        Spacer()
-                                    }
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 12)
-                                }
-                            }
-                        }
-
-                        // Kino Google Photos Albums
-                        settingsGroup("CINEMON GOOGLE PHOTOS ALBUMS") {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Label("Main Library URL", systemImage: "photo.stack")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.white.opacity(0.62))
-                                TextField("https://photos.google.com/share/...", text: $settings.mainAlbumUrl)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                                    .font(.footnote)
-                                    .foregroundStyle(.white.opacity(0.9))
-                                    .padding(10)
-                                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            }
-                            .padding(14)
+                            .buttonStyle(.plain)
 
                             frostedDivider
 
-                            VStack(alignment: .leading, spacing: 6) {
-                                Label("Archives Album URL", systemImage: "archivebox")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.white.opacity(0.62))
-                                TextField("https://photos.google.com/share/...", text: $settings.vault4KAlbumUrl)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                                    .font(.footnote)
-                                    .foregroundStyle(.white.opacity(0.9))
-                                    .padding(10)
-                                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            }
-                            .padding(14)
-
-                            frostedDivider
-
-                            Button {
-                                settings.resetDefaultAlbums()
+                            NavigationLink {
+                                librarySettingsPage
                             } label: {
-                                HStack(spacing: 12) {
-                                    settingsIcon("arrow.uturn.backward")
-                                    Text("Restore Default Cinemon Albums")
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.white.opacity(0.88))
-                                    Spacer()
-                                }
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 12)
+                                categoryRow(
+                                    icon: "archivebox",
+                                    title: "Library & Archives",
+                                    subtitle: "Archives visibility, search & album sync",
+                                    trailing: "\(repo.groupedMainCatalog.count) titles"
+                                )
                             }
+                            .buttonStyle(.plain)
+
+                            frostedDivider
+
+                            NavigationLink {
+                                safetySettingsPage
+                            } label: {
+                                categoryRow(
+                                    icon: "hand.raised",
+                                    title: "Parental Controls",
+                                    subtitle: "18+ restriction & 4-digit PIN lock",
+                                    trailing: settings.restrict18Plus ? "18+ On" : "Off"
+                                )
+                            }
+                            .buttonStyle(.plain)
+
+                            frostedDivider
+
+                            NavigationLink {
+                                downloadsSettingsPage
+                            } label: {
+                                categoryRow(
+                                    icon: "arrow.down.circle",
+                                    title: "Downloads & Storage",
+                                    subtitle: "Offline movies & local storage",
+                                    trailing: downloads.downloads.isEmpty ? "Empty" : MovieTitleFormatter.formatSize(downloads.totalDownloadedBytes)
+                                )
+                            }
+                            .buttonStyle(.plain)
                         }
 
-                        // Optional Credentials
-                        settingsGroup("OPTIONAL CREDENTIALS") {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Google Photos Cookie (Optional for private albums)")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.white.opacity(0.62))
-                                TextField("Paste Cookie header if needed", text: $settings.cookieHeader)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                                    .font(.footnote)
-                                    .padding(10)
-                                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        // Sources & Quick Actions
+                        settingsGroup("SOURCES & SYNC") {
+                            NavigationLink {
+                                sourcesSettingsPage
+                            } label: {
+                                categoryRow(
+                                    icon: "link",
+                                    title: "Albums & API Keys",
+                                    subtitle: "Google Photos URLs & optional keys",
+                                    trailing: nil
+                                )
                             }
-                            .padding(14)
-
-                            frostedDivider
-
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("TMDB API Key (Optional — Cinemeta + IMDb active)")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.white.opacity(0.62))
-                                TextField("TMDB v3 API key", text: $settings.tmdbApiKey)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                                    .font(.footnote)
-                                    .padding(10)
-                                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            }
-                            .padding(14)
-
-                            frostedDivider
-
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("OpenSubtitles API Key (Optional for faster .srt downloads)")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.white.opacity(0.62))
-                                TextField("OpenSubtitles REST API key", text: $settings.openSubtitlesApiKey)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                                    .font(.footnote)
-                                    .padding(10)
-                                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            }
-                            .padding(14)
-                        }
-
-                        // Library Status & Actions
-                        settingsGroup("LIBRARY & SYNC") {
-                            HStack(spacing: 12) {
-                                settingsIcon("film.stack")
-                                Text("Main Library")
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.white)
-                                Spacer()
-                                Text("\(repo.groupedMainCatalog.count) items (\(repo.mainMovies.count) files)")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.white.opacity(0.55))
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 12)
-
-                            frostedDivider
-
-                            HStack(spacing: 12) {
-                                settingsIcon("archivebox")
-                                Text("Archives")
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.white)
-                                Spacer()
-                                Text("\(repo.vault4KMovies.count) titles")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.white.opacity(0.55))
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 12)
-
-                            frostedDivider
-
-                            HStack(spacing: 12) {
-                                settingsIcon("checkmark.circle")
-                                Text("Watched History")
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.white)
-                                Spacer()
-                                Text("\(repo.watchedCount) completed")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.white.opacity(0.55))
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 12)
+                            .buttonStyle(.plain)
 
                             frostedDivider
 
@@ -402,58 +98,47 @@ struct SettingsView: View {
                                 HStack(spacing: 12) {
                                     settingsIcon("arrow.clockwise")
                                     Text("Sync All Albums Now")
-                                        .font(.subheadline.weight(.semibold))
+                                        .font(.subheadline.weight(.medium))
                                         .foregroundStyle(.white)
                                     Spacer()
                                     if repo.isLoadingMain || repo.isLoadingVault {
-                                        ProgressView().tint(.white)
+                                        ProgressView()
+                                            .tint(.white)
+                                            .scaleEffect(0.85)
                                     }
                                 }
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 12)
                             }
-
-                            frostedDivider
-
-                            Button {
-                                showResetConfirm = true
-                            } label: {
-                                HStack(spacing: 12) {
-                                    settingsIcon("trash", isDestructive: true)
-                                    Text("Clear Poster Cache & Resync")
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(.red.opacity(0.92))
-                                    Spacer()
-                                }
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 12)
-                            }
+                            .buttonStyle(.plain)
                         }
 
-                        // Version Footer
+                        // Minimal App Version Footer
                         HStack {
                             Spacer()
-                            Text("Cinemon · v1.11.1 (Build 13)")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.white.opacity(0.36))
+                            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.12.2"
+                            Text("Cinemon \(version)")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.white.opacity(0.32))
                             Spacer()
                         }
                         .padding(.top, 4)
                     }
                     .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, 44)
+                    .padding(.top, 12)
+                    .padding(.bottom, 40)
                 }
             }
             .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         dismiss()
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(.white)
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.88))
                             .frame(width: 30, height: 30)
                             .frostedCircle(strokeOpacity: 0.14)
                     }
@@ -505,6 +190,392 @@ struct SettingsView: View {
                 Text("Enter your 18+ PIN to turn off content restriction.")
             }
         }
+    }
+
+    // MARK: - Sub-Page 1: Playback & Casting
+
+    private var playbackSettingsPage: some View {
+        settingsSubPage(title: "Playback & Casting") {
+            settingsGroup("VIDEO & AUDIO") {
+                HStack(spacing: 12) {
+                    settingsIcon("sparkles.tv")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Stream Quality")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.white)
+                        Text("Automatic quality & fast seek optimization")
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.55))
+                    }
+                    Spacer()
+                    Picker("", selection: $settings.preferredQuality) {
+                        ForEach(StreamQualityPreference.allCases) { q in
+                            Text(q.displayName).tag(q)
+                        }
+                    }
+                    .labelsHidden()
+                    .tint(.white.opacity(0.85))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+
+                frostedDivider
+
+                toggleRow(
+                    icon: "moon.stars",
+                    title: "Night Mode (Dialogue Boost)",
+                    subtitle: "Clarifies voices & softens loud explosions",
+                    isOn: $settings.nightModeEnabled
+                )
+
+                frostedDivider
+
+                toggleRow(
+                    icon: "forward.end",
+                    title: "Auto-Next Episode",
+                    subtitle: "10s countdown before playing next episode",
+                    isOn: $settings.autoNextEpisode
+                )
+            }
+
+            settingsGroup("BACKGROUND & TV CASTING") {
+                toggleRow(
+                    icon: "lock.shield",
+                    title: "Lock-Screen / Screen-Off Playback",
+                    subtitle: "Keeps movies playing on TV & displays when locked",
+                    isOn: $settings.lockScreenCastKeepAlive
+                )
+
+                frostedDivider
+
+                toggleRow(
+                    icon: "pip",
+                    title: "Auto Picture-in-Picture",
+                    subtitle: "Starts PiP on home swipe & auto-restores on return",
+                    isOn: $settings.autoPiP
+                )
+            }
+        }
+    }
+
+    // MARK: - Sub-Page 2: Library & Archives
+
+    private var librarySettingsPage: some View {
+        settingsSubPage(title: "Library & Archives") {
+            settingsGroup("ARCHIVES VISIBILITY") {
+                toggleRow(
+                    icon: "archivebox",
+                    title: "Show Archives Panel",
+                    subtitle: "Adds Archives shortcut to the top bar",
+                    isOn: $settings.showArchivesTab
+                )
+
+                frostedDivider
+
+                toggleRow(
+                    icon: "magnifyingglass",
+                    title: "Include Archives in Search",
+                    subtitle: "Show archived titles in Home search results",
+                    isOn: $settings.includeArchivesInSearch
+                )
+            }
+
+            settingsGroup("LIBRARY STATUS") {
+                infoRow(icon: "film.stack", title: "Main Library", value: "\(repo.groupedMainCatalog.count) items (\(repo.mainMovies.count) files)")
+                frostedDivider
+                infoRow(icon: "archivebox", title: "Archives", value: "\(repo.vault4KMovies.count) titles")
+                frostedDivider
+                infoRow(icon: "checkmark.circle", title: "Watched History", value: "\(repo.watchedCount) completed")
+            }
+
+            settingsGroup("MAINTENANCE") {
+                Button {
+                    showResetConfirm = true
+                } label: {
+                    HStack(spacing: 12) {
+                        settingsIcon("trash", isDestructive: true)
+                        Text("Clear Cache & Resync Library")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.red.opacity(0.92))
+                        Spacer()
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: - Sub-Page 3: Parental Controls
+
+    private var safetySettingsPage: some View {
+        settingsSubPage(title: "Parental Controls") {
+            settingsGroup("CONTENT RESTRICTION") {
+                HStack(spacing: 12) {
+                    settingsIcon("hand.raised")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Restrict 18+ Content")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.white)
+                        Text(settings.kidsPin.isEmpty ? "Hides adult titles across Home, Archives & Search" : "Protected by 4-digit PIN lock")
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.55))
+                    }
+                    Spacer()
+                    Toggle("", isOn: Binding(
+                        get: { settings.restrict18Plus },
+                        set: { newValue in
+                            if !newValue && !settings.kidsPin.isEmpty {
+                                pinInput = ""
+                                showPinUnlockAlert = true
+                            } else {
+                                settings.restrict18Plus = newValue
+                            }
+                        }
+                    ))
+                    .labelsHidden()
+                    .tint(Color.white.opacity(0.42))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+
+                frostedDivider
+
+                Button {
+                    pinInput = ""
+                    showPinSetupAlert = true
+                } label: {
+                    HStack(spacing: 12) {
+                        settingsIcon("lock")
+                        Text(settings.kidsPin.isEmpty ? "Set 4-Digit 18+ PIN Lock" : "Change / Remove 18+ PIN Lock")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.white)
+                        Spacer()
+                        Text(settings.kidsPin.isEmpty ? "Off" : "Active")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(settings.kidsPin.isEmpty ? .white.opacity(0.45) : .white.opacity(0.92))
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: - Sub-Page 4: Downloads & Storage
+
+    private var downloadsSettingsPage: some View {
+        settingsSubPage(title: "Downloads & Storage") {
+            settingsGroup("OFFLINE STORAGE") {
+                infoRow(
+                    icon: "arrow.down.circle",
+                    title: "Downloaded Titles",
+                    value: "\(downloads.downloads.count) · \(MovieTitleFormatter.formatSize(downloads.totalDownloadedBytes))"
+                )
+
+                if !downloads.downloads.isEmpty {
+                    frostedDivider
+                    Button {
+                        showDeleteDownloadsConfirm = true
+                    } label: {
+                        HStack(spacing: 12) {
+                            settingsIcon("trash", isDestructive: true)
+                            Text("Delete All Offline Downloads")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.red.opacity(0.92))
+                            Spacer()
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    // MARK: - Sub-Page 5: Albums & API Keys
+
+    private var sourcesSettingsPage: some View {
+        settingsSubPage(title: "Albums & API Keys") {
+            settingsGroup("GOOGLE PHOTOS ALBUMS") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Main Library URL", systemImage: "photo.stack")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.62))
+                    TextField("https://photos.google.com/share/...", text: $settings.mainAlbumUrl)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.9))
+                        .padding(10)
+                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .padding(14)
+
+                frostedDivider
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Archives Album URL", systemImage: "archivebox")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.62))
+                    TextField("https://photos.google.com/share/...", text: $settings.vault4KAlbumUrl)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.9))
+                        .padding(10)
+                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .padding(14)
+
+                frostedDivider
+
+                Button {
+                    settings.resetDefaultAlbums()
+                } label: {
+                    HStack(spacing: 12) {
+                        settingsIcon("arrow.uturn.backward")
+                        Text("Restore Default Cinemon Albums")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.white.opacity(0.88))
+                        Spacer()
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                }
+                .buttonStyle(.plain)
+            }
+
+            settingsGroup("OPTIONAL CREDENTIALS") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Google Photos Cookie (Optional for private albums)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.62))
+                    TextField("Paste Cookie header if needed", text: $settings.cookieHeader)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.footnote)
+                        .padding(10)
+                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .padding(14)
+
+                frostedDivider
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("TMDB API Key (Optional — Cinemeta + IMDb active)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.62))
+                    TextField("TMDB v3 API key", text: $settings.tmdbApiKey)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.footnote)
+                        .padding(10)
+                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .padding(14)
+
+                frostedDivider
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("OpenSubtitles API Key (Optional for faster .srt downloads)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.62))
+                    TextField("OpenSubtitles REST API key", text: $settings.openSubtitlesApiKey)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.footnote)
+                        .padding(10)
+                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .padding(14)
+            }
+        }
+    }
+
+    // MARK: - Reusable Minimal Monochrome Components
+
+    private func settingsSubPage<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+        ZStack {
+            KinoAmbientBackdrop(accent: Color(red: 0.14, green: 0.18, blue: 0.28))
+
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 20) {
+                    content()
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 40)
+            }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+    }
+
+    private func categoryRow(icon: String, title: String, subtitle: String, trailing: String?) -> some View {
+        HStack(spacing: 12) {
+            settingsIcon(icon)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.white)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.52))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if let trailing {
+                Text(trailing)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.48))
+            }
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.32))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .contentShape(Rectangle())
+    }
+
+    private func toggleRow(icon: String, title: String, subtitle: String, isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 12) {
+            settingsIcon(icon)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.white)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.55))
+            }
+            Spacer()
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .tint(Color.white.opacity(0.42))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+
+    private func infoRow(icon: String, title: String, value: String) -> some View {
+        HStack(spacing: 12) {
+            settingsIcon(icon)
+            Text(title)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.white)
+            Spacer()
+            Text(value)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.55))
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
     }
 
     private func settingsGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {

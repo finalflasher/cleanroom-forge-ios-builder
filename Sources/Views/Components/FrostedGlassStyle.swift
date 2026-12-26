@@ -102,29 +102,32 @@ extension View {
 /// Zero per-frame mask recomputation, zero hard edges on all 4 sides & corners, locked 120fps.
 enum KinoSoftBleedMaskFactory {
     static let sharedUIImage: UIImage = {
-        let w = 128
-        let h = 256
+        let w = 160
+        let h = 320
         var pixels = [UInt8](repeating: 0, count: w * h * 4)
-        // Rich quintic feather on all 4 sides & corners (always active at bezel, eats continuously inward on drag)
-        let marginX: Float = 0.12
-        let marginY: Float = 0.10
-
-        @inline(__always)
-        func smoothFeather(_ u: Float, margin: Float) -> Float {
-            let d = min(u, 1.0 - u)
-            if d >= margin { return 1.0 }
-            let t = max(0.0, min(1.0, d / margin))
-            // Quintic smootherstep for ultra-soft zero-edge dissolve
-            return t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
-        }
+        // True circular / super-rounded oval radial vignette (L2.4 norm):
+        // Solid opaque core inside r <= 0.54, smooth quintic radial fade to 0.0 at r == 1.0.
+        // Never collapses into a hard rectangular box when pulled down!
+        let innerR: Float = 0.54
+        let pNorm: Float = 2.4
 
         for y in 0..<h {
-            let vy = (Float(y) + 0.5) / Float(h)
-            let ay = smoothFeather(vy, margin: marginY)
+            let ny = ((Float(y) + 0.5) / Float(h)) * 2.0 - 1.0
+            let py = powf(fabsf(ny), pNorm)
             for x in 0..<w {
-                let vx = (Float(x) + 0.5) / Float(w)
-                let ax = smoothFeather(vx, margin: marginX)
-                let a = UInt8(max(0, min(255, Int((ax * ay * 255.0).rounded()))))
+                let nx = ((Float(x) + 0.5) / Float(w)) * 2.0 - 1.0
+                let d = powf(powf(fabsf(nx), pNorm) + py, 1.0 / pNorm)
+                let alphaF: Float
+                if d <= innerR {
+                    alphaF = 1.0
+                } else if d >= 1.0 {
+                    alphaF = 0.0
+                } else {
+                    let t = 1.0 - (d - innerR) / (1.0 - innerR)
+                    // Quintic smootherstep for buttery circular dissolve
+                    alphaF = t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+                }
+                let a = UInt8(max(0, min(255, Int((alphaF * 255.0).rounded()))))
                 let off = (y * w + x) * 4
                 pixels[off] = 255
                 pixels[off + 1] = 255
@@ -170,7 +173,15 @@ struct SoftBleedEdgeMask: View {
 
     var body: some View {
         let clamped = min(max(progress, 0), 1)
-        let scale = max(0.22, 1.0 - clamped * 0.78)
+        let scale: CGFloat
+        if clamped <= 0.16 {
+            let t = clamped / 0.16
+            let eased = 1.0 - pow(1.0 - t, 2.0)
+            scale = 2.48 - eased * 1.40
+        } else {
+            let t = (clamped - 0.16) / 0.84
+            scale = max(0.34, 1.08 - t * 0.74)
+        }
 
         Image(uiImage: KinoSoftBleedMaskFactory.sharedUIImage)
             .resizable()
@@ -269,12 +280,6 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
         func attach(to target: UIView) {
             guard hostView !== target else {
                 ensureBackdrop(behind: target)
-                if !isDismissing, panGesture.state == .possible, let ml = maskLayer, ml.frame != maskFrame(for: target.bounds, pullDistance: 0) {
-                    CATransaction.begin()
-                    CATransaction.setDisableActions(true)
-                    ml.frame = maskFrame(for: target.bounds, pullDistance: 0)
-                    CATransaction.commit()
-                }
                 return
             }
             detach()
@@ -283,12 +288,6 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
             target.addGestureRecognizer(panGesture)
             hostView = target
             ensureBackdrop(behind: target)
-            // Pre-attach soft edge-bleed mask at rest so even the very first 1px of pull-down has zero sharp line and zero pop
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            let ml = ensureMaskLayer(on: target)
-            ml.frame = maskFrame(for: target.bounds, pullDistance: 0)
-            CATransaction.commit()
         }
 
         private func ensureBackdrop(behind target: UIView) {
@@ -351,11 +350,21 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
         }
 
         private func maskFrame(for bounds: CGRect, pullDistance: CGFloat) -> CGRect {
-            // Continuous inward dissolve: 0pt = pre-feathered bezel (inset 0), deeper pull = smoothly eats inward toward center
+            // 0pt: oval mask expanded outside bounds (scale 2.48 -> 100% solid screen, zero rest bleed, zero pop)
+            // 0..60pt: soft circular/oval edge glides smoothly in from outside top/corners
+            // 60..380pt: continuously shrinks inward as a soft circular vignette toward center
             let p = min(max(pullDistance / 380.0, 0), 1)
-            let insetX = bounds.width * (p * 0.38)
-            let insetY = bounds.height * (p * 0.38)
-            return bounds.insetBy(dx: insetX, dy: insetY)
+            let scale: CGFloat
+            if p <= 0.16 {
+                let t = p / 0.16
+                let eased = 1.0 - pow(1.0 - t, 2.0)
+                scale = 2.48 - eased * 1.40
+            } else {
+                let t = (p - 0.16) / 0.84
+                scale = max(0.34, 1.08 - t * 0.74)
+            }
+            let insetFactor = (1.0 - scale) * 0.5
+            return bounds.insetBy(dx: bounds.width * insetFactor, dy: bounds.height * insetFactor)
         }
 
         private func ensureMaskLayer(on target: UIView) -> CALayer {
@@ -486,6 +495,7 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
                         self.maskLayer?.frame = self.maskFrame(for: host.bounds, pullDistance: 0)
                     } completion: { finished in
                         if finished && !self.isDismissing {
+                            host.layer.mask = nil
                             self.backdropContainer?.alpha = 0.0
                         }
                     }
