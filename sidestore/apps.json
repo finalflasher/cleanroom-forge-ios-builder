@@ -904,13 +904,21 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/cinemon_icon.png?v=8",
       "tintColor": "#1C1C1E",
       "category": "entertainment",
-      "version": "1.12.0",
+      "version": "1.12.1",
       "versionDate": "2026-12-26",
-      "versionDescription": "Fixed app launch crash when already connected to AirPlay (eliminated CastManager/PlaybackEngine singleton deadlock), immediate 0pt top-edge feather dissolve with zero sharp edge near Dynamic Island, removed Default Audio Delay & fixed Settings top header overlap, and Home pull-down hero blur-bleed with hero auto-slide paused during pull-down.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.12.0/Kino.ipa",
-      "size": 3069866,
+      "versionDescription": "Pre-feathered bezel edge bleed at rest (zero 1px sharp line or drag-start pop), continuous proportional inward dissolve as you pull further down, and portrait video player black-canvas fade during swipe-down.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.12.1/Kino.ipa",
+      "size": 3072051,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.12.1",
+          "buildVersion": "24",
+          "date": "2026-12-26",
+          "localizedDescription": "Pre-feathered bezel edge bleed at rest (zero 1px sharp line or drag-start pop), continuous proportional inward dissolve as you pull further down, and portrait video player black-canvas fade during swipe-down.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.12.1/Kino.ipa",
+          "size": 3072051
+        },
         {
           "version": "1.12.0",
           "buildVersion": "23",
@@ -1051,7 +1059,7 @@
           "NSLocalNetworkUsageDescription": "Kino searches your local Wi-Fi network to discover AirPlay, Chromecast, and DLNA Smart TVs so you can cast movies to your TV or external display."
         }
       },
-      "buildVersion": "23"
+      "buildVersion": "24"
     }
   ],
   "news": [
