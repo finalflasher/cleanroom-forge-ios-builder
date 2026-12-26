@@ -904,13 +904,21 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/cinemon_icon.png?v=8",
       "tintColor": "#1C1C1E",
       "category": "entertainment",
-      "version": "1.13.2",
-      "versionDate": "2026-12-26T14:34:30Z",
-      "versionDescription": "v1.13.2 (Build 35): 1:1 full-scale swipe-down dismiss across Movie/Series Details, Settings & Player (zero scale-down, oval/left-right fade removed, pure top-edge bleed only with silky background unblur on release), pure black Home pull-down background with taller hero top blur-fade into blackness, and fixed Home reload icon & toast position.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.13.2/Kino.ipa",
-      "size": 3144096,
+      "version": "1.13.3",
+      "versionDate": "2026-12-26T15:54:12Z",
+      "versionDescription": "v1.13.3 (Build 36): Home hero 140pt outward top blur-fade bleed above the frame + 2-stage progressive blur (14pt -> 34pt from just below Dynamic Island upward, keeping actors' faces 100% sharp below Dynamic Island) fading smoothly into pure black on pull-down, plus fixed refresh toast/spinner overlap.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.13.3/Kino.ipa",
+      "size": 3143685,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.13.3",
+          "buildVersion": "36",
+          "date": "2026-12-26T15:54:12Z",
+          "localizedDescription": "v1.13.3 (Build 36): Home hero 140pt outward top blur-fade bleed above the frame + 2-stage progressive blur (14pt -> 34pt from just below Dynamic Island upward, keeping actors' faces 100% sharp below Dynamic Island) fading smoothly into pure black on pull-down, plus fixed refresh toast/spinner overlap.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.13.3/Kino.ipa",
+          "size": 3143685
+        },
         {
           "version": "1.13.2",
           "buildVersion": "35",
@@ -998,14 +1006,6 @@
           "localizedDescription": "v1.12.2 (Build 25): True circular/oval radial swipe-down dissolve (100% normal edge-to-edge at rest with zero side bleed, smooth top/corner dissolve entering from outside on pull-down, and organic rounded radial fade instead of a rectangular box) plus simplified Apple-style categorized Settings.",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.12.2/Kino.ipa",
           "size": 3125214
-        },
-        {
-          "version": "1.12.1",
-          "buildVersion": "24",
-          "date": "2026-12-26",
-          "localizedDescription": "Pre-feathered bezel edge bleed at rest (zero 1px sharp line or drag-start pop), continuous proportional inward dissolve as you pull further down, and portrait video player black-canvas fade during swipe-down.",
-          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.12.1/Kino.ipa",
-          "size": 3072051
         }
       ],
       "appPermissions": {
@@ -1014,7 +1014,7 @@
           "NSLocalNetworkUsageDescription": "Kino searches your local Wi-Fi network to discover AirPlay, Chromecast, and DLNA Smart TVs so you can cast movies to your TV or external display."
         }
       },
-      "buildVersion": "35"
+      "buildVersion": "36"
     }
   ],
   "news": [
