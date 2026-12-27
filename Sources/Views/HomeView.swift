@@ -846,7 +846,7 @@ struct HomeView: View {
     private func heroCarousel(screenWidth: CGFloat) -> some View {
         let heroes = repo.heroEntries
         let baseHeight: CGFloat = 504
-        // Extra top bleed (v1.13.4): blur + black gradient now extend 240pt ABOVE the
+        // Extra top bleed (v1.13.4): blur now extends 240pt ABOVE the
         // visible top border (was 140), so the poster edge dissolves well
         // outside the window instead of showing a border line inside the blur.
         let bleedAbove: CGFloat = 240
@@ -941,23 +941,6 @@ struct HomeView: View {
                             )
                             .allowsHitTesting(false)
 
-                            // 4. Long smooth fade-to-black gradient over the whole
-                            // bleed: near-black beyond the top border, easing to
-                            // clear at the Dynamic Island bottom (v1.13.5).
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .black.opacity(0.96), location: 0.0),
-                                    .init(color: .black.opacity(0.82), location: 0.45),
-                                    .init(color: .black.opacity(0.58), location: 0.68),
-                                    .init(color: .black.opacity(0.34), location: 0.82),
-                                    .init(color: .black.opacity(0.14), location: 0.93),
-                                    .init(color: .clear, location: 1.0)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                            .frame(width: screenWidth, height: 295)
-                            .allowsHitTesting(false)
                         }
                         .frame(width: screenWidth, height: totalSlideHeight, alignment: .top)
 
