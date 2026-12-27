@@ -913,13 +913,21 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/cinemon_icon.png?v=8",
       "tintColor": "#1C1C1E",
       "category": "entertainment",
-      "version": "1.13.7",
-      "versionDate": "2026-12-27T05:57:56Z",
-      "versionDescription": "v1.13.7 (Build 40): Removed Home top black gradient overlay completely; fitted Home, Movie & Series posters cleanly to Dynamic Island bottom (58pt) so zero heads are cut off, with a zero-gap lush blurred bleed from Dynamic Island upward and 200pt outward fade-to-black above the top border (zero visible poster top line).",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.13.7/Kino.ipa",
-      "size": 3141725,
+      "version": "1.13.8",
+      "versionDate": "2026-12-27T06:28:45Z",
+      "versionDescription": "v1.13.8 (Build 41): Unified tall 300pt non-aggressive outward top blur-to-black bleed across Home, Movie Detail, Series Detail, Settings, Archives, Collections & See All Grid panels \u2014 progressive blur from Dynamic Island bottom upward with long gradual fade-to-black outside the frame and gentler 52% modal top feather.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.13.8/Kino.ipa",
+      "size": 3139530,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.13.8",
+          "buildVersion": "41",
+          "date": "2026-12-27T06:28:45Z",
+          "localizedDescription": "v1.13.8 (Build 41): Unified tall 300pt non-aggressive outward top blur-to-black bleed across Home, Movie Detail, Series Detail, Settings, Archives, Collections & See All Grid panels \u2014 progressive blur from Dynamic Island bottom upward with long gradual fade-to-black outside the frame and gentler 52% modal top feather.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.13.8/Kino.ipa",
+          "size": 3139530
+        },
         {
           "version": "1.13.7",
           "buildVersion": "40",
@@ -1007,14 +1015,6 @@
           "localizedDescription": "v1.12.5 (Build 28): Unified circular radial mask across both the outward top bleed-out and main panel (zero separate box fade, one continuous organic circular dissolve from top bleed into the panel) plus 2x slower silky unblur on dismiss.",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.12.5/Kino.ipa",
           "size": 3131536
-        },
-        {
-          "version": "1.12.4",
-          "buildVersion": "27",
-          "date": "2026-12-26T10:17:14Z",
-          "localizedDescription": "v1.12.4 (Build 27): Fixed detached floating top bleed bar during deeper swipe-down (tighter 72pt outward top bleed now dissolves smoothly over 16-58pt right before the circular radial mask takes over) and made release-to-dismiss background unblur 2x slower (0.60s / 0.58s) for a silky cinematic transition.",
-          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.12.4/Kino.ipa",
-          "size": 3130637
         }
       ],
       "appPermissions": {
@@ -1023,7 +1023,7 @@
           "NSLocalNetworkUsageDescription": "Kino searches your local Wi-Fi network to discover AirPlay, Chromecast, and DLNA Smart TVs so you can cast movies to your TV or external display."
         }
       },
-      "buildVersion": "40"
+      "buildVersion": "41"
     }
   ],
   "news": [
