@@ -191,6 +191,7 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
             target.backgroundColor = .clear
             target.isOpaque = false
             target.clipsToBounds = false
+            target.superview?.clipsToBounds = false
             target.layer.mask = nil
             target.alpha = 1.0
             target.addGestureRecognizer(panGesture)
@@ -318,6 +319,7 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
                     }
                 }
                 host.clipsToBounds = false
+                host.superview?.clipsToBounds = false
                 host.layer.mask = nil
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
@@ -491,7 +493,6 @@ struct KinoProgressiveTopPosterBlur: View {
                 .clipped()
         }
         .frame(width: w, height: topStretchH + posterSliceH, alignment: .top)
-        .drawingGroup()
     }
 
     var body: some View {
