@@ -462,56 +462,45 @@ struct KinoProgressiveTopPosterBlur: View {
 
     private var cacheId: String { posterUrl + "|" + fallbackUrl }
 
-    /// Single C0-continuous vertical canvas combining:
-    /// - Top-most 12pt edge stretched smoothly across (-300 .. -14pt)
-    /// - Top-most 28pt edge vertically mirrored across (-14 .. +14pt) so row y=14pt matches row y=13pt identically
-    /// - Real poster from (+14pt .. +72pt)
-    /// Because blur runs across this unified seamless canvas with ZERO clip at y=14pt,
-    /// zero horizontal seam line can ever appear on pull-down!
+    /// Single flat GPU-flattened continuous canvas combining:
+    /// - Top-most 4pt edge clamped/stretched smoothly across (-300 .. +14pt)
+    /// - Real poster directly touching at (+14pt .. +82pt)
+    /// Flattened via .drawingGroup() before ONE Gaussian blur so ZERO horizontal seam
+    /// or flipped-strip boundary can ever appear on pull-down!
     private func seamlessCanvas(extraWidth: CGFloat) -> some View {
         let w = width + extraWidth
-        let mirrorH: CGFloat = 28
-        let topStretchH = bleedAbove + posterTopInset - mirrorH
+        let topStretchH = bleedAbove + posterTopInset
         let posterSliceH: CGFloat = 68
 
         return VStack(spacing: 0) {
-            // Far top extension (-300 .. -14pt): pure top-12pt sky color stretched smoothly
+            // Pure top-4pt edge clamped upward (-300 .. +14pt) — exact same row-0 color touching y=14pt
             KinoCachedImage(urlString: posterUrl, fallbackUrlString: fallbackUrl)
                 .id(cacheId)
                 .frame(width: w, height: posterHeight, alignment: .top)
-                .frame(width: w, height: 12, alignment: .top)
+                .frame(width: w, height: 4, alignment: .top)
                 .clipped()
-                .scaleEffect(x: 1.0, y: max(1.0, topStretchH / 12.0), anchor: .top)
+                .scaleEffect(x: 1.0, y: max(1.0, topStretchH / 4.0), anchor: .top)
                 .frame(width: w, height: topStretchH, alignment: .top)
                 .clipped()
 
-            // Mirrored seam bridge (-14 .. +14pt): exact vertical reflection of top 28pt touching y=14pt
-            KinoCachedImage(urlString: posterUrl, fallbackUrlString: fallbackUrl)
-                .id(cacheId)
-                .frame(width: w, height: posterHeight, alignment: .top)
-                .frame(width: w, height: mirrorH, alignment: .top)
-                .clipped()
-                .scaleEffect(x: 1.0, y: -1.0, anchor: .center)
-                .frame(width: w, height: mirrorH, alignment: .top)
-                .clipped()
-
-            // Real poster top slice (+14 .. +82pt)
+            // Real poster top slice (+14 .. +82pt) flush below row-0 extension
             KinoCachedImage(urlString: posterUrl, fallbackUrlString: fallbackUrl)
                 .id(cacheId)
                 .frame(width: w, height: posterHeight, alignment: .top)
                 .frame(width: w, height: posterSliceH, alignment: .top)
                 .clipped()
         }
-        .frame(width: w, height: bleedAbove + posterTopInset + posterSliceH, alignment: .top)
+        .frame(width: w, height: topStretchH + posterSliceH, alignment: .top)
+        .drawingGroup()
     }
 
     var body: some View {
         let totalH = bleedAbove + 60 // covers -300 .. +60pt continuously
 
-        // ONE single continuous blur layer with cosine-eased multi-stop mask:
-        // Zero stepped interpolation, zero double/triple layers, zero banding, zero seam at y=14pt!
+        // ONE single continuous blur layer over a single GPU-flattened texture with cosine-eased mask:
+        // Zero seam lines, zero double layers, zero stepped interpolation!
         return seamlessCanvas(extraWidth: 84)
-            .blur(radius: 34, opaque: true)
+            .blur(radius: 36, opaque: true)
             .frame(width: width, height: totalH, alignment: .top)
             .clipped()
             .mask(

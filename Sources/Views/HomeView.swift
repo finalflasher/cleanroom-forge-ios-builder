@@ -344,6 +344,9 @@ struct HomeView: View {
                         if abs(pullDown - pullDownOffset) > 0.5 {
                             pullDownOffset = pullDown
                         }
+                        if pullDown > 6 && refreshToastMessage != nil {
+                            refreshToastMessage = nil
+                        }
                         if abs(scrolledDown - scrolledDownOffset) > 1.0 {
                             scrolledDownOffset = scrolledDown
                         }
