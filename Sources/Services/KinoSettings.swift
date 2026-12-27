@@ -72,7 +72,7 @@ final class KinoSettings: ObservableObject {
     }
 
     @Published var nightModeEnabled: Bool {
-        didSet { defaults.set(nightModeEnabled, forKey: "kino_night_mode_enabled") }
+        didSet { defaults.set(nightModeEnabled, forKey: "kino_volume_stabilizer_v2") }
     }
 
     @Published var lockScreenCastKeepAlive: Bool {
@@ -131,7 +131,7 @@ final class KinoSettings: ObservableObject {
         self.preferredQuality = StreamQualityPreference(rawValue: qRaw) ?? .smartAuto4K
 
         self.defaultAudioDelayMs = defaults.object(forKey: "kino_default_audio_delay_ms") as? Int ?? 0
-        self.nightModeEnabled = defaults.object(forKey: "kino_night_mode_enabled") as? Bool ?? false
+        self.nightModeEnabled = defaults.object(forKey: "kino_volume_stabilizer_v2") as? Bool ?? true
         self.lockScreenCastKeepAlive = defaults.object(forKey: "kino_lockscreen_keepalive") as? Bool ?? true
         self.autoPiP = defaults.object(forKey: "kino_auto_pip") as? Bool ?? true
         self.autoNextEpisode = defaults.object(forKey: "kino_auto_next_episode") as? Bool ?? true

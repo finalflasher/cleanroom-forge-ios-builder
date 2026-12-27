@@ -27,7 +27,7 @@ struct SettingsView: View {
                                 categoryRow(
                                     icon: "play.circle",
                                     title: "Playback & Casting",
-                                    subtitle: "Quality, Night Mode, PiP & Lock-Screen",
+                                    subtitle: "Quality, Volume Stabilizer, PiP & Cast",
                                     trailing: settings.preferredQuality.displayName
                                 )
                             }
@@ -116,7 +116,7 @@ struct SettingsView: View {
                         // Minimal App Version Footer
                         HStack {
                             Spacer()
-                            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.14.0"
+                            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.14.1"
                             Text("Cinemon \(version)")
                                 .font(.caption2.weight(.medium))
                                 .foregroundStyle(.white.opacity(0.32))
@@ -222,9 +222,9 @@ struct SettingsView: View {
                 frostedDivider
 
                 toggleRow(
-                    icon: "moon.stars",
-                    title: "Night Mode (Dialogue Boost)",
-                    subtitle: "Clarifies voices & softens loud explosions",
+                    icon: "waveform.and.magnifyingglass",
+                    title: "Smart Volume Stabilizer",
+                    subtitle: "Evens out loud action scenes & boosts quiet dialogue",
                     isOn: $settings.nightModeEnabled
                 )
 

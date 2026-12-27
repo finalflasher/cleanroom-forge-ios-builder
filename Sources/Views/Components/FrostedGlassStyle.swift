@@ -333,10 +333,10 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
                 if pan.state == .ended && (ty > 78 || (ty > 28 && vy > 520)) {
                     isDismissing = true
                     impactHaptic.impactOccurred()
-                    let dropY = max(host.bounds.height + 60, ty + 240)
+                    let dropY = max(host.bounds.height + 340, ty + 340)
                     let dropXform = CGAffineTransform(translationX: 0, y: dropY)
                     UIView.animate(
-                        withDuration: 0.30,
+                        withDuration: 0.34,
                         delay: 0,
                         options: [.curveEaseOut, .beginFromCurrentState]
                     ) {
@@ -453,98 +453,114 @@ struct KinoProgressiveTopPosterBlur: View {
 
     private var cacheId: String { posterUrl + "|" + fallbackUrl }
 
+    /// Single C0-continuous vertical canvas combining:
+    /// - Top-most 12pt edge stretched smoothly across (-300 .. -14pt)
+    /// - Top-most 28pt edge vertically mirrored across (-14 .. +14pt) so row y=14pt matches row y=13pt identically
+    /// - Real poster from (+14pt .. +72pt)
+    /// Because blur runs across this unified seamless canvas with ZERO clip at y=14pt,
+    /// zero horizontal seam line can ever appear on pull-down!
+    private func seamlessCanvas(extraWidth: CGFloat) -> some View {
+        let w = width + extraWidth
+        let mirrorH: CGFloat = 28
+        let topStretchH = bleedAbove + posterTopInset - mirrorH
+        let posterSliceH: CGFloat = 68
+
+        return VStack(spacing: 0) {
+            // Far top extension (-300 .. -14pt): pure top-12pt sky color stretched smoothly
+            KinoCachedImage(urlString: posterUrl, fallbackUrlString: fallbackUrl)
+                .id(cacheId)
+                .frame(width: w, height: posterHeight, alignment: .top)
+                .frame(width: w, height: 12, alignment: .top)
+                .clipped()
+                .scaleEffect(x: 1.0, y: max(1.0, topStretchH / 12.0), anchor: .top)
+                .frame(width: w, height: topStretchH, alignment: .top)
+                .clipped()
+
+            // Mirrored seam bridge (-14 .. +14pt): exact vertical reflection of top 28pt touching y=14pt
+            KinoCachedImage(urlString: posterUrl, fallbackUrlString: fallbackUrl)
+                .id(cacheId)
+                .frame(width: w, height: posterHeight, alignment: .top)
+                .frame(width: w, height: mirrorH, alignment: .top)
+                .clipped()
+                .scaleEffect(x: 1.0, y: -1.0, anchor: .center)
+                .frame(width: w, height: mirrorH, alignment: .top)
+                .clipped()
+
+            // Real poster top slice (+14 .. +82pt)
+            KinoCachedImage(urlString: posterUrl, fallbackUrlString: fallbackUrl)
+                .id(cacheId)
+                .frame(width: w, height: posterHeight, alignment: .top)
+                .frame(width: w, height: posterSliceH, alignment: .top)
+                .clipped()
+        }
+        .frame(width: w, height: bleedAbove + posterTopInset + posterSliceH, alignment: .top)
+    }
+
     var body: some View {
-        ZStack(alignment: .top) {
-            // Stage 1: Soft progressive blur (radius 8) across y = 14..58pt (pixel-aligned with poster)
-            KinoCachedImage(urlString: posterUrl, fallbackUrlString: fallbackUrl)
-                .id(cacheId)
-                .frame(width: width + 24, height: posterHeight, alignment: .top)
-                .blur(radius: 8, opaque: true)
-                .frame(width: width, height: 46, alignment: .top)
-                .clipped()
-                .mask(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .white, location: 0.0),
-                            .init(color: .white, location: 0.45),
-                            .init(color: .clear, location: 1.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .padding(.top, bleedAbove + posterTopInset)
+        let totalH = bleedAbove + 60 // covers -300 .. +60pt continuously
 
-            // Stage 2: Medium progressive blur (radius 18) across y = 14..48pt (pixel-aligned)
-            KinoCachedImage(urlString: posterUrl, fallbackUrlString: fallbackUrl)
-                .id(cacheId)
-                .frame(width: width + 48, height: posterHeight, alignment: .top)
-                .blur(radius: 18, opaque: true)
-                .frame(width: width, height: 36, alignment: .top)
-                .clipped()
-                .mask(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .white, location: 0.0),
-                            .init(color: .white, location: 0.38),
-                            .init(color: .clear, location: 1.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .padding(.top, bleedAbove + posterTopInset)
-
-            // Stage 3: Heavy progressive blur (radius 34) across y = 14..38pt (pixel-aligned)
-            KinoCachedImage(urlString: posterUrl, fallbackUrlString: fallbackUrl)
-                .id(cacheId)
-                .frame(width: width + 80, height: posterHeight, alignment: .top)
-                .blur(radius: 34, opaque: true)
-                .frame(width: width, height: 26, alignment: .top)
-                .clipped()
-                .mask(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .white, location: 0.0),
-                            .init(color: .white, location: 0.35),
-                            .init(color: .clear, location: 1.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .padding(.top, bleedAbove + posterTopInset)
-
-            // Stage 4: Exact Top-Edge Last-Color Outward Bleed (-300pt .. +28pt)
-            // Crops strictly to the top 22pt of the poster so ZERO middle-poster pixels can contaminate it,
-            // stretches upward to fill 330pt, blurs smoothly, and fades lazily to pure OLED black.
-            KinoCachedImage(urlString: posterUrl, fallbackUrlString: fallbackUrl)
-                .id(cacheId)
-                .frame(width: width + 88, height: posterHeight, alignment: .top)
-                .frame(width: width + 88, height: 22, alignment: .top)
-                .clipped()
-                .scaleEffect(x: 1.0, y: 15.0, anchor: .top)
-                .frame(width: width + 88, height: bleedAbove + posterTopInset + 16, alignment: .top)
-                .clipped()
-                .blur(radius: 34, opaque: true)
-                .frame(width: width, height: bleedAbove + posterTopInset + 16, alignment: .top)
+        return ZStack(alignment: .top) {
+            // Stage 1: Gentle progressive blur (radius 10) across full seamless canvas (-300..+60pt)
+            seamlessCanvas(extraWidth: 28)
+                .blur(radius: 10, opaque: true)
+                .frame(width: width, height: totalH, alignment: .top)
                 .clipped()
                 .mask(
                     LinearGradient(
                         stops: [
                             .init(color: .clear, location: 0.0),
-                            .init(color: .white.opacity(0.28), location: 0.28),
-                            .init(color: .white.opacity(0.74), location: 0.58),
-                            .init(color: .white, location: 0.84),
-                            .init(color: .white, location: 0.945),
+                            .init(color: .white.opacity(0.28), location: 0.25),
+                            .init(color: .white.opacity(0.76), location: 0.54),
+                            .init(color: .white, location: 0.80),
+                            .init(color: .white, location: 0.90),
                             .init(color: .clear, location: 1.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+
+            // Stage 2: Medium progressive blur (radius 24) ramping smoothly up into Dynamic Island
+            seamlessCanvas(extraWidth: 56)
+                .blur(radius: 24, opaque: true)
+                .frame(width: width, height: totalH, alignment: .top)
+                .clipped()
+                .mask(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.0),
+                            .init(color: .white.opacity(0.30), location: 0.26),
+                            .init(color: .white.opacity(0.78), location: 0.56),
+                            .init(color: .white, location: 0.84),
+                            .init(color: .white.opacity(0.65), location: 0.91),
+                            .init(color: .clear, location: 0.97)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+
+            // Stage 3: Lush heavy blur (radius 40) across top bezel & outward bleed (-300..+36pt)
+            seamlessCanvas(extraWidth: 92)
+                .blur(radius: 40, opaque: true)
+                .frame(width: width, height: totalH, alignment: .top)
+                .clipped()
+                .mask(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.0),
+                            .init(color: .white.opacity(0.30), location: 0.28),
+                            .init(color: .white.opacity(0.80), location: 0.58),
+                            .init(color: .white, location: 0.84),
+                            .init(color: .white.opacity(0.72), location: 0.90),
+                            .init(color: .clear, location: 0.945)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
                     )
                 )
         }
-        .frame(width: width, height: bleedAbove + 60, alignment: .top)
+        .frame(width: width, height: totalH, alignment: .top)
         .allowsHitTesting(false)
     }
 }

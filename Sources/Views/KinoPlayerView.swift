@@ -937,12 +937,12 @@ struct KinoPlayerView: View {
 
                                 if let hdr = playback.hdrBadgeText {
                                     Text(hdr)
-                                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                                        .foregroundStyle(Color(red: 1.0, green: 0.82, blue: 0.35))
-                                        .padding(.horizontal, 7)
+                                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                        .tracking(0.5)
+                                        .foregroundStyle(.white.opacity(0.92))
+                                        .padding(.horizontal, 6.5)
                                         .padding(.vertical, 2)
-                                        .background(Color.orange.opacity(0.22), in: Capsule())
-                                        .overlay(Capsule().strokeBorder(Color.orange.opacity(0.38), lineWidth: 0.5))
+                                        .frostedCapsule(strokeOpacity: 0.24)
                                 }
                                 if playback.audioDelayMs != 0 {
                                     Text("\(playback.audioDelayMs > 0 ? "+" : "")\(playback.audioDelayMs)ms")
@@ -950,9 +950,9 @@ struct KinoPlayerView: View {
                                         .foregroundStyle(.cyan)
                                 }
                                 if playback.nightModeEnabled {
-                                    Image(systemName: "moon.stars.fill")
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(.orange)
+                                    Image(systemName: "waveform")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(.white.opacity(0.62))
                                 }
                                 if playback.sleepTimerOption != .off {
                                     Image(systemName: "timer")
@@ -1277,6 +1277,34 @@ struct KinoPlayerView: View {
                         .buttonStyle(.plain)
                     }
                     .padding(.horizontal, 28)
+                }
+
+                // Exact-Timestamp Skip Intro Pill on iPhone Remote while Casting / AirPlaying to TV
+                if let intro = playback.introInterval,
+                   (playback.showSkipIntro || (castManager.activeCastDevice != nil && castManager.castPositionSec >= intro.startSec && castManager.castPositionSec <= intro.endSec)) {
+                    HStack {
+                        Spacer()
+                        Button {
+                            impactHaptic.impactOccurred()
+                            playback.skipIntro()
+                        } label: {
+                            HStack(spacing: 7) {
+                                Image(systemName: "forward.end.fill")
+                                    .font(.system(size: 12, weight: .bold))
+                                Text("Skip Intro")
+                                    .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 9)
+                            .frostedCapsule(strokeOpacity: 0.22)
+                            .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 28)
+                    .padding(.top, 12)
+                    .transition(.opacity.combined(with: .scale(scale: 0.94)))
                 }
 
                 // Clean Apple Scrubber
@@ -2170,16 +2198,16 @@ struct PlayerToolsSheetView: View {
                         .padding(16)
                         .frostedSurface(cornerRadius: 18, strokeOpacity: 0.10)
 
-                        // Night Mode (Dialogue Boost)
+                        // Smart Volume Stabilizer (RMS Dynamic Range Compressor)
                         HStack(spacing: 12) {
-                            Image(systemName: "moon.stars.fill")
+                            Image(systemName: "waveform")
                                 .font(.title3)
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(.white.opacity(0.88))
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Night Mode (Dialogue Boost)")
+                                Text("Smart Volume Stabilizer")
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(.white)
-                                Text("Boosts voices & softens loud explosions")
+                                Text("Evens out loud action scenes & boosts quiet dialogue")
                                     .font(.caption)
                                     .foregroundStyle(.white.opacity(0.58))
                             }
@@ -2189,7 +2217,7 @@ struct PlayerToolsSheetView: View {
                                 set: { _ in playback.toggleNightMode() }
                             ))
                             .labelsHidden()
-                            .tint(.orange)
+                            .tint(Color.white.opacity(0.42))
                         }
                         .padding(16)
                         .frostedSurface(cornerRadius: 18, strokeOpacity: 0.10)

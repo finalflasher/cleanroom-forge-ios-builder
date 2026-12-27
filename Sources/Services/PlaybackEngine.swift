@@ -39,7 +39,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
 
     // Kino v1.3.0 Controls State
     @Published var audioDelayMs: Int = 0
-    @Published var nightModeEnabled: Bool = false
+    @Published var nightModeEnabled: Bool = true
     @Published var sleepTimerOption: SleepTimerOption = .off
     @Published var sleepTimerRemainingSec: Int = 0
 
@@ -197,9 +197,10 @@ final class PlaybackEngine: NSObject, ObservableObject {
                     self.refreshStreamInfoText()
                 }
 
-                // Update Skip Intro pill
+                // Update Skip Intro pill (works for local playback, AirPlay 2, AND Chromecast/DLNA!)
                 if let intro = self.introInterval, !self.dismissedIntroForCurrentMovie {
-                    self.showSkipIntro = (self.currentTime >= intro.startSec && self.currentTime <= intro.endSec)
+                    let activePos = CastManager.shared.activeCastDevice != nil ? CastManager.shared.castPositionSec : self.currentTime
+                    self.showSkipIntro = (activePos >= intro.startSec && activePos <= intro.endSec)
                 } else {
                     self.showSkipIntro = false
                 }
@@ -261,7 +262,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
         selectedEmbeddedSubtitleIndex = nil
         audioTrackNames = []
         selectedAudioTrackIndex = nil
-        hdrBadgeText = inferHDRFromFilename(movie.rawFilename ?? movie.title)
+        hdrBadgeText = nil
         streamInfoText = ""
 
         // Load per-movie audio delay & night mode
@@ -559,7 +560,8 @@ final class PlaybackEngine: NSObject, ObservableObject {
             }
 
             await MainActor.run {
-                self.hdrBadgeText = detected ?? fallback
+                // Strictly show HDR badge ONLY when the active playing video track is genuine HDR (auto-hides on SDR!)
+                self.hdrBadgeText = detected
             }
         }
     }
@@ -753,7 +755,7 @@ final class PlaybackEngine: NSObject, ObservableObject {
         nightModeEnabled.toggle()
         audioTapContext.nightModeEnabled = nightModeEnabled
         KinoSettings.shared.nightModeEnabled = nightModeEnabled
-        showToast(nightModeEnabled ? "Night Mode ON (Dialogue Boost)" : "Night Mode OFF")
+        showToast(nightModeEnabled ? "Volume Stabilizer ON" : "Volume Stabilizer OFF")
     }
 
     func setSleepTimer(_ option: SleepTimerOption) {
