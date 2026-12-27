@@ -575,7 +575,7 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
 }
 
 /// One single continuous live-blurred extension of the current movie/series poster
-/// extending seamlessly from -190pt ABOVE the screen top bezel down to +55pt (Dynamic Island bottom only, v1.13.5) , heavy blur only (no fade-to-black, v1.13.6).
+/// extending seamlessly from -190pt ABOVE the screen top bezel down to +55pt (Dynamic Island bottom only, v1.13.5) , heavy blur; fade-to-black only in bleed above top border (v1.13.6).
 /// - Uses the actual live poster (never a stale snapshot from a previous movie!)
 /// - One single blur inside vs outside the top border (zero double-alpha seam, zero pop on drag/release)
 /// - Rides natively inside the modal hostView so it dissolves inside the exact same unified circular mask.
@@ -609,6 +609,23 @@ struct KinoExtendedTopPosterBlur: View {
                 )
             )
             .offset(y: -190)
+            .overlay(alignment: .top) {
+                // Fade-to-black ONLY above top border: height 190 = bleed,
+                // offset -190, ends exactly at top edge.
+                LinearGradient(
+                    stops: [
+                        .init(color: .black.opacity(0.94), location: 0.0),
+                        .init(color: .black.opacity(0.60), location: 0.60),
+                        .init(color: .black.opacity(0.25), location: 0.88),
+                        .init(color: .clear, location: 1.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(width: geo.size.width, height: 190)
+                .offset(y: -190)
+                .allowsHitTesting(false)
+            }
         }
         .frame(height: 55)
         .ignoresSafeArea(edges: .top)

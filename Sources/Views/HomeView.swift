@@ -941,6 +941,21 @@ struct HomeView: View {
                             )
                             .allowsHitTesting(false)
 
+                            // 4. Fade-to-black ONLY in bleed ABOVE top border
+                            // (outside visible screen): height = bleedAbove, ends
+                            // exactly at top edge, never darkens visible poster.
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .black.opacity(0.96), location: 0.0),
+                                    .init(color: .black.opacity(0.70), location: 0.55),
+                                    .init(color: .black.opacity(0.30), location: 0.85),
+                                    .init(color: .clear, location: 1.0)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .frame(width: screenWidth, height: bleedAbove)
+                            .allowsHitTesting(false)
                         }
                         .frame(width: screenWidth, height: totalSlideHeight, alignment: .top)
 
