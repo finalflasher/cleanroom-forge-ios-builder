@@ -913,13 +913,22 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/cinemon_icon.png?v=8",
       "tintColor": "#1C1C1E",
       "category": "entertainment",
-      "version": "1.14.1",
-      "versionDate": "2026-12-27T09:00:21Z",
-      "versionDescription": "v1.14.1 (Build 44): Eliminated top poster horizontal seam line via C0-continuous mirrored blur canvas, extended swipe-down off-screen travel (+340pt) so top bleed slides cleanly out with zero pop, upgraded to real-time RMS Smart Volume Stabilizer (default ON) to level dialogue vs loud action scenes, added exact-timestamp Skip Intro button on iPhone remote during AirPlay/Cast, and real-track dynamic HDR micro-tag under title.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.14.1/Kino.ipa",
-      "size": 3202699,
+      "version": "1.14.2",
+      "versionDate": "2026-12-27T09:26:26Z",
+      "versionDescription": "v1.14.2 (Build 45): Replaced 3-layer stepped blur stack with one ultra-smooth single-layer cosine-eased seamless top blur (zero double layers, zero banding, zero seam line), pure solid black backdrop behind Settings & black panels with smooth opacity fade-out on dismiss (zero blur behind Settings), and fluid full off-screen swipe-down travel (+340pt).",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.14.2/Kino.ipa",
+      "size": 3200439,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.14.2",
+          "buildVersion": "45",
+          "date": "2026-12-27T09:26:26Z",
+          "localizedDescription": "v1.14.2 (Build 45): Replaced 3-layer stepped blur stack with one ultra-smooth single-layer cosine-eased seamless top blur (zero double layers, zero banding, zero seam line), pure solid black backdrop behind Settings & black panels with smooth opacity fade-out on dismiss (zero blur behind Settings), and fluid full off-screen swipe-down travel (+340pt).",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.14.2/Kino.ipa",
+          "size": 3200439,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "1.14.1",
           "buildVersion": "44",
@@ -1041,7 +1050,7 @@
           "NSLocalNetworkUsageDescription": "Kino searches your local Wi-Fi network to discover AirPlay, Chromecast, and DLNA Smart TVs so you can cast movies to your TV or external display."
         }
       },
-      "buildVersion": "44"
+      "buildVersion": "45"
     }
   ],
   "news": [
