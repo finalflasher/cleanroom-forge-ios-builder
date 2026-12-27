@@ -157,9 +157,11 @@ struct KinoStaticBlurBackdrop: UIViewRepresentable {
 /// - Pure 1:1 full-scale, 100% solid (alpha = 1.0, zero page fade, zero mask) slide-down at 120fps.
 /// - Smoothly unblurs / fades the dark backdrop behind the modal on release to reveal the previous page.
 private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
+    var solidBlackBackdrop: Bool = false
     var onDismiss: () -> Void
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var solidBlackBackdrop: Bool
         var onDismiss: () -> Void
         weak var hostView: UIView?
         private var backdropContainer: UIView?
@@ -175,7 +177,8 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
             return g
         }()
 
-        init(onDismiss: @escaping () -> Void) {
+        init(solidBlackBackdrop: Bool, onDismiss: @escaping () -> Void) {
+            self.solidBlackBackdrop = solidBlackBackdrop
             self.onDismiss = onDismiss
         }
 
@@ -207,21 +210,26 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
             }
             let container = UIView(frame: parent.bounds)
             container.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            container.backgroundColor = .clear
             container.alpha = 0.0
             container.isUserInteractionEnabled = false
 
-            let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
-            blur.frame = container.bounds
-            blur.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            blur.isUserInteractionEnabled = false
-            container.addSubview(blur)
+            if solidBlackBackdrop {
+                // Pure OLED solid black backdrop (zero blur); smoothly animates opacity 1 -> 0 on release
+                container.backgroundColor = .black
+            } else {
+                container.backgroundColor = .clear
+                let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+                blur.frame = container.bounds
+                blur.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                blur.isUserInteractionEnabled = false
+                container.addSubview(blur)
 
-            let dim = UIView(frame: container.bounds)
-            dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            dim.backgroundColor = UIColor.black.withAlphaComponent(0.36)
-            dim.isUserInteractionEnabled = false
-            container.addSubview(dim)
+                let dim = UIView(frame: container.bounds)
+                dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                dim.backgroundColor = UIColor.black.withAlphaComponent(0.36)
+                dim.isUserInteractionEnabled = false
+                container.addSubview(dim)
+            }
 
             parent.insertSubview(container, belowSubview: target)
             backdropContainer = container
@@ -336,7 +344,7 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
                     let dropY = max(host.bounds.height + 340, ty + 340)
                     let dropXform = CGAffineTransform(translationX: 0, y: dropY)
                     UIView.animate(
-                        withDuration: 0.34,
+                        withDuration: 0.36,
                         delay: 0,
                         options: [.curveEaseOut, .beginFromCurrentState]
                     ) {
@@ -412,7 +420,7 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onDismiss: onDismiss)
+        Coordinator(solidBlackBackdrop: solidBlackBackdrop, onDismiss: onDismiss)
     }
 
     func makeUIView(context: Context) -> InstallerView {
@@ -426,6 +434,7 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: InstallerView, context: Context) {
+        context.coordinator.solidBlackBackdrop = solidBlackBackdrop
         context.coordinator.onDismiss = onDismiss
     }
 
@@ -499,69 +508,35 @@ struct KinoProgressiveTopPosterBlur: View {
     var body: some View {
         let totalH = bleedAbove + 60 // covers -300 .. +60pt continuously
 
-        return ZStack(alignment: .top) {
-            // Stage 1: Gentle progressive blur (radius 10) across full seamless canvas (-300..+60pt)
-            seamlessCanvas(extraWidth: 28)
-                .blur(radius: 10, opaque: true)
-                .frame(width: width, height: totalH, alignment: .top)
-                .clipped()
-                .mask(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0.0),
-                            .init(color: .white.opacity(0.28), location: 0.25),
-                            .init(color: .white.opacity(0.76), location: 0.54),
-                            .init(color: .white, location: 0.80),
-                            .init(color: .white, location: 0.90),
-                            .init(color: .clear, location: 1.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
+        // ONE single continuous blur layer with cosine-eased multi-stop mask:
+        // Zero stepped interpolation, zero double/triple layers, zero banding, zero seam at y=14pt!
+        return seamlessCanvas(extraWidth: 84)
+            .blur(radius: 34, opaque: true)
+            .frame(width: width, height: totalH, alignment: .top)
+            .clipped()
+            .mask(
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.00),
+                        .init(color: .white.opacity(0.06), location: 0.14),
+                        .init(color: .white.opacity(0.22), location: 0.30),
+                        .init(color: .white.opacity(0.48), location: 0.46),
+                        .init(color: .white.opacity(0.76), location: 0.62),
+                        .init(color: .white.opacity(0.94), location: 0.74),
+                        .init(color: .white, location: 0.83),
+                        .init(color: .white, location: 0.885),
+                        .init(color: .white.opacity(0.84), location: 0.915),
+                        .init(color: .white.opacity(0.54), location: 0.945),
+                        .init(color: .white.opacity(0.22), location: 0.972),
+                        .init(color: .white.opacity(0.05), location: 0.988),
+                        .init(color: .clear, location: 1.00)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
                 )
-
-            // Stage 2: Medium progressive blur (radius 24) ramping smoothly up into Dynamic Island
-            seamlessCanvas(extraWidth: 56)
-                .blur(radius: 24, opaque: true)
-                .frame(width: width, height: totalH, alignment: .top)
-                .clipped()
-                .mask(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0.0),
-                            .init(color: .white.opacity(0.30), location: 0.26),
-                            .init(color: .white.opacity(0.78), location: 0.56),
-                            .init(color: .white, location: 0.84),
-                            .init(color: .white.opacity(0.65), location: 0.91),
-                            .init(color: .clear, location: 0.97)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-
-            // Stage 3: Lush heavy blur (radius 40) across top bezel & outward bleed (-300..+36pt)
-            seamlessCanvas(extraWidth: 92)
-                .blur(radius: 40, opaque: true)
-                .frame(width: width, height: totalH, alignment: .top)
-                .clipped()
-                .mask(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0.0),
-                            .init(color: .white.opacity(0.30), location: 0.28),
-                            .init(color: .white.opacity(0.80), location: 0.58),
-                            .init(color: .white, location: 0.84),
-                            .init(color: .white.opacity(0.72), location: 0.90),
-                            .init(color: .clear, location: 0.945)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-        }
-        .frame(width: width, height: totalH, alignment: .top)
-        .allowsHitTesting(false)
+            )
+            .frame(width: width, height: totalH, alignment: .top)
+            .allowsHitTesting(false)
     }
 }
 
@@ -592,12 +567,13 @@ struct KinoExtendedTopPosterBlur: View {
 
 struct KinoBlurBleedDismissModifier: ViewModifier {
     var showGrabber: Bool = false
+    var solidBlackBackdrop: Bool = false
     @Environment(\.dismiss) private var dismiss
 
     func body(content: Content) -> some View {
         content
             .background(
-                KinoNativeModalPanDismissBridge {
+                KinoNativeModalPanDismissBridge(solidBlackBackdrop: solidBlackBackdrop) {
                     var tx = Transaction()
                     tx.disablesAnimations = true
                     withTransaction(tx) {
@@ -612,7 +588,7 @@ struct KinoBlurBleedDismissModifier: ViewModifier {
 }
 
 extension View {
-    func kinoBlurBleedDismiss(showGrabber: Bool = false) -> some View {
-        modifier(KinoBlurBleedDismissModifier(showGrabber: showGrabber))
+    func kinoBlurBleedDismiss(showGrabber: Bool = false, solidBlackBackdrop: Bool = false) -> some View {
+        modifier(KinoBlurBleedDismissModifier(showGrabber: showGrabber, solidBlackBackdrop: solidBlackBackdrop))
     }
 }

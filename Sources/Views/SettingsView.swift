@@ -116,7 +116,7 @@ struct SettingsView: View {
                         // Minimal App Version Footer
                         HStack {
                             Spacer()
-                            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.14.1"
+                            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.14.2"
                             Text("Cinemon \(version)")
                                 .font(.caption2.weight(.medium))
                                 .foregroundStyle(.white.opacity(0.32))

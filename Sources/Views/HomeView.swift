@@ -580,7 +580,7 @@ struct HomeView: View {
                     }
                 }
                 .fontDesign(.rounded)
-                .kinoBlurBleedDismiss(showGrabber: false)
+                .kinoBlurBleedDismiss(showGrabber: false, solidBlackBackdrop: true)
             }
             .fullScreenCover(item: $selectedShelf) { shelf in
                 ShelfGridSheet(title: shelf.title, entries: shelf.entries) { entry in
@@ -590,7 +590,7 @@ struct HomeView: View {
                     }
                 }
                 .fontDesign(.rounded)
-                .kinoBlurBleedDismiss(showGrabber: false)
+                .kinoBlurBleedDismiss(showGrabber: false, solidBlackBackdrop: true)
             }
             .sheet(isPresented: $showCastSheet) {
                 CastSheetView()
@@ -599,12 +599,12 @@ struct HomeView: View {
             .fullScreenCover(isPresented: $showSettingsSheet) {
                 SettingsView()
                     .fontDesign(.rounded)
-                    .kinoBlurBleedDismiss(showGrabber: false)
+                    .kinoBlurBleedDismiss(showGrabber: false, solidBlackBackdrop: true)
             }
             .fullScreenCover(isPresented: $showArchivesSheet) {
                 Vault4KView()
                     .fontDesign(.rounded)
-                    .kinoBlurBleedDismiss(showGrabber: false)
+                    .kinoBlurBleedDismiss(showGrabber: false, solidBlackBackdrop: true)
             }
             }
             }
