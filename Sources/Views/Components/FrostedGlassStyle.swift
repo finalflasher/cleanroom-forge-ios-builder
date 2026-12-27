@@ -32,7 +32,10 @@ struct FrostedSurfaceModifier: ViewModifier {
     var strokeOpacity: Double = 0.09
 
     func body(content: Content) -> some View {
-        content
+        ZStack(alignment: .top) {
+            KinoExtendedObsidianTopBleed()
+            content
+        }
             .background(
                 ZStack {
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -109,7 +112,7 @@ enum KinoSoftBleedMaskFactory {
         var pixels = [UInt8](repeating: 0, count: w * h * 4)
         // Pure TOP-EDGE-ONLY vertical quintic fade (ZERO oval, ZERO left/right fade, ZERO bottom fade!)
         // Top 38% glides smoothly from alpha 0.0 -> 1.0; remaining 62% is 100% solid full-width.
-        let fadeFraction: Float = 0.38
+        let fadeFraction: Float = 0.52
 
         for y in 0..<h {
             let u = (Float(y) + 0.5) / Float(h)
@@ -352,10 +355,10 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
             // Pure TOP-EDGE-ONLY fade (100% full-width left/right, 100% solid bottom, zero oval!)
             // At 0pt: top feather sits completely above bounds.minY (100% solid at rest, zero rest bleed).
             // As pullDistance increases: top feather glides smoothly downward across the top edge.
-            let p = min(max(pullDistance / 260.0, 0), 1)
-            let eased = 1.0 - pow(1.0 - p, 2.2)
-            let startTopY = -bounds.height * 0.48
-            let endTopY = bounds.height * 0.12
+            let p = min(max(pullDistance / 340.0, 0), 1)
+            let eased = 1.0 - pow(1.0 - p, 1.85)
+            let startTopY = -bounds.height * 0.56
+            let endTopY = bounds.height * 0.04
             let topY = startTopY + eased * (endTopY - startTopY)
             return CGRect(
                 x: bounds.minX,
@@ -590,28 +593,55 @@ struct KinoExtendedTopPosterBlur: View {
                 fallbackUrlString: fallbackUrl
             )
             .id(posterUrl + "|" + fallbackUrl)
-            .frame(width: geo.size.width + 96, height: 460, alignment: .top)
-            .blur(radius: 36, opaque: true)
-            .frame(width: geo.size.width, height: 328, alignment: .top)
+            .frame(width: geo.size.width + 104, height: 500, alignment: .top)
+            .blur(radius: 38, opaque: true)
+            .frame(width: geo.size.width, height: 428, alignment: .top)
             .clipped()
             .mask(
                 LinearGradient(
                     stops: [
                         .init(color: .clear, location: 0.0),
-                        .init(color: .white.opacity(0.35), location: 0.28),
-                        .init(color: .white.opacity(0.88), location: 0.52),
-                        .init(color: .white, location: 0.61),
-                        .init(color: .white, location: 0.82),
-                        .init(color: .white.opacity(0.38), location: 0.93),
+                        .init(color: .white.opacity(0.24), location: 0.18),
+                        .init(color: .white.opacity(0.62), location: 0.40),
+                        .init(color: .white.opacity(0.90), location: 0.58),
+                        .init(color: .white, location: 0.70),
+                        .init(color: .white, location: 0.84),
+                        .init(color: .white.opacity(0.38), location: 0.94),
                         .init(color: .clear, location: 1.0)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
             )
-            .offset(y: -200)
+            .offset(y: -300)
         }
         .frame(height: 128)
+        .ignoresSafeArea(edges: .top)
+        .allowsHitTesting(false)
+    }
+}
+
+/// Unified 300pt tall outward obsidian top bleed for every swipe-back modal panel
+/// (Settings, Archives, Collections/Franchise, See All Grid) so zero top edge ever shows on pull-down.
+struct KinoExtendedObsidianTopBleed: View {
+    var body: some View {
+        GeometryReader { geo in
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0.0),
+                    .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.26), location: 0.22),
+                    .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.64), location: 0.48),
+                    .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.92), location: 0.72),
+                    .init(color: Color(red: 0.03, green: 0.035, blue: 0.05), location: 0.86),
+                    .init(color: .clear, location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(width: geo.size.width, height: 348)
+            .offset(y: -300)
+        }
+        .frame(height: 48)
         .ignoresSafeArea(edges: .top)
         .allowsHitTesting(false)
     }

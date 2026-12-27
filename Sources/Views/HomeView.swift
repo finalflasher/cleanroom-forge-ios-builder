@@ -831,7 +831,7 @@ struct HomeView: View {
         let heroes = repo.heroEntries
         let baseHeight: CGFloat = 516
         let diBottom: CGFloat = 58
-        let bleedAbove: CGFloat = 200
+        let bleedAbove: CGFloat = 300
         let totalSlideHeight = baseHeight + bleedAbove
         let posterHeight = baseHeight - diBottom
 
@@ -841,26 +841,27 @@ struct HomeView: View {
                     let movie = entry.representative
                     ZStack(alignment: .bottom) {
                         ZStack(alignment: .top) {
-                            // 1. Continuous blurred bleed: 100% opaque lush poster blur across Dynamic Island (0..58pt, ZERO black gradient at rest)
-                            //    extending 200pt ABOVE the top border fading smoothly into pure black on pull-down,
-                            //    and overlapping 70pt below Dynamic Island bottom so the poster's top border line is 100% invisible!
+                            // 1. Tall, gradual 300pt outward blurred bleed: 100% lush poster blur across Dynamic Island (0..58pt)
+                            //    extending 300pt ABOVE the top bezel and fading lazily into pure black on pull-down,
+                            //    while overlapping 70pt below Dynamic Island bottom so zero poster top edge ever shows!
                             KinoCachedImage(
                                 urlString: movie.displayPosterUrl,
                                 fallbackUrlString: movie.displayBackdropUrl
                             )
-                            .frame(width: screenWidth + 96, height: posterHeight + 120, alignment: .top)
-                            .blur(radius: 36, opaque: true)
+                            .frame(width: screenWidth + 104, height: posterHeight + 140, alignment: .top)
+                            .blur(radius: 38, opaque: true)
                             .frame(width: screenWidth, height: bleedAbove + diBottom + 70, alignment: .top)
                             .clipped()
                             .mask(
                                 LinearGradient(
                                     stops: [
                                         .init(color: .clear, location: 0.0),
-                                        .init(color: .white.opacity(0.35), location: 0.28),
-                                        .init(color: .white.opacity(0.88), location: 0.52),
-                                        .init(color: .white, location: 0.61),
-                                        .init(color: .white, location: 0.82),
-                                        .init(color: .white.opacity(0.38), location: 0.93),
+                                        .init(color: .white.opacity(0.24), location: 0.18),
+                                        .init(color: .white.opacity(0.62), location: 0.40),
+                                        .init(color: .white.opacity(0.90), location: 0.58),
+                                        .init(color: .white, location: 0.70),
+                                        .init(color: .white, location: 0.84),
+                                        .init(color: .white.opacity(0.38), location: 0.94),
                                         .init(color: .clear, location: 1.0)
                                     ],
                                     startPoint: .top,
