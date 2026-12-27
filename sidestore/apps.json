@@ -913,13 +913,22 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/cinemon_icon.png?v=8",
       "tintColor": "#1C1C1E",
       "category": "entertainment",
-      "version": "1.14.0",
-      "versionDate": "2026-12-27T08:30:24Z",
-      "versionDescription": "v1.14.0 (Build 43): Removed swipe-down page fade system-wide (1:1 solid slide + smooth backdrop unblur), true 3-stage pixel-aligned progressive Dynamic Island blur (58pt->0pt) with exact top-edge last-color bleed (fixes Dune brown-band contamination), pure OLED black Settings with crisp un-darkened rows & dark matte Frosted Glass, and seamless Apple-style Cinemon launch & loading screen.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.14.0/Kino.ipa",
-      "size": 3193962,
+      "version": "1.14.1",
+      "versionDate": "2026-12-27T09:00:21Z",
+      "versionDescription": "v1.14.1 (Build 44): Eliminated top poster horizontal seam line via C0-continuous mirrored blur canvas, extended swipe-down off-screen travel (+340pt) so top bleed slides cleanly out with zero pop, upgraded to real-time RMS Smart Volume Stabilizer (default ON) to level dialogue vs loud action scenes, added exact-timestamp Skip Intro button on iPhone remote during AirPlay/Cast, and real-track dynamic HDR micro-tag under title.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.14.1/Kino.ipa",
+      "size": 3202699,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.14.1",
+          "buildVersion": "44",
+          "date": "2026-12-27T09:00:21Z",
+          "localizedDescription": "v1.14.1 (Build 44): Eliminated top poster horizontal seam line via C0-continuous mirrored blur canvas, extended swipe-down off-screen travel (+340pt) so top bleed slides cleanly out with zero pop, upgraded to real-time RMS Smart Volume Stabilizer (default ON) to level dialogue vs loud action scenes, added exact-timestamp Skip Intro button on iPhone remote during AirPlay/Cast, and real-track dynamic HDR micro-tag under title.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.14.1/Kino.ipa",
+          "size": 3202699,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "1.14.0",
           "buildVersion": "43",
@@ -1032,7 +1041,7 @@
           "NSLocalNetworkUsageDescription": "Kino searches your local Wi-Fi network to discover AirPlay, Chromecast, and DLNA Smart TVs so you can cast movies to your TV or external display."
         }
       },
-      "buildVersion": "43"
+      "buildVersion": "44"
     }
   ],
   "news": [
