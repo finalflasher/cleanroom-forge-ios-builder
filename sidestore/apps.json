@@ -913,13 +913,21 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/cinemon_icon.png?v=8",
       "tintColor": "#1C1C1E",
       "category": "entertainment",
-      "version": "1.13.8",
-      "versionDate": "2026-12-27T06:28:45Z",
-      "versionDescription": "v1.13.8 (Build 41): Unified tall 300pt non-aggressive outward top blur-to-black bleed across Home, Movie Detail, Series Detail, Settings, Archives, Collections & See All Grid panels \u2014 progressive blur from Dynamic Island bottom upward with long gradual fade-to-black outside the frame and gentler 52% modal top feather.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.13.8/Kino.ipa",
-      "size": 3139530,
+      "version": "1.13.9",
+      "versionDate": "2026-12-27T07:50:54Z",
+      "versionDescription": "v1.13.9 (Build 42): Remapped top blur transition strictly into the Dynamic Island band (0..58pt) across Home, Movie & Series pages \u2014 100% sharp below Dynamic Island (zero blur in lower hero band), smooth transition from 58pt -> 0pt, and 300pt tall outward blur-to-black bleed above the top bezel.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.13.9/Kino.ipa",
+      "size": 3139384,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.13.9",
+          "buildVersion": "42",
+          "date": "2026-12-27T07:50:54Z",
+          "localizedDescription": "v1.13.9 (Build 42): Remapped top blur transition strictly into the Dynamic Island band (0..58pt) across Home, Movie & Series pages \u2014 100% sharp below Dynamic Island (zero blur in lower hero band), smooth transition from 58pt -> 0pt, and 300pt tall outward blur-to-black bleed above the top bezel.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.13.9/Kino.ipa",
+          "size": 3139384
+        },
         {
           "version": "1.13.8",
           "buildVersion": "41",
@@ -1007,14 +1015,6 @@
           "localizedDescription": "v1.12.6 (Build 29): Added Apple-style progressive top status-bar / Dynamic Island blur (top edge down to below Dynamic Island) that flows seamlessly into the upward top bleed-out inside the unified circular radial swipe-down dissolve \u2014 zero harsh top line at any pull distance.",
           "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.12.6/Kino.ipa",
           "size": 3134780
-        },
-        {
-          "version": "1.12.5",
-          "buildVersion": "28",
-          "date": "2026-12-26T10:33:42Z",
-          "localizedDescription": "v1.12.5 (Build 28): Unified circular radial mask across both the outward top bleed-out and main panel (zero separate box fade, one continuous organic circular dissolve from top bleed into the panel) plus 2x slower silky unblur on dismiss.",
-          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.12.5/Kino.ipa",
-          "size": 3131536
         }
       ],
       "appPermissions": {
@@ -1023,7 +1023,7 @@
           "NSLocalNetworkUsageDescription": "Kino searches your local Wi-Fi network to discover AirPlay, Chromecast, and DLNA Smart TVs so you can cast movies to your TV or external display."
         }
       },
-      "buildVersion": "41"
+      "buildVersion": "42"
     }
   ],
   "news": [
