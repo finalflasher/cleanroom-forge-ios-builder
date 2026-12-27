@@ -913,20 +913,20 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/cinemon_icon.png?v=8",
       "tintColor": "#1C1C1E",
       "category": "entertainment",
-      "version": "1.13.3",
+      "version": "1.13.6",
       "versionDate": "2026-12-26T15:54:12Z",
       "versionDescription": "v1.13.3 (Build 36): Home hero 140pt outward top blur-fade bleed above the frame + 2-stage progressive blur (14pt -> 34pt from just below Dynamic Island upward, keeping actors' faces 100% sharp below Dynamic Island) fading smoothly into pure black on pull-down, plus fixed refresh toast/spinner overlap.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.13.3/Kino.ipa",
-      "size": 3143685,
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.13.6/Kino.ipa",
+      "size": 3144896,
       "minOSVersion": "17.0",
       "versions": [
         {
-          "version": "1.13.5",
-          "buildVersion": "38",
+          "version": "1.13.6",
+          "buildVersion": "39",
           "date": "2026-12-26T23:00:53Z",
           "localizedDescription": "v1.13.4 (Build 37): Home hero poster blur now starts below Dynamic Island, heavy blur to top border bleeding 240pt beyond it with long smooth fade-to-black gradient (no visible border line), poster offset down 80pt to compensate so heads stay clear; detail/series top blur likewise heavier with longer black fade.",
-          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.13.5/Kino.ipa",
-          "size": 3146137
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.13.6/Kino.ipa",
+          "size": 3144896
         },
         {
           "version": "1.13.3",
@@ -1031,7 +1031,7 @@
           "NSLocalNetworkUsageDescription": "Kino searches your local Wi-Fi network to discover AirPlay, Chromecast, and DLNA Smart TVs so you can cast movies to your TV or external display."
         }
       },
-      "buildVersion": "36"
+      "buildVersion": "39"
     }
   ],
   "news": [
