@@ -69,20 +69,34 @@ struct SeriesDetailView: View {
                                     urlString: series.representative.displayPosterUrl,
                                     fallbackUrlString: series.representative.displayBackdropUrl
                                 )
-                                .frame(width: pageWidth, height: 410)
+                                .frame(width: pageWidth, height: 372, alignment: .top)
                                 .clipped()
+                                .mask(
+                                    LinearGradient(
+                                        stops: [
+                                            .init(color: .clear, location: 0.0),
+                                            .init(color: .white.opacity(0.45), location: 0.05),
+                                            .init(color: .white.opacity(0.92), location: 0.11),
+                                            .init(color: .white, location: 0.15),
+                                            .init(color: .white, location: 1.0)
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                )
+                                .padding(.top, 58)
 
                                 LinearGradient(
                                     stops: [
-                                        .init(color: .black.opacity(0.12), location: 0.0),
-                                        .init(color: .clear, location: 0.35),
-                                        .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.70), location: 0.74),
+                                        .init(color: .clear, location: 0.0),
+                                        .init(color: .clear, location: 0.45),
+                                        .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.70), location: 0.76),
                                         .init(color: Color(red: 0.03, green: 0.035, blue: 0.05), location: 1.0)
                                     ],
                                     startPoint: .top,
                                     endPoint: .bottom
                                 )
-                                .frame(width: pageWidth, height: 410)
+                                .frame(width: pageWidth, height: 430)
 
                                 VStack(spacing: 8) {
                                     Text(series.showTitle)
@@ -116,7 +130,7 @@ struct SeriesDetailView: View {
                                 .padding(.horizontal, 20)
                                 .padding(.bottom, 16)
                             }
-                            .frame(width: pageWidth, height: 410)
+                            .frame(width: pageWidth, height: 430)
 
                             // Apple TV+ Solid White Primary Play Pill + Frosted Cast Pill
                             VStack(spacing: 10) {

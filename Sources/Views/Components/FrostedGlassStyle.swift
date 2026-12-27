@@ -590,44 +590,28 @@ struct KinoExtendedTopPosterBlur: View {
                 fallbackUrlString: fallbackUrl
             )
             .id(posterUrl + "|" + fallbackUrl)
-            .frame(width: geo.size.width + 140, height: 380)
-            .blur(radius: 44, opaque: true)
-            .frame(width: geo.size.width, height: 245, alignment: .top)
+            .frame(width: geo.size.width + 96, height: 460, alignment: .top)
+            .blur(radius: 36, opaque: true)
+            .frame(width: geo.size.width, height: 328, alignment: .top)
             .clipped()
             .mask(
                 LinearGradient(
                     stops: [
                         .init(color: .clear, location: 0.0),
-                        .init(color: .white.opacity(0.55), location: 0.28),
-                        .init(color: .white, location: 0.55),
-                        .init(color: .white, location: 0.78),
-                        .init(color: .white.opacity(0.40), location: 0.93),
+                        .init(color: .white.opacity(0.35), location: 0.28),
+                        .init(color: .white.opacity(0.88), location: 0.52),
+                        .init(color: .white, location: 0.61),
+                        .init(color: .white, location: 0.82),
+                        .init(color: .white.opacity(0.38), location: 0.93),
                         .init(color: .clear, location: 1.0)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
             )
-            .offset(y: -190)
-            .overlay(alignment: .top) {
-                // Fade-to-black ONLY above top border: height 190 = bleed,
-                // offset -190, ends exactly at top edge.
-                LinearGradient(
-                    stops: [
-                        .init(color: .black.opacity(0.94), location: 0.0),
-                        .init(color: .black.opacity(0.60), location: 0.60),
-                        .init(color: .black.opacity(0.25), location: 0.88),
-                        .init(color: .clear, location: 1.0)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(width: geo.size.width, height: 190)
-                .offset(y: -190)
-                .allowsHitTesting(false)
-            }
+            .offset(y: -200)
         }
-        .frame(height: 55)
+        .frame(height: 128)
         .ignoresSafeArea(edges: .top)
         .allowsHitTesting(false)
     }
