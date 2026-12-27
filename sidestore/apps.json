@@ -913,13 +913,22 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/cinemon_icon.png?v=8",
       "tintColor": "#1C1C1E",
       "category": "entertainment",
-      "version": "1.14.2",
-      "versionDate": "2026-12-27T09:26:26Z",
-      "versionDescription": "v1.14.2 (Build 45): Replaced 3-layer stepped blur stack with one ultra-smooth single-layer cosine-eased seamless top blur (zero double layers, zero banding, zero seam line), pure solid black backdrop behind Settings & black panels with smooth opacity fade-out on dismiss (zero blur behind Settings), and fluid full off-screen swipe-down travel (+340pt).",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.14.2/Kino.ipa",
-      "size": 3200439,
+      "version": "1.14.3",
+      "versionDate": "2026-12-27T09:58:08Z",
+      "versionDescription": "v1.14.3 (Build 46): Removed flipped mirror strip and GPU-flattened top-4pt edge clamp directly into the poster before a single continuous blur (100% eliminates the horizontal line on pull-down), and auto-clears the refresh toast immediately on a new pull-down so spinner & toast never overlap.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.14.3/Kino.ipa",
+      "size": 3200678,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.14.3",
+          "buildVersion": "46",
+          "date": "2026-12-27T09:58:08Z",
+          "localizedDescription": "v1.14.3 (Build 46): Removed flipped mirror strip and GPU-flattened top-4pt edge clamp directly into the poster before a single continuous blur (100% eliminates the horizontal line on pull-down), and auto-clears the refresh toast immediately on a new pull-down so spinner & toast never overlap.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.14.3/Kino.ipa",
+          "size": 3200678,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "1.14.2",
           "buildVersion": "45",
@@ -1050,7 +1059,7 @@
           "NSLocalNetworkUsageDescription": "Kino searches your local Wi-Fi network to discover AirPlay, Chromecast, and DLNA Smart TVs so you can cast movies to your TV or external display."
         }
       },
-      "buildVersion": "45"
+      "buildVersion": "46"
     }
   ],
   "news": [
