@@ -913,13 +913,22 @@
       "iconURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/cinemon_icon.png?v=8",
       "tintColor": "#1C1C1E",
       "category": "entertainment",
-      "version": "1.14.4",
-      "versionDate": "2026-12-27T10:29:08Z",
-      "versionDescription": "Unclipped 300pt extended top poster blur bleed glued directly to Movie & Series detail pages on 1:1 swipe-down dismiss.",
-      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.14.4/Kino.ipa",
-      "size": 3198918,
+      "version": "1.14.5",
+      "versionDate": "2026-12-27T11:05:40Z",
+      "versionDescription": "Glued 300pt extended top poster blur bleed mounted as a child UIHostingController at y=-300 directly on Movie & Series modals so SwiftUI/Metal never clips above y=0 on 1:1 swipe-down dismiss.",
+      "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.14.5/Kino.ipa",
+      "size": 3204905,
       "minOSVersion": "17.0",
       "versions": [
+        {
+          "version": "1.14.5",
+          "buildVersion": "48",
+          "date": "2026-12-27T11:05:40Z",
+          "localizedDescription": "Glued 300pt extended top poster blur bleed mounted as a child UIHostingController at y=-300 directly on Movie & Series modals so SwiftUI/Metal never clips above y=0 on 1:1 swipe-down dismiss.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/kino-v1.14.5/Kino.ipa",
+          "size": 3204905,
+          "minOSVersion": "17.0"
+        },
         {
           "version": "1.14.4",
           "buildVersion": "47",
