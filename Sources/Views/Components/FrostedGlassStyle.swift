@@ -530,28 +530,184 @@ struct KinoProgressiveTopPosterBlur: View {
     }
 }
 
-/// Overlay wrapper for MovieDetailView & SeriesDetailView using the exact same
-/// progressive blur (58pt -> 0pt) + top-edge last-color outward bleed (-300pt..0pt).
+/// Overlay wrapper for MovieDetailView & SeriesDetailView that attaches a dedicated
+/// child UIHostingController subview directly to the modal's host UIView at
+/// `frame = CGRect(x: 0, y: -bleedAbove, width: host.bounds.width, height: bleedAbove + 60)`.
+/// Because the child view renders in 100% positive local bounds (`0..360pt`), SwiftUI's
+/// `.blur()` + `.mask()` Metal pass NEVER clips at `y = 0`, and because it is a subview
+/// of `host`, it stays physically glued 1:1 to the page on drag & dismiss with zero separate animation.
 struct KinoExtendedTopPosterBlur: View {
     let posterUrl: String
     let fallbackUrl: String
     var posterHeight: CGFloat = 436
+    var bleedAbove: CGFloat = 300
 
     var body: some View {
-        GeometryReader { geo in
-            KinoProgressiveTopPosterBlur(
+        KinoGluedTopBleedBridge(
+            posterUrl: posterUrl,
+            fallbackUrl: fallbackUrl,
+            posterHeight: posterHeight,
+            bleedAbove: bleedAbove
+        )
+        .frame(height: 1)
+        .allowsHitTesting(false)
+    }
+}
+
+private struct KinoGluedTopBleedBridge: UIViewRepresentable {
+    let posterUrl: String
+    let fallbackUrl: String
+    let posterHeight: CGFloat
+    let bleedAbove: CGFloat
+
+    final class Coordinator {
+        weak var hostView: UIView?
+        var bleedHostVC: UIHostingController<KinoProgressiveTopPosterBlur>?
+        var posterUrl: String
+        var fallbackUrl: String
+        var posterHeight: CGFloat
+        var bleedAbove: CGFloat
+        private var lastRenderedKey: String = ""
+
+        init(posterUrl: String, fallbackUrl: String, posterHeight: CGFloat, bleedAbove: CGFloat) {
+            self.posterUrl = posterUrl
+            self.fallbackUrl = fallbackUrl
+            self.posterHeight = posterHeight
+            self.bleedAbove = bleedAbove
+        }
+
+        func attach(to host: UIView) {
+            host.clipsToBounds = false
+            host.superview?.clipsToBounds = false
+            hostView = host
+            syncBleedView(on: host)
+        }
+
+        func update(posterUrl: String, fallbackUrl: String, posterHeight: CGFloat, bleedAbove: CGFloat) {
+            self.posterUrl = posterUrl
+            self.fallbackUrl = fallbackUrl
+            self.posterHeight = posterHeight
+            self.bleedAbove = bleedAbove
+            if let host = hostView {
+                syncBleedView(on: host)
+            }
+        }
+
+        private func syncBleedView(on host: UIView) {
+            let w = max(host.bounds.width, UIScreen.main.bounds.width, 320)
+            let totalH = bleedAbove + 60
+            let key = "\(posterUrl)|\(fallbackUrl)|\(Int(w))|\(Int(posterHeight))|\(Int(bleedAbove))"
+            let root = KinoProgressiveTopPosterBlur(
                 posterUrl: posterUrl,
                 fallbackUrl: fallbackUrl,
-                width: max(geo.size.width, 320),
+                width: w,
                 posterHeight: posterHeight,
                 posterTopInset: 14,
-                bleedAbove: 300
+                bleedAbove: bleedAbove
             )
-            .offset(y: -300)
+
+            if let vc = bleedHostVC {
+                if lastRenderedKey != key {
+                    vc.rootView = root
+                    lastRenderedKey = key
+                }
+                let targetFrame = CGRect(x: 0, y: -bleedAbove, width: w, height: totalH)
+                if vc.view.frame != targetFrame {
+                    vc.view.frame = targetFrame
+                }
+                if vc.view.superview !== host {
+                    vc.view.removeFromSuperview()
+                    host.addSubview(vc.view)
+                }
+                host.bringSubviewToFront(vc.view)
+                return
+            }
+
+            let vc = UIHostingController(rootView: root)
+            vc.safeAreaRegions = []
+            vc.view.backgroundColor = .clear
+            vc.view.isOpaque = false
+            vc.view.isUserInteractionEnabled = false
+            vc.view.clipsToBounds = false
+            vc.view.frame = CGRect(x: 0, y: -bleedAbove, width: w, height: totalH)
+            vc.view.autoresizingMask = [.flexibleWidth]
+            host.addSubview(vc.view)
+            host.bringSubviewToFront(vc.view)
+            bleedHostVC = vc
+            lastRenderedKey = key
         }
-        .frame(height: 60)
-        .ignoresSafeArea(edges: .top)
-        .allowsHitTesting(false)
+
+        func detach() {
+            bleedHostVC?.view.removeFromSuperview()
+            bleedHostVC = nil
+            hostView = nil
+            lastRenderedKey = ""
+        }
+    }
+
+    final class InstallerView: UIView {
+        var onHostResolved: ((UIView) -> Void)?
+
+        private func resolveModalHostView() -> UIView? {
+            var responder: UIResponder? = self
+            while let next = responder {
+                if let vc = next as? UIViewController, let view = vc.view {
+                    return view
+                }
+                responder = next.next
+            }
+            var cur = superview
+            while let parent = cur?.superview, !(parent is UIWindow) {
+                cur = parent
+            }
+            return cur
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil, let host = resolveModalHostView() {
+                onHostResolved?(host)
+            }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if window != nil, let host = resolveModalHostView() {
+                onHostResolved?(host)
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(
+            posterUrl: posterUrl,
+            fallbackUrl: fallbackUrl,
+            posterHeight: posterHeight,
+            bleedAbove: bleedAbove
+        )
+    }
+
+    func makeUIView(context: Context) -> InstallerView {
+        let v = InstallerView()
+        v.backgroundColor = .clear
+        v.isUserInteractionEnabled = false
+        v.onHostResolved = { [weak coord = context.coordinator] host in
+            coord?.attach(to: host)
+        }
+        return v
+    }
+
+    func updateUIView(_ uiView: InstallerView, context: Context) {
+        context.coordinator.update(
+            posterUrl: posterUrl,
+            fallbackUrl: fallbackUrl,
+            posterHeight: posterHeight,
+            bleedAbove: bleedAbove
+        )
+    }
+
+    static func dismantleUIView(_ uiView: InstallerView, coordinator: Coordinator) {
+        coordinator.detach()
     }
 }
 
