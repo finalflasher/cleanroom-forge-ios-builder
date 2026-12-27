@@ -291,10 +291,8 @@ struct KinoPlayerView: View {
     }
 
     var body: some View {
-        let dragProgress = min(max(dragDownOffset / 380.0, 0), 1)
         let controlsDragOpacity = max(0.0, 1.0 - Double(min(max(dragDownOffset / 120.0, 0), 1)))
-        let windowBleedOpacity = isDismissingOut ? 0.0 : max(0.35, 1.0 - Double(dragProgress) * 0.60)
-        let blackCanvasOpacity = isDismissingOut ? 0.0 : max(0.0, 1.0 - Double(min(max(dragDownOffset / 65.0, 0), 1)))
+        let blackCanvasOpacity: Double = 1.0
 
         return ZStack {
             // Static frosted blur during drag (zero GPU kernel churn); smoothly unblurs ONLY on release
@@ -622,10 +620,6 @@ struct KinoPlayerView: View {
                         }
                     }
                     .frame(width: fullWidth, height: fullHeight)
-                    .mask {
-                        SoftBleedEdgeMask(progress: dragProgress)
-                    }
-                    .opacity(windowBleedOpacity)
                     .offset(y: dragDownOffset)
                     .ignoresSafeArea()
                 }
@@ -776,7 +770,7 @@ struct KinoPlayerView: View {
         } else if gestureAxis == .minimizeDown {
             if dragDownOffset > 72 || value.predictedEndTranslation.height > 140 {
                 impactHaptic.impactOccurred()
-                let dropY = max(UIScreen.main.bounds.height * 0.42, dragDownOffset + 140)
+                let dropY = max(UIScreen.main.bounds.height + 60, dragDownOffset + 240)
                 KinoPlayerWindowManager.shared.skipNextHideAnimation = true
                 withAnimation(.easeOut(duration: 0.26)) {
                     isDismissingOut = true
@@ -1434,10 +1428,6 @@ struct KinoPlayerView: View {
                 }
                 .ignoresSafeArea()
             }
-            .mask {
-                SoftBleedEdgeMask(progress: min(max(dragDownOffset / 380.0, 0), 1))
-            }
-            .opacity(isDismissingOut ? 0.0 : max(0.35, 1.0 - Double(min(dragDownOffset / 260.0, 1.0)) * 0.60))
             .offset(y: dragDownOffset)
             .ignoresSafeArea()
             .simultaneousGesture(
@@ -1463,7 +1453,7 @@ struct KinoPlayerView: View {
                         guard !showCastMoreMenu, dragDownOffset > 0 else { return }
                         if dragDownOffset > 72 || value.predictedEndTranslation.height > 140 {
                             impactHaptic.impactOccurred()
-                            let dropY = max(UIScreen.main.bounds.height * 0.42, dragDownOffset + 140)
+                            let dropY = max(UIScreen.main.bounds.height + 60, dragDownOffset + 240)
                             KinoPlayerWindowManager.shared.skipNextHideAnimation = true
                             withAnimation(.easeOut(duration: 0.26)) {
                                 isDismissingOut = true

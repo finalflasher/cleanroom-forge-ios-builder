@@ -13,7 +13,6 @@ struct SettingsView: View {
     @State private var pinInput = ""
 
     var body: some View {
-        ZStack(alignment: .top) {
         NavigationStack {
             ZStack {
                 KinoAmbientBackdrop(accent: Color(red: 0.14, green: 0.18, blue: 0.28))
@@ -117,7 +116,7 @@ struct SettingsView: View {
                         // Minimal App Version Footer
                         HStack {
                             Spacer()
-                            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.12.2"
+                            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.14.0"
                             Text("Cinemon \(version)")
                                 .font(.caption2.weight(.medium))
                                 .foregroundStyle(.white.opacity(0.32))
@@ -190,7 +189,6 @@ struct SettingsView: View {
             } message: {
                 Text("Enter your 18+ PIN to turn off content restriction.")
             }
-        }
         }
     }
 

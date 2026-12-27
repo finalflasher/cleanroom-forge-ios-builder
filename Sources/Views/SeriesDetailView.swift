@@ -49,7 +49,7 @@ struct SeriesDetailView: View {
 
                 ZStack {
                     ZStack {
-                        Color(red: 0.03, green: 0.035, blue: 0.05)
+                        Color.black
                         KinoCachedImage(
                             urlString: series.representative.displayPosterUrl,
                             fallbackUrlString: series.representative.displayBackdropUrl
@@ -90,8 +90,8 @@ struct SeriesDetailView: View {
                                     stops: [
                                         .init(color: .clear, location: 0.0),
                                         .init(color: .clear, location: 0.45),
-                                        .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.70), location: 0.76),
-                                        .init(color: Color(red: 0.03, green: 0.035, blue: 0.05), location: 1.0)
+                                        .init(color: Color.black.opacity(0.72), location: 0.76),
+                                        .init(color: Color.black, location: 1.0)
                                     ],
                                     startPoint: .top,
                                     endPoint: .bottom
@@ -299,7 +299,8 @@ struct SeriesDetailView: View {
 
         KinoExtendedTopPosterBlur(
             posterUrl: series.representative.displayPosterUrl,
-            fallbackUrl: series.representative.displayBackdropUrl
+            fallbackUrl: series.representative.displayBackdropUrl,
+            posterHeight: 416
         )
         }
     }

@@ -419,7 +419,7 @@ struct HomeView: View {
                 }
             }
             .background(
-                Color(red: 0.03, green: 0.035, blue: 0.05)
+                Color.black
                     .ignoresSafeArea()
             )
             .ignoresSafeArea(edges: .top)
@@ -865,32 +865,15 @@ struct HomeView: View {
                             )
                             .padding(.top, bleedAbove + posterTopInset)
 
-                            // 2. Blur transition remapped strictly to Purple zone (0..58pt) + 300pt outward blur-to-black bleed (-300..0pt):
-                            //    0% blur at y = 58pt (Dynamic Island bottom) -> 100% lush blur at y = 0pt -> lazy fade to black at -300pt!
-                            KinoCachedImage(
-                                urlString: movie.displayPosterUrl,
-                                fallbackUrlString: movie.displayBackdropUrl
+                            // 2. True 3-stage pixel-aligned progressive blur (58pt -> 14pt) + exact top-edge last-color bleed (-300..14pt)
+                            KinoProgressiveTopPosterBlur(
+                                posterUrl: movie.displayPosterUrl,
+                                fallbackUrl: movie.displayBackdropUrl,
+                                width: screenWidth,
+                                posterHeight: posterHeight,
+                                posterTopInset: posterTopInset,
+                                bleedAbove: bleedAbove
                             )
-                            .frame(width: screenWidth + 104, height: posterHeight + 140, alignment: .top)
-                            .blur(radius: 38, opaque: true)
-                            .frame(width: screenWidth, height: bleedAbove + diBottom, alignment: .top)
-                            .clipped()
-                            .mask(
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: .clear, location: 0.0),
-                                        .init(color: .white.opacity(0.24), location: 0.22),
-                                        .init(color: .white.opacity(0.62), location: 0.48),
-                                        .init(color: .white.opacity(0.92), location: 0.72),
-                                        .init(color: .white, location: 0.84),
-                                        .init(color: .white.opacity(0.55), location: 0.92),
-                                        .init(color: .clear, location: 1.0)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                            .allowsHitTesting(false)
                         }
                         .frame(width: screenWidth, height: totalSlideHeight, alignment: .top)
 
@@ -899,8 +882,8 @@ struct HomeView: View {
                             stops: [
                                 .init(color: .clear, location: 0.0),
                                 .init(color: .clear, location: 0.56),
-                                .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.55), location: 0.76),
-                                .init(color: Color(red: 0.03, green: 0.035, blue: 0.05), location: 1.0)
+                                .init(color: Color.black.opacity(0.58), location: 0.76),
+                                .init(color: Color.black, location: 1.0)
                             ],
                             startPoint: .top,
                             endPoint: .bottom

@@ -188,7 +188,7 @@ struct MovieDetailView: View {
                 ZStack {
                     // Ambient blurred poster backdrop so matte frosted glass buttons refract real color
                     ZStack {
-                        Color(red: 0.03, green: 0.035, blue: 0.05)
+                        Color.black
                         KinoCachedImage(
                             urlString: currentMovie.displayPosterUrl,
                             fallbackUrlString: currentMovie.displayBackdropUrl
@@ -235,8 +235,8 @@ struct MovieDetailView: View {
                                         stops: [
                                             .init(color: .clear, location: 0.0),
                                             .init(color: .clear, location: 0.45),
-                                            .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.70), location: 0.76),
-                                            .init(color: Color(red: 0.03, green: 0.035, blue: 0.05), location: 1.0)
+                                            .init(color: Color.black.opacity(0.72), location: 0.76),
+                                            .init(color: Color.black, location: 1.0)
                                         ],
                                         startPoint: .top,
                                         endPoint: .bottom
@@ -570,7 +570,8 @@ struct MovieDetailView: View {
 
         KinoExtendedTopPosterBlur(
             posterUrl: currentMovie.displayPosterUrl,
-            fallbackUrl: currentMovie.displayBackdropUrl
+            fallbackUrl: currentMovie.displayBackdropUrl,
+            posterHeight: 436
         )
         }
     }

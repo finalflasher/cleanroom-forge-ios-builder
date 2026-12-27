@@ -30,6 +30,8 @@ struct ContentView: View {
 
     @State private var miniPlayerDragX: CGFloat = 0
     @State private var castMovieRequest: MovieItem? = nil
+    @State private var showLaunchSplash = true
+    @State private var launchMinTimeElapsed = false
 
     private let impactHaptic = UIImpactFeedbackGenerator(style: .light)
 
@@ -48,9 +50,9 @@ struct ContentView: View {
                     LinearGradient(
                         stops: [
                             .init(color: .clear, location: 0.0),
-                            .init(color: Color(red: 0.03, green: 0.035, blue: 0.05).opacity(0.75), location: 0.36),
-                            .init(color: Color(red: 0.03, green: 0.035, blue: 0.05), location: 0.72),
-                            .init(color: Color(red: 0.03, green: 0.035, blue: 0.05), location: 1.0)
+                            .init(color: Color.black.opacity(0.78), location: 0.36),
+                            .init(color: Color.black, location: 0.72),
+                            .init(color: Color.black, location: 1.0)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
@@ -92,6 +94,12 @@ struct ContentView: View {
                 .ignoresSafeArea(.keyboard, edges: .bottom)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+
+            if showLaunchSplash {
+                CinemonLaunchSplashView()
+                    .transition(.opacity)
+                    .zIndex(999)
+            }
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .animation(.spring(response: 0.30, dampingFraction: 0.86), value: playback.isMinimized)
@@ -108,7 +116,27 @@ struct ContentView: View {
                 .fontDesign(.rounded)
         }
         .task {
-            await repo.refreshAll(force: repo.mainMovies.isEmpty)
+            async let refreshTask: Void = repo.refreshAll(force: repo.mainMovies.isEmpty)
+            try? await Task.sleep(nanoseconds: 420_000_000)
+            launchMinTimeElapsed = true
+            tryDismissLaunchSplash()
+            await refreshTask
+            tryDismissLaunchSplash(force: true)
+        }
+        .onChange(of: repo.groupedMainCatalog.count) { _, _ in
+            tryDismissLaunchSplash()
+        }
+        .onChange(of: repo.isLoadingMain) { _, _ in
+            tryDismissLaunchSplash()
+        }
+    }
+
+    private func tryDismissLaunchSplash(force: Bool = false) {
+        guard showLaunchSplash else { return }
+        let ready = !repo.groupedMainCatalog.isEmpty || (!repo.isLoadingMain && repo.errorMessage != nil) || force
+        guard launchMinTimeElapsed && ready else { return }
+        withAnimation(.easeOut(duration: 0.34)) {
+            showLaunchSplash = false
         }
     }
 
@@ -217,5 +245,38 @@ struct ContentView: View {
             playback.expandFromMiniPlayer()
         }
         .padding(.horizontal, 12)
+    }
+}
+
+// MARK: - Seamless Apple-Style OLED Launch & Loading Screen
+
+private struct CinemonLaunchSplashView: View {
+    var body: some View {
+        ZStack {
+            Color.black
+                .ignoresSafeArea()
+
+            VStack(spacing: 22) {
+                Image("LaunchLogo")
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(width: 92, height: 92)
+                    .shadow(color: .white.opacity(0.08), radius: 18, y: 4)
+
+                VStack(spacing: 12) {
+                    Text("Cinemon")
+                        .font(.system(size: 20, weight: .semibold, design: .rounded))
+                        .tracking(0.4)
+                        .foregroundStyle(.white.opacity(0.92))
+
+                    ProgressView()
+                        .progressViewStyle(.circular)
+                        .tint(.white.opacity(0.75))
+                        .scaleEffect(0.92)
+                }
+            }
+        }
+        .allowsHitTesting(true)
     }
 }
