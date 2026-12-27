@@ -595,18 +595,17 @@ struct KinoExtendedTopPosterBlur: View {
             .id(posterUrl + "|" + fallbackUrl)
             .frame(width: geo.size.width + 104, height: 500, alignment: .top)
             .blur(radius: 38, opaque: true)
-            .frame(width: geo.size.width, height: 428, alignment: .top)
+            .frame(width: geo.size.width, height: 358, alignment: .top)
             .clipped()
             .mask(
                 LinearGradient(
                     stops: [
                         .init(color: .clear, location: 0.0),
-                        .init(color: .white.opacity(0.24), location: 0.18),
-                        .init(color: .white.opacity(0.62), location: 0.40),
-                        .init(color: .white.opacity(0.90), location: 0.58),
-                        .init(color: .white, location: 0.70),
+                        .init(color: .white.opacity(0.24), location: 0.22),
+                        .init(color: .white.opacity(0.62), location: 0.48),
+                        .init(color: .white.opacity(0.92), location: 0.72),
                         .init(color: .white, location: 0.84),
-                        .init(color: .white.opacity(0.38), location: 0.94),
+                        .init(color: .white.opacity(0.55), location: 0.92),
                         .init(color: .clear, location: 1.0)
                     ],
                     startPoint: .top,
@@ -615,7 +614,7 @@ struct KinoExtendedTopPosterBlur: View {
             )
             .offset(y: -300)
         }
-        .frame(height: 128)
+        .frame(height: 58)
         .ignoresSafeArea(edges: .top)
         .allowsHitTesting(false)
     }

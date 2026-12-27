@@ -831,9 +831,10 @@ struct HomeView: View {
         let heroes = repo.heroEntries
         let baseHeight: CGFloat = 516
         let diBottom: CGFloat = 58
+        let posterTopInset: CGFloat = 14
         let bleedAbove: CGFloat = 300
         let totalSlideHeight = baseHeight + bleedAbove
-        let posterHeight = baseHeight - diBottom
+        let posterHeight = baseHeight - posterTopInset
 
         return VStack(spacing: 0) {
             TabView(selection: $heroIndex) {
@@ -841,37 +842,8 @@ struct HomeView: View {
                     let movie = entry.representative
                     ZStack(alignment: .bottom) {
                         ZStack(alignment: .top) {
-                            // 1. Tall, gradual 300pt outward blurred bleed: 100% lush poster blur across Dynamic Island (0..58pt)
-                            //    extending 300pt ABOVE the top bezel and fading lazily into pure black on pull-down,
-                            //    while overlapping 70pt below Dynamic Island bottom so zero poster top edge ever shows!
-                            KinoCachedImage(
-                                urlString: movie.displayPosterUrl,
-                                fallbackUrlString: movie.displayBackdropUrl
-                            )
-                            .frame(width: screenWidth + 104, height: posterHeight + 140, alignment: .top)
-                            .blur(radius: 38, opaque: true)
-                            .frame(width: screenWidth, height: bleedAbove + diBottom + 70, alignment: .top)
-                            .clipped()
-                            .mask(
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: .clear, location: 0.0),
-                                        .init(color: .white.opacity(0.24), location: 0.18),
-                                        .init(color: .white.opacity(0.62), location: 0.40),
-                                        .init(color: .white.opacity(0.90), location: 0.58),
-                                        .init(color: .white, location: 0.70),
-                                        .init(color: .white, location: 0.84),
-                                        .init(color: .white.opacity(0.38), location: 0.94),
-                                        .init(color: .clear, location: 1.0)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                            .allowsHitTesting(false)
-
-                            // 2. Sharp hero poster fitted cleanly to Dynamic Island bottom (58pt) so ZERO heads are cut off,
-                            //    with a soft top feather melting seamlessly into the blurred bleed above (zero top line!).
+                            // 1. Sharp hero poster: 100% sharp from Dynamic Island bottom (58pt) downward (ZERO blur in Red zone!),
+                            //    feathering softly exclusively inside the Purple zone (14..58pt).
                             KinoCachedImage(
                                 urlString: movie.displayPosterUrl,
                                 fallbackUrlString: movie.displayBackdropUrl
@@ -882,16 +854,43 @@ struct HomeView: View {
                                 LinearGradient(
                                     stops: [
                                         .init(color: .clear, location: 0.0),
-                                        .init(color: .white.opacity(0.45), location: 0.045),
-                                        .init(color: .white.opacity(0.92), location: 0.095),
-                                        .init(color: .white, location: 0.135),
+                                        .init(color: .white.opacity(0.42), location: 0.035),
+                                        .init(color: .white.opacity(0.88), location: 0.072),
+                                        .init(color: .white, location: 0.092),
                                         .init(color: .white, location: 1.0)
                                     ],
                                     startPoint: .top,
                                     endPoint: .bottom
                                 )
                             )
-                            .padding(.top, bleedAbove + diBottom)
+                            .padding(.top, bleedAbove + posterTopInset)
+
+                            // 2. Blur transition remapped strictly to Purple zone (0..58pt) + 300pt outward blur-to-black bleed (-300..0pt):
+                            //    0% blur at y = 58pt (Dynamic Island bottom) -> 100% lush blur at y = 0pt -> lazy fade to black at -300pt!
+                            KinoCachedImage(
+                                urlString: movie.displayPosterUrl,
+                                fallbackUrlString: movie.displayBackdropUrl
+                            )
+                            .frame(width: screenWidth + 104, height: posterHeight + 140, alignment: .top)
+                            .blur(radius: 38, opaque: true)
+                            .frame(width: screenWidth, height: bleedAbove + diBottom, alignment: .top)
+                            .clipped()
+                            .mask(
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: .clear, location: 0.0),
+                                        .init(color: .white.opacity(0.24), location: 0.22),
+                                        .init(color: .white.opacity(0.62), location: 0.48),
+                                        .init(color: .white.opacity(0.92), location: 0.72),
+                                        .init(color: .white, location: 0.84),
+                                        .init(color: .white.opacity(0.55), location: 0.92),
+                                        .init(color: .clear, location: 1.0)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                            .allowsHitTesting(false)
                         }
                         .frame(width: screenWidth, height: totalSlideHeight, alignment: .top)
 

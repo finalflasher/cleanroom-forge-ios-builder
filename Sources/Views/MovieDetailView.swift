@@ -214,22 +214,22 @@ struct MovieDetailView: View {
                                         urlString: currentMovie.displayPosterUrl,
                                         fallbackUrlString: currentMovie.displayBackdropUrl
                                     )
-                                    .frame(width: pageWidth, height: 392, alignment: .top)
+                                    .frame(width: pageWidth, height: 436, alignment: .top)
                                     .clipped()
                                     .mask(
                                         LinearGradient(
                                             stops: [
                                                 .init(color: .clear, location: 0.0),
-                                                .init(color: .white.opacity(0.45), location: 0.05),
-                                                .init(color: .white.opacity(0.92), location: 0.11),
-                                                .init(color: .white, location: 0.15),
+                                                .init(color: .white.opacity(0.42), location: 0.04),
+                                                .init(color: .white.opacity(0.88), location: 0.085),
+                                                .init(color: .white, location: 0.105),
                                                 .init(color: .white, location: 1.0)
                                             ],
                                             startPoint: .top,
                                             endPoint: .bottom
                                         )
                                     )
-                                    .padding(.top, 58)
+                                    .padding(.top, 14)
 
                                     LinearGradient(
                                         stops: [
