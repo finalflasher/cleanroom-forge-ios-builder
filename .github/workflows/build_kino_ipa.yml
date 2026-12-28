@@ -121,3 +121,91 @@ jobs:
               --title "Kino v${VER} (Build ${BUILD})" \
               --notes-file "$NOTES_FILE"
           fi
+
+      - name: Update SideStore Feed (photosphere-hdr-pro/sidestore/apps.json)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Info.plist)
+          BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" Info.plist)
+          SIZE=$(stat -f%z Kino.ipa)
+          DATE_ISO=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          DL_URL="https://github.com/${{ github.repository }}/releases/download/kino-v${VER}/Kino.ipa"
+          COMMIT_MSG=$(git log -1 --pretty=%s)
+
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          TMP_DIR=$(mktemp -d)
+          git clone --depth 1 --branch photosphere-hdr-pro --single-branch \
+            "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" \
+            "$TMP_DIR/repo"
+
+          VER="$VER" BUILD="$BUILD" SIZE="$SIZE" DATE_ISO="$DATE_ISO" DL_URL="$DL_URL" COMMIT_MSG="$COMMIT_MSG" \
+          python3 - "$TMP_DIR/repo/sidestore/apps.json" <<'PY'
+          import json, os, sys
+
+          path = sys.argv[1]
+          ver = os.environ["VER"]
+          build = os.environ["BUILD"]
+          size = int(os.environ["SIZE"])
+          date_iso = os.environ["DATE_ISO"]
+          dl_url = os.environ["DL_URL"]
+          desc = os.environ["COMMIT_MSG"].strip() or f"Cinemon v{ver} (Build {build})"
+
+          with open(path, "r", encoding="utf-8") as f:
+              data = json.load(f)
+
+          found = False
+          for app in data.get("apps", []):
+              if app.get("bundleIdentifier") == "com.finalflasher.kino":
+                  found = True
+                  app["version"] = ver
+                  app["buildVersion"] = build
+                  app["versionDate"] = date_iso
+                  app["versionDescription"] = desc
+                  app["downloadURL"] = dl_url
+                  app["size"] = size
+                  versions = [v for v in app.get("versions", []) if v.get("version") != ver]
+                  versions.insert(0, {
+                      "version": ver,
+                      "buildVersion": build,
+                      "date": date_iso,
+                      "localizedDescription": desc,
+                      "downloadURL": dl_url,
+                      "size": size,
+                      "minOSVersion": "17.0",
+                  })
+                  app["versions"] = versions
+                  break
+
+          if not found:
+              raise SystemExit("com.finalflasher.kino not found in sidestore/apps.json")
+
+          out = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+          json.loads(out)
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(out)
+          print(f"Updated sidestore/apps.json -> Cinemon v{ver} (Build {build}, {size} bytes)")
+          PY
+
+          git -C "$TMP_DIR/repo" add sidestore/apps.json
+          if git -C "$TMP_DIR/repo" diff --cached --quiet; then
+            echo "sidestore/apps.json already up to date."
+            exit 0
+          fi
+
+          git -C "$TMP_DIR/repo" commit -m "sidestore: auto-publish Cinemon v${VER} (Build ${BUILD}) [skip ci]"
+          for attempt in 1 2 3; do
+            if git -C "$TMP_DIR/repo" push origin photosphere-hdr-pro; then
+              echo "Pushed SideStore feed update on attempt ${attempt}."
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Failed to push sidestore/apps.json after 3 attempts" >&2
+              exit 1
+            fi
+            echo "Push conflict — rebasing and retrying (attempt ${attempt})..."
+            git -C "$TMP_DIR/repo" pull --rebase origin photosphere-hdr-pro
+          done
+          rm -rf "$TMP_DIR"
