@@ -10,13 +10,13 @@ permissions:
 
 jobs:
   build-kino:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     steps:
       - name: Checkout kino-ios
         uses: actions/checkout@v4
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
 
       - name: Generate Xcode Project
         run: xcodegen generate
