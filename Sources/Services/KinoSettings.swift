@@ -229,8 +229,20 @@ final class KinoSettings: ObservableObject {
     }
 
     private func persistBookmarks() {
-        if let data = try? JSONEncoder().encode(bookmarksMap) {
-            defaults.set(data, forKey: "kino_scene_bookmarks_v1")
+        let snapshot = bookmarksMap
+        Task.detached(priority: .utility) {
+            if let data = try? JSONEncoder().encode(snapshot) {
+                UserDefaults.standard.set(data, forKey: "kino_scene_bookmarks_v1")
+            }
+        }
+    }
+
+    private func persistProgress() {
+        let snapshot = progressMap
+        Task.detached(priority: .utility) {
+            if let data = try? JSONEncoder().encode(snapshot) {
+                UserDefaults.standard.set(data, forKey: "kino_watch_progress_v1")
+            }
         }
     }
 
@@ -241,16 +253,12 @@ final class KinoSettings: ObservableObject {
         if entry.isFinished {
             watchedKeys.insert(mediaKey)
         }
-        if let data = try? JSONEncoder().encode(progressMap) {
-            defaults.set(data, forKey: "kino_watch_progress_v1")
-        }
+        persistProgress()
     }
 
     func clearProgress(mediaKey: String) {
         progressMap.removeValue(forKey: mediaKey)
-        if let data = try? JSONEncoder().encode(progressMap) {
-            defaults.set(data, forKey: "kino_watch_progress_v1")
-        }
+        persistProgress()
     }
 
     func resetDefaultAlbums() {

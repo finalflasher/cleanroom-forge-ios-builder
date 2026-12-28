@@ -189,14 +189,13 @@ struct MovieDetailView: View {
                     // Ambient blurred poster backdrop so matte frosted glass buttons refract real color
                     ZStack {
                         Color.black
-                        KinoCachedImage(
+                        KinoAmbientBlurredImage(
                             urlString: currentMovie.displayPosterUrl,
                             fallbackUrlString: currentMovie.displayBackdropUrl
                         )
                         .frame(width: pageWidth, height: proxy.size.height)
                         .clipped()
-                        .blur(radius: 65)
-                        .opacity(0.26)
+                        .opacity(0.32)
                         Color.black.opacity(0.42)
                     }
                     .ignoresSafeArea()

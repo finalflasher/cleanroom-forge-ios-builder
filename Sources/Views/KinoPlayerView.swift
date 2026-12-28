@@ -1441,12 +1441,10 @@ struct KinoPlayerView: View {
                 ZStack {
                     Color(red: 0.04, green: 0.045, blue: 0.06)
                     if let poster = playback.currentMovie?.displayPosterUrl ?? playback.currentMovie?.displayBackdropUrl {
-                        KinoCachedImage(urlString: poster)
-                            .scaledToFill()
+                        KinoAmbientBlurredImage(urlString: poster)
                             .frame(width: pageWidth, height: pageHeight + 160)
                             .clipped()
-                            .blur(radius: 75)
-                            .opacity(0.42)
+                            .opacity(0.46)
                     }
                     LinearGradient(
                         colors: [.black.opacity(0.32), .black.opacity(0.58)],

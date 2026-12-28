@@ -5,11 +5,13 @@ import Combine
 final class KinoRepository: ObservableObject {
     static let shared = KinoRepository()
 
+    private var suppressRebuild = false
+
     @Published var mainMovies: [MovieItem] = [] {
-        didSet { rebuildCatalogCaches() }
+        didSet { if !suppressRebuild { rebuildCatalogCaches() } }
     }
     @Published var vault4KMovies: [MovieItem] = [] {
-        didSet { rebuildCatalogCaches() }
+        didSet { if !suppressRebuild { rebuildCatalogCaches() } }
     }
     @Published var isLoadingMain = false
     @Published var isLoadingVault = false
@@ -43,7 +45,6 @@ final class KinoRepository: ObservableObject {
 
     private init() {
         loadCachesFromDisk()
-        rebuildCatalogCaches()
         restrictCancellable = KinoSettings.shared.$restrict18Plus
             .dropFirst()
             .sink { [weak self] _ in
@@ -211,20 +212,21 @@ final class KinoRepository: ObservableObject {
     }
 
     func refreshAll(force: Bool = false) async {
-        await refreshMainLibrary(force: force)
-        await refreshVault4K(force: force)
+        async let mainTask: Void = refreshMainLibrary(force: force)
+        async let vaultTask: Void = refreshVault4K(force: force)
+        _ = await (mainTask, vaultTask)
         startBackgroundMetadataEnrichment()
     }
 
-    /// Full pull-to-refresh database sync: bypasses URL cache, re-fetches both Google Photos albums,
-    /// re-applies latest categorizer rules, and resumes metadata enrichment.
+    /// Full pull-to-refresh database sync: re-fetches both Google Photos albums in parallel,
+    /// re-applies latest categorizer rules in a single batched rebuild, and resumes metadata enrichment.
     @discardableResult
     func pullToRefreshDatabase() async -> Int {
-        URLCache.shared.removeAllCachedResponses()
         isLoadingMain = false
         isLoadingVault = false
-        await refreshMainLibrary(force: true)
-        await refreshVault4K(force: true)
+        async let mainTask: Void = refreshMainLibrary(force: true)
+        async let vaultTask: Void = refreshVault4K(force: true)
+        _ = await (mainTask, vaultTask)
 
         // Clear empty-poster cache entries & re-format CamelCase titles + re-apply latest categorizer rules
         metaCache = metaCache.filter { !$0.value.posterUrl.isEmpty }
@@ -237,7 +239,6 @@ final class KinoRepository: ObservableObject {
             }
             updatedMain[idx].meta.category = MovieCategorizer.categoryFor(updatedMain[idx])
         }
-        mainMovies = updatedMain
 
         var updatedVault = vault4KMovies
         for idx in updatedVault.indices {
@@ -248,7 +249,12 @@ final class KinoRepository: ObservableObject {
             }
             updatedVault[idx].meta.category = MovieCategorizer.categoryFor(updatedVault[idx])
         }
+
+        suppressRebuild = true
+        mainMovies = updatedMain
         vault4KMovies = updatedVault
+        suppressRebuild = false
+        rebuildCatalogCaches()
 
         saveMoviesInBackground(mainMovies, to: mainCacheURL)
         saveMoviesInBackground(vault4KMovies, to: vaultCacheURL)
@@ -488,31 +494,46 @@ final class KinoRepository: ObservableObject {
     private func commitMetadataBatch(_ batch: [(String, EnrichedMeta)]) {
         var mainCopy = mainMovies
         var vaultCopy = vault4KMovies
-        var changed = false
+        var mainIndexByKey: [String: Int] = [:]
+        mainIndexByKey.reserveCapacity(mainCopy.count)
+        for (idx, item) in mainCopy.enumerated() {
+            mainIndexByKey[item.mediaKey] = idx
+        }
+        var vaultIndexByKey: [String: Int] = [:]
+        vaultIndexByKey.reserveCapacity(vaultCopy.count)
+        for (idx, item) in vaultCopy.enumerated() {
+            vaultIndexByKey[item.mediaKey] = idx
+        }
 
+        var mainChanged = false
+        var vaultChanged = false
         for (mediaKey, meta) in batch {
             metaCache[mediaKey] = meta
-            if let idx = mainCopy.firstIndex(where: { $0.mediaKey == mediaKey }) {
+            if let idx = mainIndexByKey[mediaKey] {
                 mainCopy[idx].meta = meta
-                changed = true
+                mainChanged = true
             }
-            if let idx = vaultCopy.firstIndex(where: { $0.mediaKey == mediaKey }) {
+            if let idx = vaultIndexByKey[mediaKey] {
                 vaultCopy[idx].meta = meta
-                changed = true
+                vaultChanged = true
             }
         }
 
-        if changed {
-            mainMovies = mainCopy
-            vault4KMovies = vaultCopy
+        if mainChanged || vaultChanged {
+            suppressRebuild = true
+            if mainChanged { mainMovies = mainCopy }
+            if vaultChanged { vault4KMovies = vaultCopy }
+            suppressRebuild = false
+            rebuildCatalogCaches()
+
             saveMetaCacheInBackground()
-            saveMoviesInBackground(mainCopy, to: mainCacheURL)
-            saveMoviesInBackground(vaultCopy, to: vaultCacheURL)
+            if mainChanged { saveMoviesInBackground(mainCopy, to: mainCacheURL) }
+            if vaultChanged { saveMoviesInBackground(vaultCopy, to: vaultCacheURL) }
         }
     }
 
     private func applyCachedMeta(to items: [MovieItem], existing: [MovieItem]) -> [MovieItem] {
-        let existingByKey = Dictionary(uniqueKeysWithValues: existing.map { ($0.mediaKey, $0) })
+        let existingByKey = Dictionary(existing.map { ($0.mediaKey, $0) }, uniquingKeysWith: { _, latest in latest })
         return items.map { item in
             var copy = item
             if let old = existingByKey[item.mediaKey] {
@@ -538,6 +559,7 @@ final class KinoRepository: ObservableObject {
     }
 
     private func loadCachesFromDisk() {
+        suppressRebuild = true
         if let data = try? Data(contentsOf: metaCacheURL),
            let decoded = try? JSONDecoder().decode([String: EnrichedMeta].self, from: data) {
             metaCache = decoded
@@ -550,6 +572,8 @@ final class KinoRepository: ObservableObject {
            let decoded = try? JSONDecoder().decode([MovieItem].self, from: data) {
             vault4KMovies = applyCachedMeta(to: decoded, existing: [])
         }
+        suppressRebuild = false
+        rebuildCatalogCaches()
     }
 
     private func saveMoviesInBackground(_ movies: [MovieItem], to url: URL) {

@@ -1,26 +1,43 @@
 import SwiftUI
 import UIKit
 
-private struct HomeScrollOffsetKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
-    }
+/// Isolated pull-to-refresh state so 120fps pull-down offset changes ONLY re-render
+/// the tiny `HomePullIndicatorOverlay` pill — never the entire 1,300-line `HomeView` tree.
+@MainActor
+private final class HomePullState: ObservableObject {
+    @Published var pullDownOffset: CGFloat = 0
+    @Published var isPullRefreshing: Bool = false
+    @Published var refreshToastMessage: String? = nil
+    var didTriggerPullHaptic: Bool = false
 }
 
 /// Native UIKit KVO observer for Home's vertical UIScrollView.
-/// Reports exact pull-down distance (0 at rest, >0 when pulling down into the top black area)
-/// and downward scroll distance at 120fps without NavigationStack coordinate-space issues.
+/// Reports pull-down distance (0 at rest, >0 when pulling down into the top bleed area),
+/// downward scroll distance, and drag-release refresh trigger at 120fps without causing
+/// double SwiftUI `.refreshable` spinners or `HomeView.body` churn.
 private struct KinoHomeScrollObserver: UIViewRepresentable {
-    var onMetrics: (CGFloat, CGFloat) -> Void
+    var onPullDown: (CGFloat) -> Void
+    var onScrolledDown: (CGFloat) -> Void
+    var onReleaseRefresh: () -> Void
 
     final class Coordinator: NSObject {
-        var onMetrics: (CGFloat, CGFloat) -> Void
-        private var observation: NSKeyValueObservation?
+        var onPullDown: (CGFloat) -> Void
+        var onScrolledDown: (CGFloat) -> Void
+        var onReleaseRefresh: () -> Void
+        private var offsetObservation: NSKeyValueObservation?
+        private var draggingObservation: NSKeyValueObservation?
         private weak var observedScrollView: UIScrollView?
+        private var lastPullDown: CGFloat = 0
+        private var wasDragging = false
 
-        init(onMetrics: @escaping (CGFloat, CGFloat) -> Void) {
-            self.onMetrics = onMetrics
+        init(
+            onPullDown: @escaping (CGFloat) -> Void,
+            onScrolledDown: @escaping (CGFloat) -> Void,
+            onReleaseRefresh: @escaping () -> Void
+        ) {
+            self.onPullDown = onPullDown
+            self.onScrolledDown = onScrolledDown
+            self.onReleaseRefresh = onReleaseRefresh
         }
 
         private func isHorizontalScrollView(_ sv: UIScrollView) -> Bool {
@@ -40,7 +57,6 @@ private struct KinoHomeScrollObserver: UIViewRepresentable {
         }
 
         func attach(from view: UIView) {
-            // Walk up to find the enclosing UIScrollView or owning UIViewController.view
             var cur: UIView? = view.superview
             var targetSV: UIScrollView?
             while let v = cur {
@@ -61,22 +77,43 @@ private struct KinoHomeScrollObserver: UIViewRepresentable {
                 }
             }
             guard let sv = targetSV, sv !== observedScrollView else { return }
-            observation?.invalidate()
+            offsetObservation?.invalidate()
+            draggingObservation?.invalidate()
             observedScrollView = sv
-            observation = sv.observe(\.contentOffset, options: [.new]) { [weak self] scrollView, _ in
+            sv.alwaysBounceVertical = true
+
+            offsetObservation = sv.observe(\.contentOffset, options: [.new]) { [weak self] scrollView, _ in
+                guard let self else { return }
                 let topEdge = -scrollView.adjustedContentInset.top
                 let pullDown = max(0, topEdge - scrollView.contentOffset.y)
                 let scrolledDown = max(0, scrollView.contentOffset.y - topEdge)
+                self.lastPullDown = pullDown
                 DispatchQueue.main.async {
-                    self?.onMetrics(pullDown, scrolledDown)
+                    self.onPullDown(pullDown)
+                    self.onScrolledDown(scrolledDown)
                 }
+            }
+
+            draggingObservation = sv.observe(\.isDragging, options: [.new]) { [weak self] scrollView, _ in
+                guard let self else { return }
+                let dragging = scrollView.isDragging
+                if self.wasDragging && !dragging && self.lastPullDown >= 66 {
+                    DispatchQueue.main.async {
+                        self.onReleaseRefresh()
+                    }
+                }
+                self.wasDragging = dragging
             }
         }
 
         func detach() {
-            observation?.invalidate()
-            observation = nil
+            offsetObservation?.invalidate()
+            draggingObservation?.invalidate()
+            offsetObservation = nil
+            draggingObservation = nil
             observedScrollView = nil
+            wasDragging = false
+            lastPullDown = 0
         }
     }
 
@@ -93,7 +130,11 @@ private struct KinoHomeScrollObserver: UIViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onMetrics: onMetrics)
+        Coordinator(
+            onPullDown: onPullDown,
+            onScrolledDown: onScrolledDown,
+            onReleaseRefresh: onReleaseRefresh
+        )
     }
 
     func makeUIView(context: Context) -> ProbeView {
@@ -107,7 +148,9 @@ private struct KinoHomeScrollObserver: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: ProbeView, context: Context) {
-        context.coordinator.onMetrics = onMetrics
+        context.coordinator.onPullDown = onPullDown
+        context.coordinator.onScrolledDown = onScrolledDown
+        context.coordinator.onReleaseRefresh = onReleaseRefresh
         if uiView.window != nil {
             context.coordinator.attach(from: uiView)
         }
@@ -118,6 +161,59 @@ private struct KinoHomeScrollObserver: UIViewRepresentable {
     }
 }
 
+private struct HomePullIndicatorOverlay: View {
+    @ObservedObject var state: HomePullState
+    let searchActive: Bool
+    let topSafeInset: CGFloat
+
+    var body: some View {
+        ZStack {
+            if state.isPullRefreshing {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .tint(.white)
+                        .scaleEffect(0.82)
+                    Text("Refreshing library…")
+                        .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .frostedCapsule(strokeOpacity: 0.18)
+                .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
+                .transition(.opacity)
+            } else if let msg = state.refreshToastMessage {
+                HStack(spacing: 7) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Text(msg)
+                        .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .frostedCapsule(strokeOpacity: 0.18)
+                .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
+                .transition(.opacity)
+            } else if !searchActive && state.pullDownOffset > 6 {
+                let progress = min(max((state.pullDownOffset - 6) / 60.0, 0), 1)
+                Image(systemName: state.pullDownOffset >= 66 ? "arrow.down.circle.fill" : "arrow.clockwise")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(.white)
+                    .rotationEffect(.degrees(state.pullDownOffset >= 66 ? 180 : Double(state.pullDownOffset - 6) * 4.2))
+                    .frame(width: 40, height: 40)
+                    .frostedCircle(strokeOpacity: 0.24)
+                    .shadow(color: .black.opacity(0.5), radius: 10, y: 4)
+                    .scaleEffect(0.62 + 0.38 * progress)
+                    .opacity(Double(progress))
+                    .transition(.identity)
+            }
+        }
+        .padding(.top, topSafeInset + 8)
+        .allowsHitTesting(false)
+    }
+}
 
 enum HomeQuickFilter: String, CaseIterable, Identifiable {
     case all = "All"
@@ -144,6 +240,8 @@ struct HomeView: View {
     @ObservedObject var castManager = CastManager.shared
     @ObservedObject var downloads = OfflineDownloadManager.shared
 
+    @State private var pullState = HomePullState()
+
     @State private var selectedEntry: CatalogEntry?
     @State private var selectedFranchise: FranchiseGroup?
     @State private var selectedShelf: ShelfSheetItem?
@@ -154,14 +252,34 @@ struct HomeView: View {
     @State private var searchText = ""
     @State private var activeFilter: HomeQuickFilter = .all
     @State private var hideFloatingHeader = false
-    @State private var pullDownOffset: CGFloat = 0
-    @State private var scrolledDownOffset: CGFloat = 0
     @State private var isSearchMode = false
     @State private var hasTypedInSearch = false
-    @State private var refreshToastMessage: String? = nil
-    @State private var isPullRefreshing = false
-    @State private var didTriggerPullHaptic = false
     @FocusState private var isSearchFocused: Bool
+
+    private func triggerPullRefresh() {
+        guard !pullState.isPullRefreshing, !isSearchMode else { return }
+        impactHaptic.impactOccurred()
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+            pullState.isPullRefreshing = true
+            pullState.refreshToastMessage = nil
+        }
+        Task {
+            let totalCount = await repo.pullToRefreshDatabase()
+            await MainActor.run {
+                impactHaptic.impactOccurred()
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                    pullState.isPullRefreshing = false
+                    pullState.refreshToastMessage = "Library refreshed · \(totalCount) titles"
+                }
+            }
+            try? await Task.sleep(nanoseconds: 2_400_000_000)
+            await MainActor.run {
+                withAnimation(.easeOut(duration: 0.25)) {
+                    pullState.refreshToastMessage = nil
+                }
+            }
+        }
+    }
 
     private func exitSearchMode() {
         withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
@@ -340,29 +458,33 @@ struct HomeView: View {
                     .frame(width: screenWidth, alignment: .leading)
                     .animation(.spring(response: 0.34, dampingFraction: 0.86), value: searchActive)
                 .background(
-                    KinoHomeScrollObserver { pullDown, scrolledDown in
-                        if abs(pullDown - pullDownOffset) > 0.5 {
-                            pullDownOffset = pullDown
-                        }
-                        if pullDown > 6 && refreshToastMessage != nil {
-                            refreshToastMessage = nil
-                        }
-                        if abs(scrolledDown - scrolledDownOffset) > 1.0 {
-                            scrolledDownOffset = scrolledDown
-                        }
-                        if pullDown >= 66 && !didTriggerPullHaptic && !isPullRefreshing {
-                            didTriggerPullHaptic = true
-                            impactHaptic.impactOccurred()
-                        } else if pullDown < 12 && didTriggerPullHaptic {
-                            didTriggerPullHaptic = false
-                        }
-                        let shouldHide = searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && scrolledDown > 170
-                        if shouldHide != hideFloatingHeader {
-                            withAnimation(.easeInOut(duration: 0.22)) {
-                                hideFloatingHeader = shouldHide
+                    KinoHomeScrollObserver(
+                        onPullDown: { pullDown in
+                            if abs(pullDown - pullState.pullDownOffset) > 0.5 {
+                                pullState.pullDownOffset = pullDown
                             }
+                            if pullDown > 6 && pullState.refreshToastMessage != nil {
+                                pullState.refreshToastMessage = nil
+                            }
+                            if pullDown >= 66 && !pullState.didTriggerPullHaptic && !pullState.isPullRefreshing {
+                                pullState.didTriggerPullHaptic = true
+                                impactHaptic.impactOccurred()
+                            } else if pullDown < 12 && pullState.didTriggerPullHaptic {
+                                pullState.didTriggerPullHaptic = false
+                            }
+                        },
+                        onScrolledDown: { scrolledDown in
+                            let shouldHide = searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && scrolledDown > 170
+                            if shouldHide != hideFloatingHeader {
+                                withAnimation(.easeInOut(duration: 0.22)) {
+                                    hideFloatingHeader = shouldHide
+                                }
+                            }
+                        },
+                        onReleaseRefresh: {
+                            triggerPullRefresh()
                         }
-                    }
+                    )
                     .allowsHitTesting(false)
                 )
                 .padding(.bottom, 96)
@@ -393,15 +515,6 @@ struct HomeView: View {
                     exitSearchMode()
                 }
             }
-            .onPreferenceChange(HomeScrollOffsetKey.self) { minY in
-                pullDownOffset = max(0, minY)
-                let shouldHide = searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && minY < -170
-                if shouldHide != hideFloatingHeader {
-                    withAnimation(.easeInOut(duration: 0.22)) {
-                        hideFloatingHeader = shouldHide
-                    }
-                }
-            }
             .onReceive(heroTimer) { _ in
                 let heroes = repo.heroEntries
                 guard heroes.count > 1,
@@ -415,8 +528,8 @@ struct HomeView: View {
                       !showArchivesSheet,
                       !playback.isPresented,
                       !hideFloatingHeader,
-                      pullDownOffset <= 2,
-                      !isPullRefreshing else { return }
+                      pullState.pullDownOffset <= 2,
+                      !pullState.isPullRefreshing else { return }
                 withAnimation(.easeInOut(duration: 0.55)) {
                     heroIndex = (heroIndex + 1) % heroes.count
                 }
@@ -427,73 +540,12 @@ struct HomeView: View {
             )
             .ignoresSafeArea(edges: .top)
             .scrollDismissesKeyboard(.interactively)
-            .refreshable {
-                impactHaptic.impactOccurred()
-                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                    isPullRefreshing = true
-                    refreshToastMessage = nil
-                }
-                let totalCount = await repo.pullToRefreshDatabase()
-                impactHaptic.impactOccurred()
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                    isPullRefreshing = false
-                    refreshToastMessage = "Library refreshed · \(totalCount) titles"
-                }
-                Task {
-                    try? await Task.sleep(nanoseconds: 2_400_000_000)
-                    await MainActor.run {
-                        withAnimation(.easeOut(duration: 0.25)) {
-                            refreshToastMessage = nil
-                        }
-                    }
-                }
-            }
             .overlay(alignment: .top) {
-                ZStack {
-                    if isPullRefreshing {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                                .tint(.white)
-                                .scaleEffect(0.82)
-                            Text("Refreshing library…")
-                                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                                .foregroundStyle(.white)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .frostedCapsule(strokeOpacity: 0.18)
-                        .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
-                        .transition(.opacity)
-                    } else if let msg = refreshToastMessage {
-                        HStack(spacing: 7) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(.white)
-                            Text(msg)
-                                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                                .foregroundStyle(.white)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .frostedCapsule(strokeOpacity: 0.18)
-                        .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
-                        .transition(.opacity)
-                    } else if !searchActive && pullDownOffset > 6 {
-                        let progress = min(max((pullDownOffset - 6) / 56.0, 0), 1)
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(.white)
-                            .rotationEffect(.degrees(Double(pullDownOffset - 6) * 4.2))
-                            .frame(width: 40, height: 40)
-                            .frostedCircle(strokeOpacity: 0.24)
-                            .shadow(color: .black.opacity(0.5), radius: 10, y: 4)
-                            .scaleEffect(0.62 + 0.38 * progress)
-                            .opacity(Double(progress))
-                            .transition(.identity)
-                    }
-                }
-                .padding(.top, 8)
-                .allowsHitTesting(false)
+                HomePullIndicatorOverlay(
+                    state: pullState,
+                    searchActive: searchActive,
+                    topSafeInset: topSafeInset
+                )
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

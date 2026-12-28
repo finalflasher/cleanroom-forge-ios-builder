@@ -50,14 +50,13 @@ struct SeriesDetailView: View {
                 ZStack {
                     ZStack {
                         Color.black
-                        KinoCachedImage(
+                        KinoAmbientBlurredImage(
                             urlString: series.representative.displayPosterUrl,
                             fallbackUrlString: series.representative.displayBackdropUrl
                         )
                         .frame(width: pageWidth, height: proxy.size.height)
                         .clipped()
-                        .blur(radius: 65)
-                        .opacity(0.26)
+                        .opacity(0.32)
                         Color.black.opacity(0.42)
                     }
                     .ignoresSafeArea()

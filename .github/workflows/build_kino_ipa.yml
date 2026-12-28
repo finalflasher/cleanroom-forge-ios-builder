@@ -44,6 +44,55 @@ jobs:
           zip -qry Kino.ipa Payload
           ls -lh Kino.ipa
 
+      - name: Run Kino Benchmarks & IPA Footprint Audit
+        id: bench
+        run: |
+          APP_PATH="build/Release-iphoneos/Kino.app"
+          IPA_BYTES=$(stat -f%z Kino.ipa)
+          APP_KB=$(du -sk "$APP_PATH" | awk '{print $1}')
+          BIN_BYTES=$(stat -f%z "$APP_PATH/Kino")
+          ASSETS_BYTES=$(stat -f%z "$APP_PATH/Assets.car" 2>/dev/null || echo 0)
+          WIDGET_BIN="$APP_PATH/PlugIns/KinoWidgets.appex/KinoWidgets"
+          WIDGET_BYTES=$(stat -f%z "$WIDGET_BIN" 2>/dev/null || echo 0)
+          ARCHS=$(lipo -info "$APP_PATH/Kino" 2>&1 || true)
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP_PATH/Info.plist")
+          VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP_PATH/Info.plist")
+          BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP_PATH/Info.plist")
+          BASELINE_IPA=3204905
+          DELTA_BYTES=$((IPA_BYTES - BASELINE_IPA))
+
+          {
+            echo "## Kino v${VER} (Build ${BUILD}) Benchmark & IPA Audit"
+            echo ""
+            echo "### Static IPA & Bundle Footprint"
+            echo "- Bundle ID: \`${BUNDLE_ID}\`"
+            echo "- Architectures: \`${ARCHS}\`"
+            echo "- \`Kino.ipa\`: **${IPA_BYTES} bytes** (vs v1.14.5 baseline ${BASELINE_IPA} bytes, delta: ${DELTA_BYTES} bytes)"
+            echo "- Uncompressed \`Kino.app\`: **${APP_KB} KB**"
+            echo "- Main Mach-O (\`Kino\`): **${BIN_BYTES} bytes**"
+            echo "- Widget Mach-O (\`KinoWidgets\`): **${WIDGET_BYTES} bytes**"
+            echo "- \`Assets.car\`: **${ASSETS_BYTES} bytes**"
+            echo ""
+            echo "### Automated CoreImage & Data Micro-Benchmarks"
+            echo '```text'
+            if [ -f "scripts/benchmark_kino.swift" ]; then
+              swiftc -O scripts/benchmark_kino.swift -o /tmp/bench_kino
+              /tmp/bench_kino
+              rm -f /tmp/bench_kino
+            else
+              echo "scripts/benchmark_kino.swift not found"
+            fi
+            echo '```'
+          } | tee benchmark-report.md
+
+          cat benchmark-report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Benchmark Report Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kino-benchmark-report
+          path: benchmark-report.md
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -51,10 +100,24 @@ jobs:
           VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Info.plist)
           BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" Info.plist)
           TAG="kino-v${VER}"
+          NOTES_FILE="release-notes.md"
+          {
+            echo "Cinemon (Kino) v${VER} (Build ${BUILD}) — Pull-Down Visual Fixes & 120fps Performance Upgrade"
+            echo ""
+            echo "### Highlights"
+            echo "- **Zero-Seam Pull-Down Top Bleed**: Replaced duplicate live SwiftUI top blur & un-flattened stretched canvas with single-pass CoreImage \`clampedToExtent()\` + \`CIGaussianBlur\` matching the exact poster crop."
+            echo "- **Detail Modal Top Bleed Fix**: Replaced heavyweight secondary \`UIHostingController\` with a lightweight scroll-aware \`UIImageView\` bleed ending cleanly at Dynamic Island bottom (\`58pt\`, never covering the close button) that fades out smoothly on scroll."
+            echo "- **Home Pull-to-Refresh Fix**: Eliminated double spinner (removed competing native \`.refreshable\`), moved frosted refresh indicator safely below Dynamic Island, and removed dead \`HomeScrollOffsetKey\` observer."
+            echo "- **120fps Scrolling & Memory Upgrades**: Isolated pull-down state from \`HomeView.body\`, removed write-only \`scrolledDownOffset\` \`@State\`, removed unused \`@ObservedObject\` from \`CatalogCardView\`, added cost-aware \`NSCache\` + ImageIO downsampling with resolution buckets, replaced live radius-65/75 ambient blurs with 128px cached CoreImage blurs, parallelized library sync (\`async let\`), eliminated 3x launch rebuilds, and moved progress persistence off the main thread."
+            echo ""
+            cat benchmark-report.md
+          } > "$NOTES_FILE"
+
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" Kino.ipa --clobber
+            gh release edit "$TAG" --title "Kino v${VER} (Build ${BUILD})" --notes-file "$NOTES_FILE"
           else
             gh release create "$TAG" Kino.ipa \
               --title "Kino v${VER} (Build ${BUILD})" \
-              --notes "Kino v${VER} (Build ${BUILD}) — Native Apple TV-style Cinema App for iPhone & iPad with Google Photos Library + 4K Vault, Zero-Key IMDb/Wikipedia Posters, AirPlay 2 + Chromecast + DLNA + External Display Casting, and Lock-Screen / Screen-Off Continuous Playback."
+              --notes-file "$NOTES_FILE"
           fi

@@ -237,13 +237,16 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
         }
 
         func detach() {
+            hostView?.layer.removeAllAnimations()
             hostView?.removeGestureRecognizer(panGesture)
             hostView?.layer.mask = nil
             hostView?.transform = .identity
             hostView?.alpha = 1.0
             hostView = nil
+            backdropContainer?.layer.removeAllAnimations()
             backdropContainer?.removeFromSuperview()
             backdropContainer = nil
+            isDismissing = false
         }
 
         private func isHorizontalScrollView(_ sv: UIScrollView) -> Bool {
@@ -343,7 +346,8 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
                 if pan.state == .ended && (ty > 78 || (ty > 28 && vy > 520)) {
                     isDismissing = true
                     impactHaptic.impactOccurred()
-                    let dropY = max(host.bounds.height + 340, ty + 340)
+                    let refHeight = max(host.bounds.height, host.superview?.bounds.height ?? 0)
+                    let dropY = max(refHeight + 340, ty + 340)
                     let dropXform = CGAffineTransform(translationX: 0, y: dropY)
                     UIView.animate(
                         withDuration: 0.36,
@@ -445,15 +449,31 @@ private struct KinoNativeModalPanDismissBridge: UIViewRepresentable {
     }
 }
 
-// MARK: - True Progressive Dynamic-Island Blur (58pt -> 0pt) + Top-Edge Last-Color Bleed (-300pt..0pt)
+// MARK: - Seamless Pre-Baked CoreImage Top-Bleed & Dynamic-Island Blur (Zero Line, 120fps)
 
-/// Renders:
-/// 1. 3-stage pixel-aligned progressive blur strictly inside the Dynamic Island band (14..58pt):
-///    0% blur at y = 58pt -> soft (8pt) -> medium (18pt) -> heavy (34pt) at y = 14pt.
-///    100% pixel-aligned with the real poster (never shifted by 300pt, so zero dark middle-poster bands!).
-/// 2. Above y = 14pt up to -300pt: strictly samples ONLY the top-most 22pt edge strip of the poster,
-///    stretches & heavily blurs it so ONLY the exact top-edge color (e.g. pure teal sky on Dune)
-///    bleeds upward and gently fades to pure OLED black.
+private enum KinoTopBleedGradientStops {
+    /// Cosine-eased alpha ramp covering `-bleedAbove .. +(posterTopInset + bottomTail)` (total 360pt):
+    /// Smoothly fades from pure black at `-300pt` up to full clamped top-edge color across the top bezel,
+    /// and feathers gently into the sharp poster inside the Dynamic Island band (`14 .. 58pt`).
+    static let locations: [NSNumber] = [
+        0.00, 0.14, 0.30, 0.46, 0.62, 0.74, 0.83, 0.885, 0.915, 0.945, 0.972, 0.988, 1.00
+    ]
+    static let alphas: [CGFloat] = [
+        0.00, 0.06, 0.22, 0.48, 0.76, 0.94, 1.00, 1.00, 0.84, 0.54, 0.22, 0.05, 0.00
+    ]
+    static var swiftUIStops: [Gradient.Stop] {
+        zip(locations, alphas).map { loc, alpha in
+            Gradient.Stop(color: Color.white.opacity(Double(alpha)), location: CGFloat(truncating: loc))
+        }
+    }
+    static var cgColors: [CGColor] {
+        alphas.map { UIColor.white.withAlphaComponent($0).cgColor }
+    }
+}
+
+/// Single cached CoreImage `clampedToExtent()` Gaussian-blurred top bleed image.
+/// Eliminates live GPU blur passes, duplicate `KinoCachedImage` fetches, width-mismatch zoom,
+/// and horizontal seam lines during Home pull-down and hero carousel swipes.
 struct KinoProgressiveTopPosterBlur: View {
     let posterUrl: String
     let fallbackUrl: String
@@ -461,85 +481,88 @@ struct KinoProgressiveTopPosterBlur: View {
     let posterHeight: CGFloat
     var posterTopInset: CGFloat = 14
     var bleedAbove: CGFloat = 300
+    var bottomTail: CGFloat = 46
 
-    private var cacheId: String { posterUrl + "|" + fallbackUrl }
+    @State private var bakedImage: UIImage?
+    @State private var bakedKey: String = ""
 
-    /// Single flat GPU-flattened continuous canvas combining:
-    /// - Top-most 4pt edge clamped/stretched smoothly across (-300 .. +14pt)
-    /// - Real poster directly touching at (+14pt .. +82pt)
-    /// Flattened via .drawingGroup() before ONE Gaussian blur so ZERO horizontal seam
-    /// or flipped-strip boundary can ever appear on pull-down!
-    private func seamlessCanvas(extraWidth: CGFloat) -> some View {
-        let w = width + extraWidth
-        let topStretchH = bleedAbove + posterTopInset
-        let posterSliceH: CGFloat = 68
+    private var totalHeight: CGFloat { bleedAbove + posterTopInset + bottomTail }
 
-        return VStack(spacing: 0) {
-            // Pure top-4pt edge clamped upward (-300 .. +14pt) — exact same row-0 color touching y=14pt
-            KinoCachedImage(urlString: posterUrl, fallbackUrlString: fallbackUrl)
-                .id(cacheId)
-                .frame(width: w, height: posterHeight, alignment: .top)
-                .frame(width: w, height: 4, alignment: .top)
-                .clipped()
-                .scaleEffect(x: 1.0, y: max(1.0, topStretchH / 4.0), anchor: .top)
-                .frame(width: w, height: topStretchH, alignment: .top)
-                .clipped()
-
-            // Real poster top slice (+14 .. +82pt) flush below row-0 extension
-            KinoCachedImage(urlString: posterUrl, fallbackUrlString: fallbackUrl)
-                .id(cacheId)
-                .frame(width: w, height: posterHeight, alignment: .top)
-                .frame(width: w, height: posterSliceH, alignment: .top)
-                .clipped()
-        }
-        .frame(width: w, height: topStretchH + posterSliceH, alignment: .top)
+    private var cacheKey: String {
+        "topbleed|\(posterUrl)|\(fallbackUrl)|\(Int(width))|\(Int(posterHeight))|\(Int(posterTopInset))|\(Int(bleedAbove))"
     }
 
     var body: some View {
-        let totalH = bleedAbove + 60 // covers -300 .. +60pt continuously
+        let key = cacheKey
+        let displayImage = (bakedKey == key ? bakedImage : nil) ?? KinoImageMemoryCache.shared.blurredImage(for: key)
 
-        // ONE single continuous blur layer over a single GPU-flattened texture with cosine-eased mask:
-        // Zero seam lines, zero double layers, zero stepped interpolation!
-        return seamlessCanvas(extraWidth: 84)
-            .blur(radius: 36, opaque: true)
-            .frame(width: width, height: totalH, alignment: .top)
-            .clipped()
-            .mask(
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0.00),
-                        .init(color: .white.opacity(0.06), location: 0.14),
-                        .init(color: .white.opacity(0.22), location: 0.30),
-                        .init(color: .white.opacity(0.48), location: 0.46),
-                        .init(color: .white.opacity(0.76), location: 0.62),
-                        .init(color: .white.opacity(0.94), location: 0.74),
-                        .init(color: .white, location: 0.83),
-                        .init(color: .white, location: 0.885),
-                        .init(color: .white.opacity(0.84), location: 0.915),
-                        .init(color: .white.opacity(0.54), location: 0.945),
-                        .init(color: .white.opacity(0.22), location: 0.972),
-                        .init(color: .white.opacity(0.05), location: 0.988),
-                        .init(color: .clear, location: 1.00)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
+        Group {
+            if let img = displayImage {
+                Image(uiImage: img)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: width, height: totalHeight, alignment: .top)
+            } else {
+                Color.clear
+                    .frame(width: width, height: totalHeight)
+            }
+        }
+        .mask(
+            LinearGradient(
+                stops: KinoTopBleedGradientStops.swiftUIStops,
+                startPoint: .top,
+                endPoint: .bottom
             )
-            .frame(width: width, height: totalH, alignment: .top)
-            .allowsHitTesting(false)
+        )
+        .frame(width: width, height: totalHeight, alignment: .top)
+        .allowsHitTesting(false)
+        .task(id: key) {
+            if let cached = KinoImageMemoryCache.shared.blurredImage(for: key) {
+                bakedKey = key
+                bakedImage = cached
+                return
+            }
+            guard let source = await KinoCachedImage.fetchAndDecode(
+                urlString: posterUrl,
+                fallbackUrlString: fallbackUrl,
+                maxPixelSize: 1200
+            ), !Task.isCancelled else { return }
+
+            let w = width
+            let ph = posterHeight
+            let topInset = posterTopInset
+            let bleed = bleedAbove
+            let tail = bottomTail
+            let result = await Task.detached(priority: .userInitiated) {
+                KinoImageProcessor.makeTopBleedBlur(
+                    from: source,
+                    targetWidth: w,
+                    posterHeight: ph,
+                    posterTopInset: topInset,
+                    bleedAbove: bleed,
+                    bottomTail: tail
+                )
+            }.value
+
+            if let result, !Task.isCancelled {
+                KinoImageMemoryCache.shared.setBlurredImage(result, for: key)
+                bakedKey = key
+                bakedImage = result
+            }
+        }
     }
 }
 
-/// Overlay wrapper for MovieDetailView & SeriesDetailView that attaches a dedicated
-/// child UIHostingController subview directly to the modal's host UIView at
-/// `frame = CGRect(x: 0, y: -bleedAbove, width: host.bounds.width, height: bleedAbove + 60)`.
-/// Because the child view renders in 100% positive local bounds (`0..360pt`), SwiftUI's
-/// `.blur()` + `.mask()` Metal pass NEVER clips at `y = 0`, and because it is a subview
-/// of `host`, it stays physically glued 1:1 to the page on drag & dismiss with zero separate animation.
+/// Lightweight `UIImageView` + `CAGradientLayer` top-bleed overlay glued directly to the modal host view
+/// at `y = -bleedAbove` (height ends at `y = posterTopInset + 44pt = 58pt`, cleanly above the toolbar close button!).
+/// - Moves 1:1 physically with the modal on swipe-down at 120fps (zero separate animation or clipping).
+/// - Smoothly fades out via KVO as the user scrolls down past the hero poster.
+/// - Zero heavyweight secondary `UIHostingController`, zero duplicate `KinoCachedImage` downloads, zero live GPU blur!
 struct KinoExtendedTopPosterBlur: View {
     let posterUrl: String
     let fallbackUrl: String
     var posterHeight: CGFloat = 436
+    var posterTopInset: CGFloat = 14
     var bleedAbove: CGFloat = 300
 
     var body: some View {
@@ -547,6 +570,7 @@ struct KinoExtendedTopPosterBlur: View {
             posterUrl: posterUrl,
             fallbackUrl: fallbackUrl,
             posterHeight: posterHeight,
+            posterTopInset: posterTopInset,
             bleedAbove: bleedAbove
         )
         .frame(height: 1)
@@ -558,21 +582,56 @@ private struct KinoGluedTopBleedBridge: UIViewRepresentable {
     let posterUrl: String
     let fallbackUrl: String
     let posterHeight: CGFloat
+    let posterTopInset: CGFloat
     let bleedAbove: CGFloat
+
+    final class MaskedBleedImageView: UIImageView {
+        private let gradientMask = CAGradientLayer()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            contentMode = .scaleToFill
+            isUserInteractionEnabled = false
+            isOpaque = false
+            backgroundColor = .clear
+            clipsToBounds = true
+            gradientMask.colors = KinoTopBleedGradientStops.cgColors
+            gradientMask.locations = KinoTopBleedGradientStops.locations
+            gradientMask.startPoint = CGPoint(x: 0.5, y: 0.0)
+            gradientMask.endPoint = CGPoint(x: 0.5, y: 1.0)
+            layer.mask = gradientMask
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            gradientMask.frame = bounds
+            CATransaction.commit()
+        }
+    }
 
     final class Coordinator {
         weak var hostView: UIView?
-        var bleedHostVC: UIHostingController<KinoProgressiveTopPosterBlur>?
+        var bleedView: MaskedBleedImageView?
         var posterUrl: String
         var fallbackUrl: String
         var posterHeight: CGFloat
+        var posterTopInset: CGFloat
         var bleedAbove: CGFloat
         private var lastRenderedKey: String = ""
+        private var bakeTask: Task<Void, Never>?
+        private var scrollObservation: NSKeyValueObservation?
+        private weak var observedScrollView: UIScrollView?
+        private let bottomTail: CGFloat = 44 // 14 + 44 = 58pt (Dynamic Island bottom, never touches X button!)
 
-        init(posterUrl: String, fallbackUrl: String, posterHeight: CGFloat, bleedAbove: CGFloat) {
+        init(posterUrl: String, fallbackUrl: String, posterHeight: CGFloat, posterTopInset: CGFloat, bleedAbove: CGFloat) {
             self.posterUrl = posterUrl
             self.fallbackUrl = fallbackUrl
             self.posterHeight = posterHeight
+            self.posterTopInset = posterTopInset
             self.bleedAbove = bleedAbove
         }
 
@@ -581,65 +640,130 @@ private struct KinoGluedTopBleedBridge: UIViewRepresentable {
             host.superview?.clipsToBounds = false
             hostView = host
             syncBleedView(on: host)
+            attachScrollObserverIfNeeded(on: host)
         }
 
-        func update(posterUrl: String, fallbackUrl: String, posterHeight: CGFloat, bleedAbove: CGFloat) {
+        func update(posterUrl: String, fallbackUrl: String, posterHeight: CGFloat, posterTopInset: CGFloat, bleedAbove: CGFloat) {
             self.posterUrl = posterUrl
             self.fallbackUrl = fallbackUrl
             self.posterHeight = posterHeight
+            self.posterTopInset = posterTopInset
             self.bleedAbove = bleedAbove
             if let host = hostView {
                 syncBleedView(on: host)
+                attachScrollObserverIfNeeded(on: host)
+            }
+        }
+
+        private func isHorizontalScrollView(_ sv: UIScrollView) -> Bool {
+            sv.contentSize.width > sv.bounds.width + 4 && sv.contentSize.height <= sv.bounds.height + 8
+        }
+
+        private func findPrimaryVerticalScrollView(in root: UIView) -> UIScrollView? {
+            if let sv = root as? UIScrollView, sv.bounds.height > 200, !isHorizontalScrollView(sv) {
+                return sv
+            }
+            for sub in root.subviews {
+                if let found = findPrimaryVerticalScrollView(in: sub) {
+                    return found
+                }
+            }
+            return nil
+        }
+
+        private func attachScrollObserverIfNeeded(on host: UIView) {
+            guard let sv = findPrimaryVerticalScrollView(in: host), sv !== observedScrollView else { return }
+            scrollObservation?.invalidate()
+            observedScrollView = sv
+            scrollObservation = sv.observe(\.contentOffset, options: [.new]) { [weak self] scrollView, _ in
+                let topEdge = -scrollView.adjustedContentInset.top
+                let scrolledDown = max(0, scrollView.contentOffset.y - topEdge)
+                let targetAlpha = max(0.0, min(1.0, 1.0 - (scrolledDown / 200.0)))
+                DispatchQueue.main.async {
+                    guard let bv = self?.bleedView else { return }
+                    if abs(bv.alpha - targetAlpha) > 0.008 {
+                        bv.alpha = targetAlpha
+                    }
+                }
             }
         }
 
         private func syncBleedView(on host: UIView) {
-            let w = max(host.bounds.width, UIScreen.main.bounds.width, 320)
-            let totalH = bleedAbove + 60
-            let key = "\(posterUrl)|\(fallbackUrl)|\(Int(w))|\(Int(posterHeight))|\(Int(bleedAbove))"
-            let root = KinoProgressiveTopPosterBlur(
-                posterUrl: posterUrl,
-                fallbackUrl: fallbackUrl,
-                width: w,
-                posterHeight: posterHeight,
-                posterTopInset: 14,
-                bleedAbove: bleedAbove
-            )
+            let screenWidthFallback = host.window?.windowScene?.screen.bounds.width ?? 393
+            let w = max(host.bounds.width, screenWidthFallback, 320)
+            let totalH = bleedAbove + posterTopInset + bottomTail
+            let targetFrame = CGRect(x: 0, y: -bleedAbove, width: w, height: totalH)
+            let key = "topbleed|\(posterUrl)|\(fallbackUrl)|\(Int(w))|\(Int(posterHeight))|\(Int(posterTopInset))|\(Int(bleedAbove))"
 
-            if let vc = bleedHostVC {
-                if lastRenderedKey != key {
-                    vc.rootView = root
-                    lastRenderedKey = key
-                }
-                let targetFrame = CGRect(x: 0, y: -bleedAbove, width: w, height: totalH)
-                if vc.view.frame != targetFrame {
-                    vc.view.frame = targetFrame
-                }
-                if vc.view.superview !== host {
-                    vc.view.removeFromSuperview()
-                    host.addSubview(vc.view)
-                }
-                host.bringSubviewToFront(vc.view)
+            let view: MaskedBleedImageView
+            if let existing = bleedView {
+                view = existing
+            } else {
+                view = MaskedBleedImageView(frame: targetFrame)
+                view.autoresizingMask = [.flexibleWidth]
+                bleedView = view
+            }
+
+            if view.frame != targetFrame {
+                view.frame = targetFrame
+            }
+            if view.superview !== host {
+                view.removeFromSuperview()
+                host.addSubview(view)
+            }
+            host.bringSubviewToFront(view)
+
+            guard lastRenderedKey != key else { return }
+            lastRenderedKey = key
+
+            if let cached = KinoImageMemoryCache.shared.blurredImage(for: key) {
+                view.image = cached
                 return
             }
 
-            let vc = UIHostingController(rootView: root)
-            vc.safeAreaRegions = []
-            vc.view.backgroundColor = .clear
-            vc.view.isOpaque = false
-            vc.view.isUserInteractionEnabled = false
-            vc.view.clipsToBounds = false
-            vc.view.frame = CGRect(x: 0, y: -bleedAbove, width: w, height: totalH)
-            vc.view.autoresizingMask = [.flexibleWidth]
-            host.addSubview(vc.view)
-            host.bringSubviewToFront(vc.view)
-            bleedHostVC = vc
-            lastRenderedKey = key
+            bakeTask?.cancel()
+            let pUrl = posterUrl
+            let fbUrl = fallbackUrl
+            let ph = posterHeight
+            let topInset = posterTopInset
+            let bleed = bleedAbove
+            let tail = bottomTail
+
+            bakeTask = Task { [weak self, weak view] in
+                guard let source = await KinoCachedImage.fetchAndDecode(
+                    urlString: pUrl,
+                    fallbackUrlString: fbUrl,
+                    maxPixelSize: 1200
+                ), !Task.isCancelled else { return }
+
+                let baked = await Task.detached(priority: .userInitiated) {
+                    KinoImageProcessor.makeTopBleedBlur(
+                        from: source,
+                        targetWidth: w,
+                        posterHeight: ph,
+                        posterTopInset: topInset,
+                        bleedAbove: bleed,
+                        bottomTail: tail
+                    )
+                }.value
+
+                guard let baked, !Task.isCancelled else { return }
+                await MainActor.run {
+                    KinoImageMemoryCache.shared.setBlurredImage(baked, for: key)
+                    guard let self, self.lastRenderedKey == key, let view else { return }
+                    view.image = baked
+                }
+            }
         }
 
         func detach() {
-            bleedHostVC?.view.removeFromSuperview()
-            bleedHostVC = nil
+            bakeTask?.cancel()
+            bakeTask = nil
+            scrollObservation?.invalidate()
+            scrollObservation = nil
+            observedScrollView = nil
+            bleedView?.removeFromSuperview()
+            bleedView = nil
             hostView = nil
             lastRenderedKey = ""
         }
@@ -683,6 +807,7 @@ private struct KinoGluedTopBleedBridge: UIViewRepresentable {
             posterUrl: posterUrl,
             fallbackUrl: fallbackUrl,
             posterHeight: posterHeight,
+            posterTopInset: posterTopInset,
             bleedAbove: bleedAbove
         )
     }
@@ -702,6 +827,7 @@ private struct KinoGluedTopBleedBridge: UIViewRepresentable {
             posterUrl: posterUrl,
             fallbackUrl: fallbackUrl,
             posterHeight: posterHeight,
+            posterTopInset: posterTopInset,
             bleedAbove: bleedAbove
         )
     }
