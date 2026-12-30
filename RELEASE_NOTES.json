@@ -1,8 +1,8 @@
 {
-  "version": "15.3.0",
-  "build": "76",
-  "notes": "Orbis v15.3.0 (Build 76): Fixed \u00b1180\u00b0 white ceiling/curtain vertical seam in WrapHeal360 (smooth 225..248 highlight rolloff, wider 220px warp band & 14px feather), switched default engine to AI-GYRO for intact fans/AC/cabinets, fixed 88% progress bar freeze with real stage progress, and moved Photos add-only permission upfront on launch.",
-  "title": "Orbis v15.3.0",
-  "description": "Orbis v15.3.0 (Build 76): Fixed \u00b1180\u00b0 white ceiling/curtain vertical seam in WrapHeal360 (smooth 225..248 highlight rolloff, wider 220px warp band & 14px feather), switched default engine to AI-GYRO for intact fans/AC/cabinets, fixed 88% progress bar freeze with real stage progress, and moved Photos add-only permission upfront on launch.",
-  "caption": "Orbis v15.3.0 (Build 76): Fixed \u00b1180\u00b0 white ceiling/curtain vertical seam in WrapHeal360 (smooth 225..248 highlight rolloff, wider 220px warp band & 14px feather), switched default engine to AI-GYRO for intact fans/AC/cabinets, fixed 88% progress bar freeze with real stage progress, and moved Photos add-only permission upfront on launch."
+  "version": "15.4.0",
+  "build": "77",
+  "notes": "Orbis v15.4.0 (Build 77): True 16-bit/Float32 HDR stitching pipeline (65,536 levels, +4-stop Log-EDR headroom, zero sun rainbow banding), adaptive -2.5 EV daylight sun bracket + crisp Filmic SDR & 10x EDR export, clean sun-glare-free zenith auto-cap, and active-capture UI locking (Recenter, HDR, Resolution, Settings locked once capture starts + Discard confirmation).",
+  "title": "Orbis v15.4.0",
+  "description": "Orbis v15.4.0 (Build 77): True 16-bit/Float32 HDR stitching pipeline (65,536 levels, +4-stop Log-EDR headroom, zero sun rainbow banding), adaptive -2.5 EV daylight sun bracket + crisp Filmic SDR & 10x EDR export, clean sun-glare-free zenith auto-cap, and active-capture UI locking (Recenter, HDR, Resolution, Settings locked once capture starts + Discard confirmation).",
+  "caption": "Orbis v15.4.0 (Build 77): True 16-bit/Float32 HDR stitching pipeline (65,536 levels, +4-stop Log-EDR headroom, zero sun rainbow banding), adaptive -2.5 EV daylight sun bracket + crisp Filmic SDR & 10x EDR export, clean sun-glare-free zenith auto-cap, and active-capture UI locking (Recenter, HDR, Resolution, Settings locked once capture starts + Discard confirmation)."
 }

@@ -152,7 +152,7 @@ enum SphereStitcher {
 
             var shotSummaryParts: [String] = []
             for (idx, shot) in shots.enumerated() {
-                rgbaFrames.append(hdrBufferToRGBA8(shot.hdrBuffer))
+                rgbaFrames.append(hdrBufferToRGBA16(shot.hdrBuffer))
                 widths.append(NSNumber(value: shot.hdrBuffer.width))
                 heights.append(NSNumber(value: shot.hdrBuffer.height))
                 hFovs.append(NSNumber(value: Double(shot.hFovRad)))
@@ -278,8 +278,15 @@ enum SphereStitcher {
                 let fRoiX = Float(roiX)
                 let fRoiY = Float(roiY)
 
+                let is16BitPano = panoRGBAOpt!.count >= pw * ph * 8
                 panoRGBAOpt!.withUnsafeBytes { (rawPtr: UnsafeRawBufferPointer) -> Void in
-                    let bytes = rawPtr.bindMemory(to: UInt8.self)
+                    let bytes8 = rawPtr.bindMemory(to: UInt8.self)
+                    let words16 = rawPtr.bindMemory(to: UInt16.self)
+                    let invMax: Float = is16BitPano ? (1.0 / 65535.0) : (1.0 / 255.0)
+                    @inline(__always)
+                    func ch(_ idx: Int) -> Float {
+                        return is16BitPano ? Float(words16[idx]) : Float(bytes8[idx])
+                    }
                     @inline(__always)
                     func sampleBilinear(_ sx: Float, _ sy: Float) -> (Float, Float, Float, Float) {
                         let x0 = max(0, min(pw - 1, Int(floor(sx))))
@@ -294,10 +301,10 @@ enum SphereStitcher {
                         let w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty)
                         let w01 = (1 - tx) * ty,       w11 = tx * ty
 
-                        let a = (Float(bytes[i00 + 3]) * w00 + Float(bytes[i10 + 3]) * w10 + Float(bytes[i01 + 3]) * w01 + Float(bytes[i11 + 3]) * w11) / 255.0
-                        let r = (Float(bytes[i00]) * w00 + Float(bytes[i10]) * w10 + Float(bytes[i01]) * w01 + Float(bytes[i11]) * w11) / 255.0
-                        let g = (Float(bytes[i00 + 1]) * w00 + Float(bytes[i10 + 1]) * w10 + Float(bytes[i01 + 1]) * w01 + Float(bytes[i11 + 1]) * w11) / 255.0
-                        let b = (Float(bytes[i00 + 2]) * w00 + Float(bytes[i10 + 2]) * w10 + Float(bytes[i01 + 2]) * w01 + Float(bytes[i11 + 2]) * w11) / 255.0
+                        let a = (ch(i00 + 3) * w00 + ch(i10 + 3) * w10 + ch(i01 + 3) * w01 + ch(i11 + 3) * w11) * invMax
+                        let r = (ch(i00) * w00 + ch(i10) * w10 + ch(i01) * w01 + ch(i11) * w11) * invMax
+                        let g = (ch(i00 + 1) * w00 + ch(i10 + 1) * w10 + ch(i01 + 1) * w01 + ch(i11 + 1) * w11) * invMax
+                        let b = (ch(i00 + 2) * w00 + ch(i10 + 2) * w10 + ch(i01 + 2) * w01 + ch(i11 + 2) * w11) * invMax
                         return (r, g, b, a)
                     }
 
@@ -688,34 +695,45 @@ enum SphereStitcher {
         let avgBotG = botCount > 0 ? sumBotG / botCount : 0.05
         let avgBotB = botCount > 0 ? sumBotB / botCount : 0.06
 
-        // Compute clean zenith color from upper-50% brightest valid top-edge samples
-        // (ignores dark ceiling fan blades / curtains so zenith never forms a grey circle on white ceilings!)
+        // v15.4.0: Compute clean zenith color from non-clipped interquartile (25%..75%) top-edge sky/ceiling samples
+        // (excludes blazing >0.92 sun glare so the sun NEVER poisons the zenith cap into a glowing white halo!)
         var topSamples: [(luma: Float, r: Float, g: Float, b: Float)] = []
         topSamples.reserveCapacity(width)
         for x in 0..<width where topY[x] >= 0 {
             let luma = 0.2126 * topR[x] + 0.7152 * topG[x] + 0.0722 * topB[x]
-            topSamples.append((luma, topR[x], topG[x], topB[x]))
+            if luma <= 0.92 {
+                topSamples.append((luma, topR[x], topG[x], topB[x]))
+            }
         }
-        var cleanTopR = avgTopR, cleanTopG = avgTopG, cleanTopB = avgTopB
+        if topSamples.count < 8 {
+            topSamples.removeAll(keepingCapacity: true)
+            for x in 0..<width where topY[x] >= 0 {
+                let luma = 0.2126 * topR[x] + 0.7152 * topG[x] + 0.0722 * topB[x]
+                topSamples.append((luma, min(0.85, topR[x]), min(0.85, topG[x]), min(0.85, topB[x])))
+            }
+        }
+        var cleanTopR = min(0.85, avgTopR), cleanTopG = min(0.85, avgTopG), cleanTopB = min(0.85, avgTopB)
         if topSamples.count >= 8 {
             topSamples.sort { $0.luma < $1.luma }
-            let startIdx = topSamples.count / 2
+            let startIdx = topSamples.count / 4
+            let endIdx = max(startIdx + 1, (topSamples.count * 3) / 4)
             var sr: Float = 0, sg: Float = 0, sb: Float = 0
-            for i in startIdx..<topSamples.count {
+            for i in startIdx..<endIdx {
                 sr += topSamples[i].r; sg += topSamples[i].g; sb += topSamples[i].b
             }
-            let cnt = Float(topSamples.count - startIdx)
+            let cnt = Float(endIdx - startIdx)
             cleanTopR = sr / cnt; cleanTopG = sg / cnt; cleanTopB = sb / cnt
         }
-        let cleanTopLuma = 0.2126 * cleanTopR + 0.7152 * cleanTopG + 0.0722 * cleanTopB
 
         for x in 0..<width {
             if topY[x] < 0 {
                 topR[x] = cleanTopR; topG[x] = cleanTopG; topB[x] = cleanTopB
             } else {
+                // Clamp extreme >1.0 sun spikes at the cap seam so the cap never streaks white across buildings
                 let colLuma = 0.2126 * topR[x] + 0.7152 * topG[x] + 0.0722 * topB[x]
-                if colLuma < cleanTopLuma * 0.65 {
-                    topR[x] = cleanTopR; topG[x] = cleanTopG; topB[x] = cleanTopB
+                if colLuma > 0.95 {
+                    let s = 0.95 / colLuma
+                    topR[x] *= s; topG[x] *= s; topB[x] *= s
                 }
             }
             if botY[x] < 0 { botR[x] = avgBotR; botG[x] = avgBotG; botB[x] = avgBotB }
@@ -763,7 +781,7 @@ enum SphereStitcher {
         let nadirB = avgBotB * 0.82
 
         let midY = height / 2
-        let featherPx = 24
+        let featherPx = 8
         for y in 0..<height {
             let row = y * width
             for x in 0..<width {
@@ -814,21 +832,21 @@ enum SphereStitcher {
         }
     }
 
-    /// v14.2.0 Piecewise sRGB-Shadow + Log-EDR reversible transfer curve (+3.0 stops = 8.0 linear headroom):
-    /// Allocates 199/255 levels to [0..1] SDR (zero shadow banding) + 56/255 smooth log levels for [1..8] EDR.
-    private static let log8: Float = logf(8.0)
+    /// v15.4.0 True 16-Bit Piecewise sRGB-Shadow + Log-EDR reversible transfer curve (+4.0 stops = 16.0 linear headroom):
+    /// Allocates 47,185 levels (15.5-bit) to [0..1] SDR + 18,350 levels (14.2-bit) to [1..16] EDR — ZERO sun banding!
+    private static let log16: Float = logf(16.0)
 
     private static let decodeHDRLUT: [Float] = {
-        var table = [Float](repeating: 0, count: 1025)
-        let l8 = logf(8.0)
-        for i in 0...1024 {
-            let u = Float(i) / 1024.0
-            if u <= 0.78 {
-                let s = u / 0.78
+        var table = [Float](repeating: 0, count: 4097)
+        let l16 = logf(16.0)
+        for i in 0...4096 {
+            let u = Float(i) / 4096.0
+            if u <= 0.72 {
+                let s = u / 0.72
                 table[i] = (s <= 0.04045) ? (s / 12.92) : powf((s + 0.055) / 1.055, 2.4)
             } else {
-                let t = (u - 0.78) / 0.22
-                table[i] = expf(t * l8)
+                let t = (u - 0.72) / 0.28
+                table[i] = expf(t * l16)
             }
         }
         return table
@@ -836,32 +854,32 @@ enum SphereStitcher {
 
     @inline(__always)
     private static func encodeHDRUnit(_ linear: Float) -> Float {
-        let x = max(0.0, min(8.0, linear))
+        let x = max(0.0, min(16.0, linear))
         if x <= 1.0 {
             let srgb: Float = (x <= 0.0031308) ? (12.92 * x) : (1.055 * powf(x, 1.0 / 2.4) - 0.055)
-            return 0.78 * srgb
+            return 0.72 * srgb
         } else {
-            return 0.78 + 0.22 * (logf(x) / log8)
+            return 0.72 + 0.28 * (logf(x) / log16)
         }
     }
 
     @inline(__always)
     private static func decodeHDRUnit(_ v: Float) -> Float {
-        let f = max(0.0, min(1.0, v)) * 1024.0
+        let f = max(0.0, min(1.0, v)) * 4096.0
         let i0 = Int(f)
-        if i0 >= 1024 { return decodeHDRLUT[1024] }
+        if i0 >= 4096 { return decodeHDRLUT[4096] }
         let frac = f - Float(i0)
         return decodeHDRLUT[i0] + (decodeHDRLUT[i0 + 1] - decodeHDRLUT[i0]) * frac
     }
 
-    private static func hdrBufferToRGBA8(_ buf: HDRBuffer) -> Data {
+    private static func hdrBufferToRGBA16(_ buf: HDRBuffer) -> Data {
         let w = buf.width
         let h = buf.height
-        var rgba = Data(count: w * h * 4)
+        var rgba = Data(count: w * h * 8)
         buf.rgb.withUnsafeBufferPointer { src in
             rgba.withUnsafeMutableBytes { dstRaw in
                 guard let srcBase = src.baseAddress,
-                      let dstPtr = dstRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+                      let dstPtr = dstRaw.baseAddress?.assumingMemoryBound(to: UInt16.self) else { return }
                 DispatchQueue.concurrentPerform(iterations: h) { y in
                     let rowStart = y * w
                     let rowEnd = rowStart + w
@@ -871,10 +889,10 @@ enum SphereStitcher {
                         let er = encodeHDRUnit(srcBase[s])
                         let eg = encodeHDRUnit(srcBase[s + 1])
                         let eb = encodeHDRUnit(srcBase[s + 2])
-                        dstPtr[d]     = UInt8(max(0.0, min(255.0, er * 255.0 + 0.5)))
-                        dstPtr[d + 1] = UInt8(max(0.0, min(255.0, eg * 255.0 + 0.5)))
-                        dstPtr[d + 2] = UInt8(max(0.0, min(255.0, eb * 255.0 + 0.5)))
-                        dstPtr[d + 3] = 255
+                        dstPtr[d]     = UInt16(max(0.0, min(65535.0, er * 65535.0 + 0.5)))
+                        dstPtr[d + 1] = UInt16(max(0.0, min(65535.0, eg * 65535.0 + 0.5)))
+                        dstPtr[d + 2] = UInt16(max(0.0, min(65535.0, eb * 65535.0 + 0.5)))
+                        dstPtr[d + 3] = 65535
                     }
                 }
             }

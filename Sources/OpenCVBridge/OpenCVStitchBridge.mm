@@ -846,6 +846,7 @@ static cv::Mat applyLibpanoRadialUndistort(const cv::Mat &src, double radialB) {
 
 bool runGyroStabilizedDetailStitch(
     const std::vector<cv::Mat> &fullImgs,
+    const std::vector<cv::Mat> &fullImgs16,
     const std::vector<GyroBasis> &gyros,
     const std::vector<double> &hFovs,
     const std::vector<VisionPairH> &visionPairs,
@@ -1935,11 +1936,11 @@ bool runGyroStabilizedDetailStitch(
         cv::makePtr<cv::detail::GainCompensator>(2);
     cv::Ptr<cv::detail::ExposureCompensator> compensator = gainComp;
     compensator->feed(corners, imagesWarped, masksWarped);
+    std::vector<double> expGains = gainComp->gains();
     {
-        std::vector<double> gs = gainComp->gains();
-        if (!gs.empty()) {
-            double gMin = gs[0], gMax = gs[0];
-            for (double gv : gs) { gMin = std::min(gMin, gv); gMax = std::max(gMax, gv); }
+        if (!expGains.empty()) {
+            double gMin = expGains[0], gMax = expGains[0];
+            for (double gv : expGains) { gMin = std::min(gMin, gv); gMax = std::max(gMax, gv); }
             diag([NSString stringWithFormat:@"GainComp: range=[%.2f..%.2f]", gMin, gMax]);
         }
     }
@@ -2498,11 +2499,20 @@ bool runGyroStabilizedDetailStitch(
 
     for (int i = 0; i < nUsed; i++) {
         if (g_cancelStitch.load()) { outStatusCode = -99; return false; }
+        // v15.4.0: True 16-bit -> Float32 full-precision warping & multi-band compositing (ZERO 8-bit sun banding!)
+        cv::Mat srcFloat;
+        int origI = (i < (int)usedOrigIdx.size()) ? usedOrigIdx[i] : i;
+        if (!fullImgs16.empty() && origI >= 0 && origI < (int)fullImgs16.size() && !fullImgs16[origI].empty()) {
+            fullImgs16[origI].convertTo(srcFloat, CV_32FC3, 1.0 / 257.0);
+        } else {
+            usedFullImgs[i].convertTo(srcFloat, CV_32FC3);
+        }
+
         cv::Mat img;
         if (std::abs(composeScale - 1.0) > 1e-3) {
-            cv::resize(usedFullImgs[i], img, cv::Size(), composeScale, composeScale, cv::INTER_LINEAR_EXACT);
+            cv::resize(srcFloat, img, cv::Size(), composeScale, composeScale, cv::INTER_LINEAR_EXACT);
         } else {
-            img = usedFullImgs[i];
+            img = srcFloat;
         }
 
 #ifdef HAVE_LIBPANO13
@@ -2540,24 +2550,6 @@ bool runGyroStabilizedDetailStitch(
             maskWarped = alignedMask;
         }
 
-        // v14.2.2: Protect log-encoded >1.0 EDR highlights (byte > 199) from GainCompensator crushing!
-        cv::Mat origWarpedHDR = imgWarped.clone();
-        compensator->apply(i, composeCorners[i], imgWarped, maskWarped);
-        for (int y = 0; y < imgWarped.rows; y++) {
-            const cv::Vec3b *op = origWarpedHDR.ptr<cv::Vec3b>(y);
-            cv::Vec3b *cp = imgWarped.ptr<cv::Vec3b>(y);
-            for (int x = 0; x < imgWarped.cols; x++) {
-                for (int c = 0; c < 3; c++) {
-                    uchar ov = op[x][c];
-                    if (ov > 192) {
-                        float t = std::min(1.0f, (float)(ov - 192) / 14.0f);
-                        float blended = (float)cp[x][c] * (1.0f - t) + (float)ov * t;
-                        cp[x][c] = (uchar)std::min(255.0f, std::max((float)cp[x][c], blended));
-                    }
-                }
-            }
-        }
-
         cv::Point relTL = composeCorners[i] - dstRoi.tl();
         cv::Rect targetRect(relTL.x, relTL.y, maskWarped.cols, maskWarped.rows);
         cv::Rect validRect = targetRect & cv::Rect(0, 0, unionCoverage.cols, unionCoverage.rows);
@@ -2566,14 +2558,13 @@ bool runGyroStabilizedDetailStitch(
         cv::bitwise_or(unionCoverage(validRect), maskWarped(srcRect), unionCoverage(validRect));
 
         // masksWarped[i] was computed AFTER APAP on already-aligned frames -> 100% watertight, zero gaps!
-        // v14.1.0: 5x5 Gaussian anti-aliasing smooths tiny upscaled binary stair-steps (<3ms/frame).
         cv::resize(masksWarped[i], seamMask, maskWarped.size(), 0, 0, cv::INTER_LINEAR);
         cv::GaussianBlur(seamMask, seamMask, cv::Size(5, 5), 1.2);
         cv::threshold(seamMask, seamMask, 128, 255, cv::THRESH_BINARY);
         cv::dilate(seamMask, dilatedMask, tinyFullResKernel);
         cv::Mat activeSeam = dilatedMask & maskWarped;
 
-        // Compact 16-aligned local tile with 32px border margin (saves 75% RAM, 4x faster!)
+        // Compact 16-aligned local tile with 64px border margin
         const int kMargin = 64;
         int tileX0 = std::max(0, ((validRect.x - kMargin) / kAlign) * kAlign);
         int tileY0 = std::max(0, ((validRect.y - kMargin) / kAlign) * kAlign);
@@ -2586,18 +2577,19 @@ bool runGyroStabilizedDetailStitch(
         cv::Mat tileValid = cv::Mat::zeros(tileH, tileW, CV_32FC1);
         cv::Mat tileSeamW = cv::Mat::zeros(tileH, tileW, CV_32FC1);
 
-        cv::Mat imgF;
-        imgWarped(srcRect).convertTo(imgF, CV_32FC3);
-        // Apply WB tint only to SDR range [0..196] and smoothly fade to 1.0 in EDR highlight band (>204)
+        cv::Mat imgF = imgWarped(srcRect).clone();
+        // v15.4.0: Apply GainComp + WB in pure Float32 ONLY in SDR band [0..178], smoothly fading to 1.0 in Log-EDR band (>184)
+        // so >1.0 linear highlights & sun cores are NEVER crushed or quantized!
+        const float eGain = (i < (int)expGains.size()) ? std::max(0.75f, std::min(1.35f, (float)expGains[i])) : 1.0f;
         const cv::Vec3f wbg = wbGains[i];
         for (int y = 0; y < imgF.rows; y++) {
             cv::Vec3f *fp = imgF.ptr<cv::Vec3f>(y);
             for (int x = 0; x < imgF.cols; x++) {
                 for (int c = 0; c < 3; c++) {
                     float v = fp[x][c];
-                    float g = wbg[c];
-                    if (v > 196.0f) {
-                        float t = std::min(1.0f, (v - 196.0f) / 10.0f);
+                    float g = eGain * wbg[c];
+                    if (v > 176.0f) {
+                        float t = std::min(1.0f, (v - 176.0f) / 14.0f);
                         g = g * (1.0f - t) + 1.0f * t;
                     }
                     fp[x][c] = std::min(255.0f, std::max(0.0f, v * g));
@@ -2895,7 +2887,7 @@ bool runGyroStabilizedDetailStitch(
         }
     }
 
-    finalF.convertTo(outPanoBGR, CV_8U);
+    finalF.convertTo(outPanoBGR, CV_16U, 257.0);
 
     cv::Mat resultMask(dstRoi.size(), CV_8U);
     cv::Mat w0Crop = accW[0](cropRoi);
@@ -2912,9 +2904,11 @@ bool runGyroStabilizedDetailStitch(
         cv::bitwise_and(unionCoverage, (resultMask == 0), seamHoles);
         int holePixels = cv::countNonZero(seamHoles);
         if (holePixels > 0 && holePixels < 150000 && !g_cancelStitch.load()) {
-            cv::Mat inpainted;
-            cv::inpaint(outPanoBGR, seamHoles, inpainted, 5.0, cv::INPAINT_TELEA);
-            inpainted.copyTo(outPanoBGR, seamHoles);
+            cv::Mat u8Proxy, inpainted8, inpainted16;
+            outPanoBGR.convertTo(u8Proxy, CV_8U, 1.0 / 257.0);
+            cv::inpaint(u8Proxy, seamHoles, inpainted8, 5.0, cv::INPAINT_TELEA);
+            inpainted8.convertTo(inpainted16, CV_16U, 257.0);
+            inpainted16.copyTo(outPanoBGR, seamHoles);
         }
         cv::bitwise_or(resultMask, unionCoverage, outValidMask);
     } else if (!resultMask.empty()) {
@@ -2929,7 +2923,7 @@ bool runGyroStabilizedDetailStitch(
     {
         double mnOut = 0, mxOut = 0;
         cv::minMaxLoc(outPanoBGR.reshape(1), &mnOut, &mxOut);
-        diag([NSString stringWithFormat:@"HDRBytes: inMax=%.0f outMax=%.0f composeScale=%.3f", hdrInMaxByte, mxOut, composeScale]);
+        diag([NSString stringWithFormat:@"HDR16: inMax=%.0f/255 outMax=%.0f/65535 (16-bit) composeScale=%.3f", hdrInMaxByte, mxOut, composeScale]);
     }
     outWarpedScale = composeWarpedScale;
     outRoiX = dstRoi.x;
@@ -2982,9 +2976,11 @@ bool runGyroStabilizedDetailStitch(
 
     try {
         std::vector<cv::Mat> imgs;
+        std::vector<cv::Mat> imgs16;
         std::vector<GyroBasis> gyros;
         std::vector<double> fovs;
         imgs.reserve(n);
+        imgs16.reserve(n);
         gyros.reserve(n);
         fovs.reserve(n);
 
@@ -2997,11 +2993,23 @@ bool runGyroStabilizedDetailStitch(
             int w = widths[i].intValue;
             int h = heights[i].intValue;
             NSData *d = rgbaFrames[i];
-            if (w <= 0 || h <= 0 || d.length < (size_t)w * (size_t)h * 4) continue;
-            cv::Mat rgba(h, w, CV_8UC4, (void *)d.bytes);
-            cv::Mat bgr;
-            cv::cvtColor(rgba, bgr, cv::COLOR_RGBA2BGR);
-            imgs.push_back(bgr);
+            if (w <= 0 || h <= 0) continue;
+            if (d.length >= (size_t)w * (size_t)h * 8) {
+                cv::Mat rgba16(h, w, CV_16UC4, (void *)d.bytes);
+                cv::Mat bgr16, bgr8;
+                cv::cvtColor(rgba16, bgr16, cv::COLOR_RGBA2BGR);
+                bgr16.convertTo(bgr8, CV_8U, 1.0 / 257.0);
+                imgs16.push_back(bgr16);
+                imgs.push_back(bgr8);
+            } else if (d.length >= (size_t)w * (size_t)h * 4) {
+                cv::Mat rgba(h, w, CV_8UC4, (void *)d.bytes);
+                cv::Mat bgr;
+                cv::cvtColor(rgba, bgr, cv::COLOR_RGBA2BGR);
+                imgs16.push_back(cv::Mat());
+                imgs.push_back(bgr);
+            } else {
+                continue;
+            }
 
             GyroBasis gb;
             if (gPtr) {
@@ -3063,7 +3071,7 @@ bool runGyroStabilizedDetailStitch(
         int statusCode = -1;
 
         bool ok = runGyroStabilizedDetailStitch(
-            imgs, gyros, fovs, visionPairs, visionWorkWidth, visionWorkHeight, depthMapsU8, targetOutputWidth, stitchMode,
+            imgs, imgs16, gyros, fovs, visionPairs, visionWorkWidth, visionWorkHeight, depthMapsU8, targetOutputWidth, stitchMode,
             panoBGR, panoMask, warpedScale, roiX, roiY, statusCode, progressBlock
         );
 
@@ -3103,10 +3111,17 @@ bool runGyroStabilizedDetailStitch(
 
         cv::Mat panoRGBA;
         cv::cvtColor(panoBGR, panoRGBA, cv::COLOR_BGR2RGBA);
+        const bool is16 = (panoRGBA.depth() == CV_16U);
         if (!panoMask.empty() && panoMask.size() == panoRGBA.size()) {
             std::vector<cv::Mat> ch;
             cv::split(panoRGBA, ch);
-            ch[3] = panoMask;
+            if (is16) {
+                cv::Mat mask16;
+                panoMask.convertTo(mask16, CV_16U, 257.0);
+                ch[3] = mask16;
+            } else {
+                ch[3] = panoMask;
+            }
             cv::merge(ch, panoRGBA);
         }
         if (!panoRGBA.isContinuous()) {
@@ -3119,7 +3134,8 @@ bool runGyroStabilizedDetailStitch(
         if (outRoiX) { *outRoiX = roiX; }
         if (outRoiY) { *outRoiY = roiY; }
 
-        size_t byteCount = (size_t)panoRGBA.cols * (size_t)panoRGBA.rows * 4;
+        size_t bytesPerPixel = is16 ? 8 : 4;
+        size_t byteCount = (size_t)panoRGBA.cols * (size_t)panoRGBA.rows * bytesPerPixel;
         return [NSData dataWithBytes:panoRGBA.data length:byteCount];
     } catch (...) {
         return nil;

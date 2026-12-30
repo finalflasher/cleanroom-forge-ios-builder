@@ -468,10 +468,12 @@ final class CameraManager: NSObject, ObservableObject {
             if hdrMode == .bracket3 && maxBracket >= 3 && !isShaky, let device = self.currentDevice {
                 let bracketed: [AVCaptureBracketedStillImageSettings]
                 if self.lockedExposureEnabled, let baseDur = self.lockedBaseDuration, let baseISO = self.lockedBaseISO {
-                    // v14.2.1: Clean -2.0 / 0.0 / +2.0 EV hardware-locked bracket (zero -3EV HEVC ISP dead-zone!)
+                    // v15.4.0: Adaptive -2.5 EV dark bracket in bright daylight (sh <= 5ms) for sun highlight recovery
+                    let baseMs = CMTimeGetSeconds(baseDur) * 1000.0
+                    let darkEV: Float = (baseMs <= 5.0) ? -2.5 : -2.0
                     let offsets: [Float] = (burstFrames >= 4 && maxBracket >= 4)
-                        ? [-2.0, 0.0, 0.0, 2.0]
-                        : [-2.0, 0.0, 2.0]
+                        ? [darkEV, 0.0, 0.0, 2.0]
+                        : [darkEV, 0.0, 2.0]
                     let pairs = offsets.map {
                         self.makeManualBracketSetting(device: device, baseDuration: baseDur, baseISO: baseISO, evOffset: $0)
                     }
@@ -485,7 +487,9 @@ final class CameraManager: NSObject, ObservableObject {
                 } else {
                     let minBias = device.minExposureTargetBias
                     let maxBias = device.maxExposureTargetBias
-                    let lowB = max(minBias, baseEV - 2.0)
+                    let curMs = CMTimeGetSeconds(device.exposureDuration) * 1000.0
+                    let darkStep: Float = (curMs <= 5.0) ? 2.5 : 2.0
+                    let lowB = max(minBias, baseEV - darkStep)
                     let midB = max(minBias, min(maxBias, baseEV))
                     let highB = min(maxBias, baseEV + 2.0)
                     let shMs = CMTimeGetSeconds(device.exposureDuration) * 1000.0

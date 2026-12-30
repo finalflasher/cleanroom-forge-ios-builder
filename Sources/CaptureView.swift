@@ -56,6 +56,8 @@ struct CaptureView: View {
             || (jobManager.currentJob != nil && !(jobManager.currentJob?.isMinimized ?? true))
     }
     @State private var showSettings = false
+    @State private var showDiscardConfirm = false
+    private var isSessionActive: Bool { !shots.isEmpty }
     @State private var showQueueSheet = false
     @State private var toastText: String?
 
@@ -358,6 +360,16 @@ struct CaptureView: View {
         .sheet(isPresented: $showGallery, onDismiss: { loadLatestThumbnail() }) {
             GalleryView()
                 .presentationBackground(.ultraThinMaterial)
+        }
+        .confirmationDialog(
+            "Discard \(shots.count) captured shots?",
+            isPresented: $showDiscardConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("Discard All Shots", role: .destructive) {
+                resetSession()
+            }
+            Button("Keep Capturing", role: .cancel) {}
         }
         .sheet(isPresented: $showSettings) {
             SettingsView()
@@ -749,8 +761,10 @@ struct CaptureView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 9.5)
+                .opacity(isSessionActive ? 0.28 : 1.0)
             }
             .buttonStyle(.plain)
+            .disabled(isSessionActive)
 
             Divider().frame(height: 16).overlay(settings.dividerColor)
 
@@ -762,8 +776,10 @@ struct CaptureView: View {
                     .foregroundStyle(accentGold)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 9.5)
+                    .opacity(isSessionActive ? 0.28 : 1.0)
             }
             .buttonStyle(.plain)
+            .disabled(isSessionActive)
 
             Divider().frame(height: 16).overlay(settings.dividerColor)
 
@@ -786,7 +802,9 @@ struct CaptureView: View {
 
             Divider().frame(height: 16).overlay(settings.dividerColor)
 
+            // v15.4.0: Recenter is strictly locked once capture starts so an accidental tap can NEVER wipe shots!
             Button {
+                guard !isSessionActive else { return }
                 resetSession()
             } label: {
                 Image(systemName: "scope")
@@ -794,8 +812,10 @@ struct CaptureView: View {
                     .foregroundStyle(settings.primaryText)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 9.5)
+                    .opacity(isSessionActive ? 0.28 : 1.0)
             }
             .buttonStyle(.plain)
+            .disabled(isSessionActive)
 
             Divider().frame(height: 16).overlay(settings.dividerColor)
 
@@ -807,8 +827,10 @@ struct CaptureView: View {
                     .foregroundStyle(accentGold)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 9.5)
+                    .opacity(isSessionActive ? 0.28 : 1.0)
             }
             .buttonStyle(.plain)
+            .disabled(isSessionActive)
         }
         .smokedGlassBackground(Capsule(), darkness: 0.36)
         .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.5))
@@ -841,6 +863,7 @@ struct CaptureView: View {
         .padding(2.5)
         .smokedGlassBackground(Capsule(), darkness: 0.36)
         .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.5))
+        .opacity(isSessionActive ? 0.35 : 1.0)
     }
 
     private var modeStrip: some View {
@@ -975,7 +998,11 @@ struct CaptureView: View {
 
                 Button {
                     hapticMedium.impactOccurred()
-                    resetSession()
+                    if shots.count >= 2 {
+                        showDiscardConfirm = true
+                    } else {
+                        resetSession()
+                    }
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 16, weight: .bold))

@@ -363,20 +363,20 @@ enum HDRProcessor {
 
                         let wHat: Float
                         if ev < -0.5 {
-                            // Dark (-2 EV) shot: activates ONLY where 0 EV is bright/clipping (basePeak > 0.68)
-                            let gate = smoothstep(0.68, 0.92, basePeak)
-                            let darkValid = smoothstep(0.08, 0.24, peak)
-                            wHat = gate * darkValid * 1.6
+                            // v15.4.0: Smooth wide-shoulder dark bracket highlight recovery (0.55..0.90) -> zero sun ring!
+                            let gate = smoothstep(0.55, 0.90, basePeak)
+                            let darkValid = smoothstep(0.04, 0.16, peak)
+                            wHat = gate * darkValid * 2.2
                             if wHat > 0.15 { darkActiveCount += 1 }
                         } else if ev > 0.5 {
                             // Bright (+2 EV) shot: clean shadow lift where 0 EV is dark (basePeak < 0.42)
                             let shadowGate = 1.0 - smoothstep(0.14, 0.42, basePeak)
                             let notClipped = 1.0 - smoothstep(0.55, 0.85, peak)
-                            wHat = 0.0005 + 0.90 * shadowGate * notClipped
+                            wHat = 0.0005 + 0.95 * shadowGate * notClipped
                         } else {
-                            // Base (0 EV) shot: rock-solid anchor everywhere; smoothly hands off to -2 EV only at [0.78..0.97]
-                            let highlightRoll = 1.0 - 0.96 * smoothstep(0.78, 0.97, basePeak)
-                            wHat = 0.04 + 0.96 * highlightRoll
+                            // Base (0 EV) shot: rock-solid anchor; smoothly hands off to dark bracket across [0.70..0.96]
+                            let highlightRoll = 1.0 - 0.98 * smoothstep(0.70, 0.96, basePeak)
+                            wHat = 0.02 + 0.98 * highlightRoll
                         }
 
                         sumR[i] += (r * g) * wHat
@@ -393,9 +393,9 @@ enum HDRProcessor {
         var aboveOneCount = 0
         for i in 0..<count {
             let invW = 1.0 / max(0.0001, sumW[i])
-            let mr = min(6.0, max(0.0, sumR[i] * invW))
-            let mg = min(6.0, max(0.0, sumG[i] * invW))
-            let mb = min(6.0, max(0.0, sumB[i] * invW))
+            let mr = min(12.0, max(0.0, sumR[i] * invW))
+            let mg = min(12.0, max(0.0, sumG[i] * invW))
+            let mb = min(12.0, max(0.0, sumB[i] * invW))
             merged[i * 3]     = mr
             merged[i * 3 + 1] = mg
             merged[i * 3 + 2] = mb
@@ -474,18 +474,19 @@ enum HDRProcessor {
 
                                 let lum = 0.2126 * r0 + 0.7152 * g0 + 0.0722 * b0
 
+                                // v15.4.0: Punchy midtone micro-contrast (eliminates flat/washed-out look!)
                                 var contrastGain: Float = 1.0
-                                if lum > 0.001 && lum < 0.65 {
-                                    let shadowAnchor = powf(max(0.0001, lum / 0.18), 1.06) * 0.18
-                                    contrastGain = (lum * 0.60 + shadowAnchor * 0.40) / lum
+                                if lum > 0.0008 && lum < 0.72 {
+                                    let shadowAnchor = powf(max(0.0001, lum / 0.18), 1.12) * 0.18
+                                    contrastGain = (lum * 0.45 + shadowAnchor * 0.55) / lum
                                 }
 
-                                let hr = min(6.0, r0 * contrastGain)
-                                let hg = min(6.0, g0 * contrastGain)
-                                let hb = min(6.0, b0 * contrastGain)
+                                let hr = min(10.0, r0 * contrastGain)
+                                let hg = min(10.0, g0 * contrastGain)
+                                let hb = min(10.0, b0 * contrastGain)
                                 let hLum = 0.2126 * hr + 0.7152 * hg + 0.0722 * hb
 
-                                // True physical high-nit HDR output (>1.0..6.0 linear Extended P3 -> Apple Gain Map & Metal EDR)
+                                // True physical high-nit HDR output (>1.0..10.0 linear Extended P3 -> 3.3+ stops Apple EDR Gain Map!)
                                 if let hp = hdrPtr {
                                     hp[d]     = Float16(hr)
                                     hp[d + 1] = Float16(hg)
@@ -493,17 +494,16 @@ enum HDRProcessor {
                                     hp[d + 3] = Float16(1.0)
                                 }
 
-                                // C1-smooth Reinhard-Filmic SDR highlight compression (knee = 0.60, headroom = 0.38 -> [0..0.96])
-                                if hLum > 0.60 {
-                                    let excess = hLum - 0.60
-                                    let mappedLum = 0.60 + 0.38 * (excess / (excess + 0.38))
+                                // Crisp Filmic SDR highlight roll-off (knee = 0.72, reaches full 1.00 white — never muddy grey!)
+                                if hLum > 0.72 {
+                                    let excess = hLum - 0.72
+                                    let mappedLum = 0.72 + 0.28 * (excess / (excess + 0.34))
                                     let scale = mappedLum / max(0.0001, hLum)
                                     var sr = hr * scale
                                     var sg = hg * scale
                                     var sb = hb * scale
-                                    // Gentle filmic highlight desaturation above 1.2 linear prevents neon-yellow bulb clipping
-                                    if hLum > 1.2 {
-                                        let desat = min(0.32, (hLum - 1.2) / 14.0)
+                                    if hLum > 1.35 {
+                                        let desat = min(0.38, (hLum - 1.35) / 10.0)
                                         sr = sr * (1.0 - desat) + mappedLum * desat
                                         sg = sg * (1.0 - desat) + mappedLum * desat
                                         sb = sb * (1.0 - desat) + mappedLum * desat
