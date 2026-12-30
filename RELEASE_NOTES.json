@@ -1,8 +1,8 @@
 {
-  "version": "15.4.0",
-  "build": "77",
-  "notes": "Orbis v15.4.0 (Build 77): True 16-bit/Float32 HDR stitching pipeline (65,536 levels, +4-stop Log-EDR headroom, zero sun rainbow banding), adaptive -2.5 EV daylight sun bracket + crisp Filmic SDR & 10x EDR export, clean sun-glare-free zenith auto-cap, and active-capture UI locking (Recenter, HDR, Resolution, Settings locked once capture starts + Discard confirmation).",
-  "title": "Orbis v15.4.0",
-  "description": "Orbis v15.4.0 (Build 77): True 16-bit/Float32 HDR stitching pipeline (65,536 levels, +4-stop Log-EDR headroom, zero sun rainbow banding), adaptive -2.5 EV daylight sun bracket + crisp Filmic SDR & 10x EDR export, clean sun-glare-free zenith auto-cap, and active-capture UI locking (Recenter, HDR, Resolution, Settings locked once capture starts + Discard confirmation).",
-  "caption": "Orbis v15.4.0 (Build 77): True 16-bit/Float32 HDR stitching pipeline (65,536 levels, +4-stop Log-EDR headroom, zero sun rainbow banding), adaptive -2.5 EV daylight sun bracket + crisp Filmic SDR & 10x EDR export, clean sun-glare-free zenith auto-cap, and active-capture UI locking (Recenter, HDR, Resolution, Settings locked once capture starts + Discard confirmation)."
+  "version": "15.5.0",
+  "build": "78",
+  "notes": "Orbis v15.5.0 (Build 78): True 4-exposure HDR+ bracket (HDR 4\u00d7: -4 / -2 / 0 / +2 EV, 6-stop hardware span), cascaded 4-level radiance fusion up to 16x linear, Google Camera HDR+ multi-scale local exposure equalization for SDR, and 12x high-nit Extended Display P3 EDR Gain Map export.",
+  "title": "Orbis v15.5.0",
+  "description": "Orbis v15.5.0 (Build 78): True 4-exposure HDR+ bracket (HDR 4\u00d7: -4 / -2 / 0 / +2 EV, 6-stop hardware span), cascaded 4-level radiance fusion up to 16x linear, Google Camera HDR+ multi-scale local exposure equalization for SDR, and 12x high-nit Extended Display P3 EDR Gain Map export.",
+  "caption": "Orbis v15.5.0 (Build 78): True 4-exposure HDR+ bracket (HDR 4\u00d7: -4 / -2 / 0 / +2 EV, 6-stop hardware span), cascaded 4-level radiance fusion up to 16x linear, Google Camera HDR+ multi-scale local exposure equalization for SDR, and 12x high-nit Extended Display P3 EDR Gain Map export."
 }

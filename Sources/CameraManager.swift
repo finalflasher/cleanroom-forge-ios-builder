@@ -468,12 +468,11 @@ final class CameraManager: NSObject, ObservableObject {
             if hdrMode == .bracket3 && maxBracket >= 3 && !isShaky, let device = self.currentDevice {
                 let bracketed: [AVCaptureBracketedStillImageSettings]
                 if self.lockedExposureEnabled, let baseDur = self.lockedBaseDuration, let baseISO = self.lockedBaseISO {
-                    // v15.4.0: Adaptive -2.5 EV dark bracket in bright daylight (sh <= 5ms) for sun highlight recovery
-                    let baseMs = CMTimeGetSeconds(baseDur) * 1000.0
-                    let darkEV: Float = (baseMs <= 5.0) ? -2.5 : -2.0
-                    let offsets: [Float] = (burstFrames >= 4 && maxBracket >= 4)
-                        ? [darkEV, 0.0, 0.0, 2.0]
-                        : [darkEV, 0.0, 2.0]
+                    // v15.5.0: True 4-Exposure Multi-Level HDR+ Bracket [-4.0, -2.0, 0.0, +2.0] EV (6-stop hardware span!)
+                    // Captures unclipped outdoor windows/sun (-4 EV), bright transitions (-2 EV), midtones (0 EV), and clean shadows (+2 EV).
+                    let offsets: [Float] = (maxBracket >= 4)
+                        ? [-4.0, -2.0, 0.0, 2.0]
+                        : [-3.0, 0.0, 2.0]
                     let pairs = offsets.map {
                         self.makeManualBracketSetting(device: device, baseDuration: baseDur, baseISO: baseISO, evOffset: $0)
                     }
@@ -487,18 +486,18 @@ final class CameraManager: NSObject, ObservableObject {
                 } else {
                     let minBias = device.minExposureTargetBias
                     let maxBias = device.maxExposureTargetBias
-                    let curMs = CMTimeGetSeconds(device.exposureDuration) * 1000.0
-                    let darkStep: Float = (curMs <= 5.0) ? 2.5 : 2.0
-                    let lowB = max(minBias, baseEV - darkStep)
+                    let deepLowB = max(minBias, baseEV - 4.0)
+                    let lowB = max(minBias, baseEV - 2.0)
                     let midB = max(minBias, min(maxBias, baseEV))
                     let highB = min(maxBias, baseEV + 2.0)
+                    let biases: [Float] = (maxBracket >= 4)
+                        ? [deepLowB, lowB, midB, highB]
+                        : [max(minBias, baseEV - 3.0), midB, highB]
                     let shMs = CMTimeGetSeconds(device.exposureDuration) * 1000.0
-                    StitchDebugLog.shared.logCapture(String(format: "Cap[AUTO] lens=%@ ISO=%.0f sh=%.1fms EV=[%+.1f,%+.1f,%+.1f] shake=%.1f°/s drift=%.1fcm",
-                        device.deviceType.rawValue, device.iso, shMs, lowB, midB, highB,
+                    let evStr = biases.map { String(format: "%+.1f", $0) }.joined(separator: ",")
+                    StitchDebugLog.shared.logCapture(String(format: "Cap[AUTO] lens=%@ ISO=%.0f sh=%.1fms EV=[%@] shake=%.1f°/s drift=%.1fcm",
+                        device.deviceType.rawValue, device.iso, shMs, evStr,
                         MotionManager.latestRotRateDegPerSec, MotionManager.latestNodalDriftCm))
-                    let biases: [Float] = (burstFrames >= 4 && maxBracket >= 4)
-                        ? [lowB, midB, midB, highB]
-                        : [lowB, midB, highB]
                     self.activeBiases = biases
                     bracketed = biases.map {
                         AVCaptureAutoExposureBracketedStillImageSettings.autoExposureSettings(exposureTargetBias: $0)

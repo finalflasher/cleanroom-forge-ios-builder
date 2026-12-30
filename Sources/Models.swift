@@ -639,7 +639,7 @@ enum CaptureMode: String, CaseIterable, Identifiable, Codable {
 }
 
 enum HDRMode: String, CaseIterable, Identifiable, Codable {
-    case bracket3 = "HDR 3×"
+    case bracket3 = "HDR 4×"
     case smartHDR = "HDR"
     case standard = "OFF"
 
@@ -647,7 +647,7 @@ enum HDRMode: String, CaseIterable, Identifiable, Codable {
 
     var subtitle: String {
         switch self {
-        case .bracket3: return "True EDR · -2 / 0 / +2 EV Radiance"
+        case .bracket3: return "True HDR+ · -4 / -2 / 0 / +2 EV"
         case .smartHDR: return "True EDR · Apple Gain Map"
         case .standard: return "Standard SDR"
         }
