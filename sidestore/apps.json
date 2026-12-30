@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "15.5.0",
+          "buildVersion": "78",
+          "date": "2026-12-30T09:20:40Z",
+          "localizedDescription": "Orbis v15.5.0 (Build 78): True 4-exposure HDR+ bracket (HDR 4\u00d7: -4 / -2 / 0 / +2 EV, 6-stop hardware span), cascaded 4-level radiance fusion up to 16x linear, Google Camera HDR+ multi-scale local exposure equalization for SDR, and 12x high-nit Extended Display P3 EDR Gain Map export.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v15.5.0/SphereHDR.ipa",
+          "size": 5747658,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "15.4.0",
           "buildVersion": "77",
           "date": "2026-12-30T08:47:44Z",
@@ -1099,6 +1108,16 @@
     }
   ],
   "news": [
+    {
+      "title": "Orbis v15.5.0",
+      "identifier": "orbis-v15-5-0",
+      "caption": "Orbis v15.5.0 (Build 78): True 4-exposure HDR+ bracket (HDR 4\u00d7: -4 / -2 / 0 / +2 EV, 6-stop hardware span), cascaded 4-level radiance fusion up to 16x linear, Google Camera HDR+ multi-scale local exposure equalization for SDR, and 12x high-nit Extended Display P3 EDR Gain Map export.",
+      "date": "2026-12-30T09:20:40Z",
+      "tintColor": "#545458",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v15.4.0",
       "identifier": "orbis-v15-4-0",
