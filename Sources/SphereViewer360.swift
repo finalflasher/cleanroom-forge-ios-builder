@@ -625,6 +625,7 @@ struct SceneKitSphereView: UIViewRepresentable {
         private var pipelineState: MTLRenderPipelineState?
         private var texture: MTLTexture?
         private var isLinearTexture: Float = 1.0
+        private var drawFrameCount: Int = 0
 
         private var yaw: Float = 0
         private var pitch: Float
@@ -747,7 +748,7 @@ struct SceneKitSphereView: UIViewRepresentable {
                         texTag = "RGBA16F(\(cg.width)x\(cg.height))"
                         let f16Ptr = UnsafeRawPointer(ptr).assumingMemoryBound(to: Float16.self)
                         let totalF16 = (cg.bytesPerRow / 2) * cg.height
-                        let step = max(4, (totalF16 / 32768) & ~3)
+                        let step = 16 // Dense 1-in-4 pixel scan so narrow sunlit windows/bulbs are never missed!
                         var i = 0
                         while i + 2 < totalF16 {
                             let pk = max(Float(f16Ptr[i]), max(Float(f16Ptr[i + 1]), Float(f16Ptr[i + 2])))
@@ -845,6 +846,12 @@ struct SceneKitSphereView: UIViewRepresentable {
             enc.endEncoding()
             cmd.present(drawable)
             cmd.commit()
+            drawFrameCount += 1
+            if drawFrameCount == 30 {
+                let scr = UIScreen.main
+                StitchDebugLog.shared.log(String(format: "Viewer360[Metal-Live@30f]: screenEDR=%.2fx/%.2fx",
+                    scr.currentEDRHeadroom, scr.potentialEDRHeadroom))
+            }
         }
 
         @objc func handlePan(_ gesture: UIPanGestureRecognizer) {

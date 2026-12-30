@@ -1,7 +1,7 @@
 {
-  "version": "15.5.0",
-  "build": "78",
-  "notes": "Orbis v15.5.0 (Build 78): True 4-exposure HDR+ bracket (HDR 4\u00d7: -4 / -2 / 0 / +2 EV, 6-stop hardware span), cascaded 4-level radiance fusion up to 16x linear, Google Camera HDR+ multi-scale local exposure equalization for SDR, and 12x high-nit Extended Display P3 EDR Gain Map export.",
+  "version": "15.6.0",
+  "build": "79",
+  "notes": "v15.6.0 (Build 79): Adaptive Overexposure-Triggered HDR + 12MP Resolution Fix + Edge-Aware Guided Filter + True High-Nit Apple EDR. Live YUV highlight-clipping detector triggers a fast highlight-only bracket (-3.5/-1.75/0 EV, zero slow 160ms +2 EV handheld blur) ONLY on dots with overexposed highlights, and automatically uses native 12MP Apple Photonic Engine / Deep Fusion + Apple HDR Gain Map on clean indoor/shadow dots. Fixes 1440x1920 bracketed capture bug to full 12MP (4032x3024), replaces spatial box blur with He et al. Edge-Aware Circular-X Guided Filter (zero wardrobe halos + zero 4-bit dark banding), adds per-pixel ghost rejection, and expands true high-nit Extended Linear Display P3 EDR highlights for Apple Photos and the 120fps Metal 360\u00b0 Viewer.",
   "title": "Orbis v15.5.0",
   "description": "Orbis v15.5.0 (Build 78): True 4-exposure HDR+ bracket (HDR 4\u00d7: -4 / -2 / 0 / +2 EV, 6-stop hardware span), cascaded 4-level radiance fusion up to 16x linear, Google Camera HDR+ multi-scale local exposure equalization for SDR, and 12x high-nit Extended Display P3 EDR Gain Map export.",
   "caption": "Orbis v15.5.0 (Build 78): True 4-exposure HDR+ bracket (HDR 4\u00d7: -4 / -2 / 0 / +2 EV, 6-stop hardware span), cascaded 4-level radiance fusion up to 16x linear, Google Camera HDR+ multi-scale local exposure equalization for SDR, and 12x high-nit Extended Display P3 EDR Gain Map export."

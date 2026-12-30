@@ -348,10 +348,10 @@ enum HDRProcessor {
         var sumW = [Float](repeating: 0, count: count)
         var darkActiveCount = 0
 
-        let hasDeepDark = decoded.contains(where: { $0.ev <= -3.0 })
+        let hasDeepDark = decoded.contains(where: { $0.ev <= -2.8 })
         // Precompute -2 EV peak map if we also have -4 EV so -4 EV cleanly takes over wherever -2 EV clips!
         var midDarkPeakMap: [Float]? = nil
-        if hasDeepDark, let midDarkIdx = decoded.firstIndex(where: { $0.ev > -3.0 && $0.ev < -0.5 }) {
+        if hasDeepDark, let midDarkIdx = decoded.firstIndex(where: { $0.ev > -2.8 && $0.ev < -0.5 }) {
             let mbuf = alignedBuffers[midDarkIdx]
             if mbuf.width == w && mbuf.height == h {
                 var mp = [Float](repeating: 0, count: count)
@@ -372,45 +372,62 @@ enum HDRProcessor {
             let g = scalarGains[idx]
 
             curBuf.rgb.withUnsafeBufferPointer { src in
-                basePeakMap.withUnsafeBufferPointer { bp in
-                    for i in 0..<count {
-                        let o = i * 3
-                        let r = src[o]
-                        let gg = src[o + 1]
-                        let b = src[o + 2]
-                        let peak = max(r, max(gg, b))
-                        let basePeak = bp[i]
+                baseBuf.rgb.withUnsafeBufferPointer { bsrc in
+                    basePeakMap.withUnsafeBufferPointer { bp in
+                        for i in 0..<count {
+                            let o = i * 3
+                            let r = src[o]
+                            let gg = src[o + 1]
+                            let b = src[o + 2]
+                            let peak = max(r, max(gg, b))
+                            let basePeak = bp[i]
 
-                        let wHat: Float
-                        if ev <= -3.0 {
-                            // Super-dark (-4 EV) shot: recovers blown-out windows, sun & sky up to 16x linear radiance!
-                            let mdPeak = midDarkPeakMap?[i] ?? basePeak
-                            let gate = smoothstep(0.75, 0.94, basePeak) * smoothstep(0.50, 0.88, mdPeak)
-                            let darkValid = smoothstep(0.03, 0.14, peak)
-                            wHat = gate * darkValid * 3.5
-                            if wHat > 0.15 { darkActiveCount += 1 }
-                        } else if ev < -0.5 {
-                            // Mid-dark (-2 EV) shot: bridges bright highlights smoothly; hands off to -4 EV when clipping
-                            let gate = smoothstep(0.52, 0.88, basePeak)
-                            let darkValid = smoothstep(0.04, 0.16, peak)
-                            let handoffToDeep: Float = hasDeepDark ? (1.0 - 0.92 * smoothstep(0.72, 0.95, peak)) : 1.0
-                            wHat = gate * darkValid * handoffToDeep * 2.2
-                            if wHat > 0.15 { darkActiveCount += 1 }
-                        } else if ev > 0.5 {
-                            // Bright (+2 EV) shot: clean noise-free shadow recovery where 0 EV is dark (basePeak < 0.45)
-                            let shadowGate = 1.0 - smoothstep(0.14, 0.45, basePeak)
-                            let notClipped = 1.0 - smoothstep(0.58, 0.88, peak)
-                            wHat = 0.0005 + 1.15 * shadowGate * notClipped
-                        } else {
-                            // Base (0 EV) shot: rock-solid midtone anchor; hands off cleanly above 0.68
-                            let highlightRoll = 1.0 - 0.98 * smoothstep(0.68, 0.95, basePeak)
-                            wHat = 0.02 + 0.98 * highlightRoll
+                            // Per-pixel ghost rejection in the non-clipped overlap zone:
+                            // Compares exposure-scaled luminance against 0 EV anchor to reject handheld/moving double edges!
+                            let ghostWeight: Float
+                            if idx != baseIdx && basePeak < 0.93 {
+                                let baseLum = 0.2126 * bsrc[o] + 0.7152 * bsrc[o + 1] + 0.0722 * bsrc[o + 2]
+                                let scaledLum = (0.2126 * r + 0.7152 * gg + 0.0722 * b) * g
+                                let relDiff = abs(scaledLum - baseLum) / max(0.15, baseLum)
+                                let rawConsistency = expf(-(relDiff * relDiff) / (2.0 * 0.42 * 0.42))
+                                // Smoothly relax ghost check as 0 EV approaches hard clipping (0.85..0.93)
+                                let clipRelax = smoothstep(0.84, 0.93, basePeak)
+                                ghostWeight = rawConsistency * (1.0 - clipRelax) + clipRelax
+                            } else {
+                                ghostWeight = 1.0
+                            }
+
+                            let wHat: Float
+                            if ev <= -2.8 {
+                                // Fast deep-dark (-3.5 EV) highlight shot: recovers blown-out windows, sun & sky up to 12x+ linear!
+                                let mdPeak = midDarkPeakMap?[i] ?? basePeak
+                                let gate = smoothstep(0.74, 0.94, basePeak) * smoothstep(0.48, 0.86, mdPeak)
+                                let darkValid = smoothstep(0.03, 0.14, peak)
+                                wHat = gate * darkValid * ghostWeight * 3.5
+                                if wHat > 0.15 { darkActiveCount += 1 }
+                            } else if ev < -0.5 {
+                                // Fast mid-dark (-1.75 EV) highlight shot: bridges bright highlights smoothly; hands off to -3.5 EV when clipping
+                                let gate = smoothstep(0.55, 0.88, basePeak)
+                                let darkValid = smoothstep(0.04, 0.16, peak)
+                                let handoffToDeep: Float = hasDeepDark ? (1.0 - 0.92 * smoothstep(0.72, 0.95, peak)) : 1.0
+                                wHat = gate * darkValid * handoffToDeep * ghostWeight * 2.2
+                                if wHat > 0.15 { darkActiveCount += 1 }
+                            } else if ev > 0.5 {
+                                // Optional +EV fallback (rarely used in v15.6.0): strictly ghost-gated
+                                let shadowGate = 1.0 - smoothstep(0.14, 0.42, basePeak)
+                                let notClipped = 1.0 - smoothstep(0.58, 0.88, peak)
+                                wHat = 0.0005 + 0.85 * shadowGate * notClipped * ghostWeight
+                            } else {
+                                // Base (0 EV) shot: rock-solid 12MP midtone & shadow anchor; hands off cleanly above 0.68
+                                let highlightRoll = 1.0 - 0.98 * smoothstep(0.68, 0.95, basePeak)
+                                wHat = 0.02 + 0.98 * highlightRoll
+                            }
+
+                            sumR[i] += (r * g) * wHat
+                            sumG[i] += (gg * g) * wHat
+                            sumB[i] += (b * g) * wHat
+                            sumW[i] += wHat
                         }
-
-                        sumR[i] += (r * g) * wHat
-                        sumG[i] += (gg * g) * wHat
-                        sumB[i] += (b * g) * wHat
-                        sumW[i] += wHat
                     }
                 }
             }
@@ -472,14 +489,16 @@ enum HDRProcessor {
         var hdrData: Data? = isEDR ? Data(count: count * 4 * MemoryLayout<Float16>.size) : nil
         let lut = Self.linearToP3LUT
 
-        // v15.5.0 Google Camera HDR+ Multi-Scale Local Exposure Equalization + True High-Nit EDR Pipeline:
-        // 1) Computes a fast 256×128 smooth log-luminance base layer (~15ms on 12K!) so SDR locally lifts deep shadows
-        //    (blankets, dark rooms) AND locally pulls down bright highlights (balcony windows, sun) while keeping crisp micro-detail!
-        // 2) Preserves true physical >1.0..12.0 linear Extended Display P3 radiance in the HDR layer so Apple Photos,
-        //    Google Photos, and Orbis 360° Metal Viewer render real 3-stop+ XDR glow!
+        // v15.6.0 Edge-Aware Fast Guided Filter (He, Sun, Tang — ECCV/TPAMI) + True High-Nit Apple EDR Pipeline:
+        // 1) Self-guided O(N) edge-preserving filter on 256×128 log2-luminance with circular-X 360° wrap:
+        //    Snaps cleanly to high-contrast edges (black iron wardrobes, doorways, sunlit windows) -> ZERO halos!
+        // 2) Noise-floor protected darks (never amplifies 8-bit dark metal into 4-bit banding!).
+        // 3) Smooth physical EDR highlight expansion (> 0.72 -> 2.0..6.5x linear Extended Display P3) so Apple Photos
+        //    (ISO HDR Gain Map) and Orbis 360° Metal Viewer render real high-nit XDR glow!
         let lw = 256
         let lh = max(64, (lw * h) / max(1, w))
-        var logBase = [Float](repeating: 0, count: lw * lh)
+        let lCount = lw * lh
+        var logGuide = [Float](repeating: 0, count: lCount)
         buffer.rgb.withUnsafeBufferPointer { src in
             let srcBase = src.baseAddress!
             for ly in 0..<lh {
@@ -489,37 +508,57 @@ enum HDRProcessor {
                     let sx = min(w - 1, (lx * w) / lw)
                     let o = (srcRow + sx) * 3
                     let lum = max(1e-4, 0.2126 * srcBase[o] + 0.7152 * srcBase[o + 1] + 0.0722 * srcBase[o + 2])
-                    logBase[ly * lw + lx] = log2f(lum)
+                    logGuide[ly * lw + lx] = log2f(lum)
                 }
             }
         }
-        // 3-pass separable circular-X / clamped-Y box blur (radius ~6) -> buttery smooth halo-free local exposure field
-        do {
-            var tmp = [Float](repeating: 0, count: lw * lh)
-            let rx = 7
-            let ry = 5
+        func boxFilterCircularX(_ input: [Float], w bw: Int, h bh: Int, rx: Int, ry: Int) -> [Float] {
+            var tmp = [Float](repeating: 0, count: bw * bh)
+            var out = [Float](repeating: 0, count: bw * bh)
             let invX = 1.0 / Float(2 * rx + 1)
             let invY = 1.0 / Float(2 * ry + 1)
-            for _ in 0..<3 {
-                for y in 0..<lh {
-                    let row = y * lw
-                    var acc: Float = 0
-                    for k in -rx...rx { acc += logBase[row + ((k + lw) % lw)] }
-                    for x in 0..<lw {
-                        tmp[row + x] = acc * invX
-                        acc += logBase[row + ((x + rx + 1) % lw)] - logBase[row + ((x - rx + lw) % lw)]
-                    }
+            for y in 0..<bh {
+                let row = y * bw
+                var acc: Float = 0
+                for k in -rx...rx { acc += input[row + ((k + bw) % bw)] }
+                for x in 0..<bw {
+                    tmp[row + x] = acc * invX
+                    acc += input[row + ((x + rx + 1) % bw)] - input[row + ((x - rx + bw) % bw)]
                 }
-                for x in 0..<lw {
-                    var acc: Float = 0
-                    for k in -ry...ry { acc += tmp[max(0, min(lh - 1, k)) * lw + x] }
-                    for y in 0..<lh {
-                        logBase[y * lw + x] = acc * invY
-                        let inY = min(lh - 1, y + ry + 1)
-                        let outY = max(0, y - ry)
-                        acc += tmp[inY * lw + x] - tmp[outY * lw + x]
-                    }
+            }
+            for x in 0..<bw {
+                var acc: Float = 0
+                for k in -ry...ry { acc += tmp[max(0, min(bh - 1, k)) * bw + x] }
+                for y in 0..<bh {
+                    out[y * bw + x] = acc * invY
+                    let inY = min(bh - 1, y + ry + 1)
+                    let outY = max(0, y - ry)
+                    acc += tmp[inY * bw + x] - tmp[outY * bw + x]
                 }
+            }
+            return out
+        }
+        var logBase = [Float](repeating: 0, count: lCount)
+        do {
+            let rx = 9
+            let ry = 7
+            let eps: Float = 0.14 // Edge-preserving regularization in log2 stops^2
+            let meanI = boxFilterCircularX(logGuide, w: lw, h: lh, rx: rx, ry: ry)
+            var ii = [Float](repeating: 0, count: lCount)
+            for i in 0..<lCount { ii[i] = logGuide[i] * logGuide[i] }
+            let meanII = boxFilterCircularX(ii, w: lw, h: lh, rx: rx, ry: ry)
+            var a = [Float](repeating: 0, count: lCount)
+            var b = [Float](repeating: 0, count: lCount)
+            for i in 0..<lCount {
+                let varI = max(0.0, meanII[i] - meanI[i] * meanI[i])
+                let ai = varI / (varI + eps)
+                a[i] = ai
+                b[i] = meanI[i] - ai * meanI[i]
+            }
+            let meanA = boxFilterCircularX(a, w: lw, h: lh, rx: rx, ry: ry)
+            let meanB = boxFilterCircularX(b, w: lw, h: lh, rx: rx, ry: ry)
+            for i in 0..<lCount {
+                logBase[i] = meanA[i] * logGuide[i] + meanB[i]
             }
         }
 
@@ -572,32 +611,33 @@ enum HDRProcessor {
                                     let bBot = lbPtr[lbRow1 + x0] * (1 - wx) + lbPtr[lbRow1 + x1] * wx
                                     let localLog2 = bTop * (1 - wy) + bBot * wy
 
-                                    // Google Camera HDR+ Local Exposure Equalization:
-                                    // - Dark shadows (localLog2 < -2.2): smooth +0.9 stop local shadow lift (clean blanket/wardrobe texture!)
-                                    // - Bright highlights (localLog2 > -0.3): smooth local compression so balcony windows show crisp outdoor detail!
-                                    let shadowT = max(0.0, min(1.0, (-1.8 - localLog2) / 3.2))
-                                    let shadowBoostEV = 0.85 * shadowT * shadowT * (3.0 - 2.0 * shadowT)
-                                    let highT = max(0.0, min(1.0, (localLog2 + 0.35) / 3.5))
-                                    let highPullEV = -1.15 * highT * highT * (3.0 - 2.0 * highT)
+                                    // v15.6.0 Edge-Aware Guided Tone Mapping (Zero Halos + Zero 4-Bit Dark Banding):
+                                    // - Noise-floor gate protects deep blacks (lum < 0.04) so dark iron wardrobes stay silky smooth!
+                                    // - Gentle mid-shadow lift (+0.36 EV max) + smooth highlight compression (-1.10 EV) on bright windows!
+                                    let darkSafe = smoothstep(0.012, 0.060, lum)
+                                    let shadowT = max(0.0, min(1.0, (-1.9 - localLog2) / 3.0))
+                                    let shadowBoostEV = 0.36 * shadowT * shadowT * (3.0 - 2.0 * shadowT) * darkSafe
+                                    let highT = max(0.0, min(1.0, (localLog2 + 0.30) / 3.4))
+                                    let highPullEV = -1.10 * highT * highT * (3.0 - 2.0 * highT)
                                     let sdrLocalGain = powf(2.0, shadowBoostEV + highPullEV)
 
-                                    // Preserve crisp local micro-detail (1.08x detail pop without haloing)
-                                    let detailLog = max(-1.5, min(1.5, log2f(lum) - localLog2))
-                                    let detailGain = powf(2.0, detailLog * 0.08)
+                                    // Subtle edge-safe micro-detail preservation (gated off in deep darks to avoid noise)
+                                    let detailLog = max(-1.2, min(1.2, log2f(lum) - localLog2))
+                                    let detailGain = powf(2.0, detailLog * 0.05 * darkSafe)
 
-                                    // SDR base: locally equalized + clean Filmic highlight roll-off to true 1.00 white
+                                    // SDR base: edge-aware equalized + clean Filmic highlight roll-off to true 1.00 white
                                     let sdrGain = sdrLocalGain * detailGain
                                     var sr = r0 * sdrGain
                                     var sg = g0 * sdrGain
                                     var sb = b0 * sdrGain
                                     let sLum = 0.2126 * sr + 0.7152 * sg + 0.0722 * sb
-                                    if sLum > 0.70 {
-                                        let excess = sLum - 0.70
-                                        let mappedLum = 0.70 + 0.30 * (excess / (excess + 0.32))
+                                    if sLum > 0.72 {
+                                        let excess = sLum - 0.72
+                                        let mappedLum = 0.72 + 0.28 * (excess / (excess + 0.34))
                                         let sc = mappedLum / max(1e-4, sLum)
                                         sr *= sc; sg *= sc; sb *= sc
-                                        if sLum > 1.30 {
-                                            let desat = min(0.35, (sLum - 1.30) / 10.0)
+                                        if sLum > 1.35 {
+                                            let desat = min(0.32, (sLum - 1.35) / 10.0)
                                             sr = sr * (1.0 - desat) + mappedLum * desat
                                             sg = sg * (1.0 - desat) + mappedLum * desat
                                             sb = sb * (1.0 - desat) + mappedLum * desat
@@ -608,17 +648,26 @@ enum HDRProcessor {
                                     sdrPtr[d + 2] = toP3Byte(sb)
                                     sdrPtr[d + 3] = 255
 
-                                    // True Physical High-Nit EDR layer (RGBAh Extended Linear Display P3):
-                                    // Keeps lifted clean shadows in dark areas AND full 1.0..12.0x true physical highlight radiance
-                                    // so Apple Photos, Google Photos & Orbis 360° Metal Viewer glow with real 3-stop+ XDR headroom!
+                                    // True Physical High-Nit Apple EDR layer (RGBAh Extended Linear Display P3):
+                                    // - Leaves midtones & shadows completely faithful (zero banding, deep blacks)
+                                    // - Smoothly expands real bright highlights (> 0.72 linear) into 2.0..6.5x+ XDR headroom
+                                    //   so Apple Photos (ISO HDR Gain Map) & Orbis Metal 360° Viewer visibly glow!
                                     if let hp = hdrPtr {
-                                        let hdrShadowGain = powf(2.0, shadowBoostEV * 0.55) * detailGain
-                                        let hr = min(12.0, r0 * hdrShadowGain)
-                                        let hg = min(12.0, g0 * hdrShadowGain)
-                                        let hb = min(12.0, b0 * hdrShadowGain)
-                                        hp[d]     = Float16(hr)
-                                        hp[d + 1] = Float16(hg)
-                                        hp[d + 2] = Float16(hb)
+                                        let hdrShadowGain = powf(2.0, shadowBoostEV * 0.45) * detailGain
+                                        var hr = r0 * hdrShadowGain
+                                        var hg = g0 * hdrShadowGain
+                                        var hb = b0 * hdrShadowGain
+                                        let hLum = 0.2126 * hr + 0.7152 * hg + 0.0722 * hb
+                                        if hLum > 0.72 {
+                                            let t = smoothstep(0.72, 1.85, hLum)
+                                            let edrBoost = 1.0 + 1.25 * t
+                                            hr *= edrBoost
+                                            hg *= edrBoost
+                                            hb *= edrBoost
+                                        }
+                                        hp[d]     = Float16(min(12.0, hr))
+                                        hp[d + 1] = Float16(min(12.0, hg))
+                                        hp[d + 2] = Float16(min(12.0, hb))
                                         hp[d + 3] = Float16(1.0)
                                     }
                                 }

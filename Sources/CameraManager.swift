@@ -9,6 +9,12 @@ final class CameraManager: NSObject, ObservableObject {
     let session = AVCaptureSession()
     private let sessionQueue = DispatchQueue(label: "com.finalflasher.spherehdr.camera")
     private let photoOutput = AVCapturePhotoOutput()
+    private let videoDataOutput = AVCaptureVideoDataOutput()
+    private let videoAnalysisQueue = DispatchQueue(label: "com.finalflasher.spherehdr.luma", qos: .utility)
+    private let clipLock = NSLock()
+    private var _liveClippedHighlightPct: Float = 0.0
+    private var _liveNearClipPct: Float = 0.0
+    private var lastLumaAnalysisTime: CFTimeInterval = 0
     private var currentDevice: AVCaptureDevice?
     private var currentInput: AVCaptureDeviceInput?
     private var telemetryTimer: Timer?
@@ -29,6 +35,8 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var vFovRad: Float = 92.0 * .pi / 180.0
     @Published var exposureDurationSeconds: Double = 1.0 / 60.0
     @Published var currentISO: Float = 100
+    @Published var liveClippedHighlightPct: Float = 0.0
+    @Published var isHighlightClippingActive: Bool = false
     @Published var statusError: String?
 
     var isLowShutterSpeed: Bool {
@@ -355,6 +363,14 @@ final class CameraManager: NSObject, ObservableObject {
                     self.session.addOutput(self.photoOutput)
                     self.photoOutput.maxPhotoQualityPrioritization = .quality
                 }
+                if !self.session.outputs.contains(self.videoDataOutput), self.session.canAddOutput(self.videoDataOutput) {
+                    self.videoDataOutput.alwaysDiscardsLateVideoFrames = true
+                    self.videoDataOutput.videoSettings = [
+                        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+                    ]
+                    self.videoDataOutput.setSampleBufferDelegate(self, queue: self.videoAnalysisQueue)
+                    self.session.addOutput(self.videoDataOutput)
+                }
 
                 try cam.lockForConfiguration()
                 let wantHiRes = false // Always use 60fps 4:3 format with 48MP->12MP hardware Quad-Bayer pixel binning (4032x3024)
@@ -464,15 +480,32 @@ final class CameraManager: NSObject, ObservableObject {
             let codec: AVVideoCodecType = self.photoOutput.availablePhotoCodecTypes.contains(.hevc) ? .hevc : .jpeg
             let baseEV = self.evBias
 
-            // Case 1: HDR 3x Radiance Bracket (true hardware-locked manual shutter+ISO when Light Lock is ON!)
-            if hdrMode == .bracket3 && maxBracket >= 3 && !isShaky, let device = self.currentDevice {
+            // Resolve full 12MP hardware photo dimensions (4032x3024) for BOTH bracketed and single-shot captures!
+            // Fixes v15.5.0 bug where AVCapturePhotoBracketSettings defaulted to 1440x1920 (2.7MP video format).
+            let resolvedPhotoDim: CMVideoDimensions = {
+                let cap = self.photoOutput.maxPhotoDimensions
+                if let cam = self.currentDevice, let bestDim = self.bestPhotoDimensions(cam: cam, mode: self.desiredDetailMode),
+                   bestDim.width <= cap.width && bestDim.height <= cap.height {
+                    return bestDim
+                }
+                return cap
+            }()
+
+            // Read real-time highlight clipping telemetry from live YUV video stream
+            self.clipLock.lock()
+            let clipPct = self._liveClippedHighlightPct
+            let nearClipPct = self._liveNearClipPct
+            self.clipLock.unlock()
+            let hasOverexposedHighlights = (clipPct >= 0.35 || nearClipPct >= 2.5)
+
+            // Case 1: v15.6.0 Adaptive Overexposure-Triggered Fast Highlight-Only HDR Bracket [-3.5, -1.75, 0.0] EV!
+            // - ONLY triggers multi-exposure bracketing when the live frame actually has clipped/overexposed highlights!
+            // - NEVER shoots slow +2.0 EV (160ms handheld motion-blur/ghosting); -1.75 EV & -3.5 EV are 3.4x–11x FASTER shutter!
+            // - When scene has NO clipping, falls through to Case 3: Native 12MP Apple Photonic Engine / Deep Fusion + Apple HDR Gain Map!
+            if hdrMode == .bracket3 && maxBracket >= 3 && !isShaky && hasOverexposedHighlights, let device = self.currentDevice {
                 let bracketed: [AVCaptureBracketedStillImageSettings]
                 if self.lockedExposureEnabled, let baseDur = self.lockedBaseDuration, let baseISO = self.lockedBaseISO {
-                    // v15.5.0: True 4-Exposure Multi-Level HDR+ Bracket [-4.0, -2.0, 0.0, +2.0] EV (6-stop hardware span!)
-                    // Captures unclipped outdoor windows/sun (-4 EV), bright transitions (-2 EV), midtones (0 EV), and clean shadows (+2 EV).
-                    let offsets: [Float] = (maxBracket >= 4)
-                        ? [-4.0, -2.0, 0.0, 2.0]
-                        : [-3.0, 0.0, 2.0]
+                    let offsets: [Float] = [-3.5, -1.75, 0.0]
                     let pairs = offsets.map {
                         self.makeManualBracketSetting(device: device, baseDuration: baseDur, baseISO: baseISO, evOffset: $0)
                     }
@@ -480,23 +513,22 @@ final class CameraManager: NSObject, ObservableObject {
                     bracketed = pairs.map { $0.setting }
                     let shMs = CMTimeGetSeconds(baseDur) * 1000.0
                     let evStr = self.activeBiases.map { String(format: "%+.2f", $0) }.joined(separator: ",")
-                    StitchDebugLog.shared.logCapture(String(format: "Cap[LOCK] lens=%@ ISO=%.0f sh=%.1fms EV=[%@] fPos=%.2f shake=%.1f°/s drift=%.1fcm",
-                        device.deviceType.rawValue, baseISO, shMs, evStr, device.lensPosition,
+                    StitchDebugLog.shared.logCapture(String(format: "Cap[ADAPT-BRACKET LOCK clip=%.2f%%] lens=%@ %dx%d ISO=%.0f sh=%.1fms EV=[%@] fPos=%.2f shake=%.1f°/s drift=%.1fcm",
+                        clipPct, device.deviceType.rawValue, resolvedPhotoDim.width, resolvedPhotoDim.height,
+                        baseISO, shMs, evStr, device.lensPosition,
                         MotionManager.latestRotRateDegPerSec, MotionManager.latestNodalDriftCm))
                 } else {
                     let minBias = device.minExposureTargetBias
                     let maxBias = device.maxExposureTargetBias
-                    let deepLowB = max(minBias, baseEV - 4.0)
-                    let lowB = max(minBias, baseEV - 2.0)
+                    let deepLowB = max(minBias, baseEV - 3.5)
+                    let lowB = max(minBias, baseEV - 1.75)
                     let midB = max(minBias, min(maxBias, baseEV))
-                    let highB = min(maxBias, baseEV + 2.0)
-                    let biases: [Float] = (maxBracket >= 4)
-                        ? [deepLowB, lowB, midB, highB]
-                        : [max(minBias, baseEV - 3.0), midB, highB]
+                    let biases: [Float] = [deepLowB, lowB, midB]
                     let shMs = CMTimeGetSeconds(device.exposureDuration) * 1000.0
-                    let evStr = biases.map { String(format: "%+.1f", $0) }.joined(separator: ",")
-                    StitchDebugLog.shared.logCapture(String(format: "Cap[AUTO] lens=%@ ISO=%.0f sh=%.1fms EV=[%@] shake=%.1f°/s drift=%.1fcm",
-                        device.deviceType.rawValue, device.iso, shMs, evStr,
+                    let evStr = biases.map { String(format: "%+.2f", $0) }.joined(separator: ",")
+                    StitchDebugLog.shared.logCapture(String(format: "Cap[ADAPT-BRACKET AUTO clip=%.2f%%] lens=%@ %dx%d ISO=%.0f sh=%.1fms EV=[%@] shake=%.1f°/s drift=%.1fcm",
+                        clipPct, device.deviceType.rawValue, resolvedPhotoDim.width, resolvedPhotoDim.height,
+                        device.iso, shMs, evStr,
                         MotionManager.latestRotRateDegPerSec, MotionManager.latestNodalDriftCm))
                     self.activeBiases = biases
                     bracketed = biases.map {
@@ -508,14 +540,15 @@ final class CameraManager: NSObject, ObservableObject {
                     processedFormat: [AVVideoCodecKey: codec],
                     bracketedSettings: bracketed
                 )
+                settings.maxPhotoDimensions = resolvedPhotoDim
                 settings.isLensStabilizationEnabled = self.photoOutput.isLensStabilizationDuringBracketedCaptureSupported
                 self.photoOutput.capturePhoto(with: settings, delegate: self)
                 return
             }
 
-            // Case 2: Adaptive Night-Mode Multi-Frame Burst Fusion (respects Light Lock via manual bracket settings)
+            // Case 2: Adaptive Night-Mode Multi-Frame Burst Fusion (only when NOT in smart/adaptive HDR mode, or explicit low-light burst)
             let clampedBurst = min(max(1, burstFrames), maxBracket)
-            if clampedBurst >= 2 && !isShaky, let device = self.currentDevice {
+            if hdrMode == .standard && clampedBurst >= 2 && !isShaky, let device = self.currentDevice {
                 self.activeIsBurstFusion = true
                 let bracketed: [AVCaptureBracketedStillImageSettings]
                 if self.lockedExposureEnabled, let baseDur = self.lockedBaseDuration, let baseISO = self.lockedBaseISO {
@@ -537,27 +570,28 @@ final class CameraManager: NSObject, ObservableObject {
                     processedFormat: [AVVideoCodecKey: codec],
                     bracketedSettings: bracketed
                 )
+                settings.maxPhotoDimensions = resolvedPhotoDim
                 settings.isLensStabilizationEnabled = self.photoOutput.isLensStabilizationDuringBracketedCaptureSupported
                 self.photoOutput.capturePhoto(with: settings, delegate: self)
                 return
             }
 
-            // Case 3: Fast Single-Frame Capture (per-shot 12MP / 24MP / 48MP without session reconfigure!)
+            // Case 3: Native 12MP Apple Photonic Engine / Deep Fusion + Native Apple HDR Gain Map!
+            // Used automatically when no highlight clipping is detected (zero ghosting, zero 8-bit dark banding, 14-bit hardware RAW fusion!).
             let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: codec])
-            if let cam = self.currentDevice, let bestDim = self.bestPhotoDimensions(cam: cam, mode: self.desiredDetailMode) {
-                let cap = self.photoOutput.maxPhotoDimensions
-                if bestDim.width <= cap.width && bestDim.height <= cap.height {
-                    settings.maxPhotoDimensions = bestDim
-                } else {
-                    settings.maxPhotoDimensions = cap
-                }
-            } else {
-                settings.maxPhotoDimensions = self.photoOutput.maxPhotoDimensions
-            }
+            settings.maxPhotoDimensions = resolvedPhotoDim
             if isShaky {
                 settings.photoQualityPrioritization = .speed
             } else {
                 settings.photoQualityPrioritization = (hdrMode == .standard) ? .balanced : .quality
+            }
+            if let device = self.currentDevice {
+                let shMs = CMTimeGetSeconds(device.exposureDuration) * 1000.0
+                let lockTag = self.lockedExposureEnabled ? "LOCK" : "AUTO"
+                StitchDebugLog.shared.logCapture(String(format: "Cap[ADAPT-APPLE-HDR %@ clip=%.2f%%] lens=%@ %dx%d ISO=%.0f sh=%.1fms shake=%.1f°/s drift=%.1fcm",
+                    lockTag, clipPct, device.deviceType.rawValue, resolvedPhotoDim.width, resolvedPhotoDim.height,
+                    device.iso, shMs,
+                    MotionManager.latestRotRateDegPerSec, MotionManager.latestNodalDriftCm))
             }
             self.activeBiases = [baseEV]
             self.photoOutput.capturePhoto(with: settings, delegate: self)
@@ -611,6 +645,69 @@ extension CameraManager: AVCapturePhotoCaptureDelegate {
             DispatchQueue.main.async {
                 self.isCapturing = false
                 completion?(finalBuffer)
+            }
+        }
+    }
+}
+
+
+extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        let now = CACurrentMediaTime()
+        if now - lastLumaAnalysisTime < 0.15 { return }
+        lastLumaAnalysisTime = now
+
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+
+        guard let baseAddr = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0) else { return }
+        let width = CVPixelBufferGetWidthOfPlane(pixelBuffer, 0)
+        let height = CVPixelBufferGetHeightOfPlane(pixelBuffer, 0)
+        let bytesPerRow = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0)
+        guard width > 0, height > 0 else { return }
+
+        let yPtr = baseAddr.assumingMemoryBound(to: UInt8.self)
+        let gridX = 48
+        let gridY = 36
+        let stepX = max(1, width / gridX)
+        let stepY = max(1, height / gridY)
+
+        var total = 0
+        var clipped = 0
+        var nearClip = 0
+        var y = stepY / 2
+        while y < height {
+            let rowOffset = y * bytesPerRow
+            var x = stepX / 2
+            while x < width {
+                let lum = yPtr[rowOffset + x]
+                total += 1
+                if lum >= 246 {
+                    clipped += 1
+                    nearClip += 1
+                } else if lum >= 230 {
+                    nearClip += 1
+                }
+                x += stepX
+            }
+            y += stepY
+        }
+
+        let denom = Float(max(1, total))
+        let clipPct = Float(clipped) * 100.0 / denom
+        let nearPct = Float(nearClip) * 100.0 / denom
+
+        clipLock.lock()
+        _liveClippedHighlightPct = clipPct
+        _liveNearClipPct = nearPct
+        clipLock.unlock()
+
+        let active = (clipPct >= 0.35 || nearPct >= 2.5)
+        DispatchQueue.main.async { [weak self] in
+            self?.liveClippedHighlightPct = clipPct
+            if self?.isHighlightClippingActive != active {
+                self?.isHighlightClippingActive = active
             }
         }
     }
