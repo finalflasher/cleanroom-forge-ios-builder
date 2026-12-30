@@ -12,8 +12,8 @@ final class CameraManager: NSObject, ObservableObject {
     private let videoDataOutput = AVCaptureVideoDataOutput()
     private let videoAnalysisQueue = DispatchQueue(label: "com.finalflasher.spherehdr.luma", qos: .utility)
     private let clipLock = NSLock()
-    private var _liveClippedHighlightPct: Float = 0.0
-    private var _liveNearClipPct: Float = 0.0
+    private var lockedClippedHighlightPct: Float = 0.0
+    private var lockedNearClipPct: Float = 0.0
     private var lastLumaAnalysisTime: CFTimeInterval = 0
     private var currentDevice: AVCaptureDevice?
     private var currentInput: AVCaptureDeviceInput?
@@ -493,8 +493,8 @@ final class CameraManager: NSObject, ObservableObject {
 
             // Read real-time highlight clipping telemetry from live YUV video stream
             self.clipLock.lock()
-            let clipPct = self._liveClippedHighlightPct
-            let nearClipPct = self._liveNearClipPct
+            let clipPct = self.lockedClippedHighlightPct
+            let nearClipPct = self.lockedNearClipPct
             self.clipLock.unlock()
             let hasOverexposedHighlights = (clipPct >= 0.35 || nearClipPct >= 2.5)
 
@@ -699,8 +699,8 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         let nearPct = Float(nearClip) * 100.0 / denom
 
         clipLock.lock()
-        _liveClippedHighlightPct = clipPct
-        _liveNearClipPct = nearPct
+        lockedClippedHighlightPct = clipPct
+        lockedNearClipPct = nearPct
         clipLock.unlock()
 
         let active = (clipPct >= 0.35 || nearPct >= 2.5)
