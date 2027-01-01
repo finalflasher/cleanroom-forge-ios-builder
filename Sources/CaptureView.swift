@@ -227,6 +227,8 @@ struct CaptureView: View {
 
                 if let toast = toastText {
                     Text(toast)
+                        .contentTransition(.identity)
+                        .transaction { $0.animation = nil }
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                         .font(.system(size: 12 * min(1.35, tScale), weight: .semibold))
@@ -258,6 +260,9 @@ struct CaptureView: View {
                 Spacer()
 
                 Text(statusLine)
+                    .contentTransition(.identity)
+                    .transaction { $0.animation = nil }
+                    .frame(height: 16)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                     .truncationMode(.tail)
@@ -1147,7 +1152,7 @@ struct CaptureView: View {
                 }
             } else {
                 // Manual timer mode: smoothly completes ring in user-chosen dotLockDuration (0.5s–2.5s)
-                isTooShakyWarning = smoothedShake > 0.175
+                isTooShakyWarning = isTooShakyWarning ? (smoothedShake > 0.120) : (smoothedShake > 0.175) // hysteresis: no status flicker/overlap
                 holdProgress = min(1.0, holdProgress + dt / lockDuration)
                 if holdProgress >= 1.0 {
                     holdProgress = 0

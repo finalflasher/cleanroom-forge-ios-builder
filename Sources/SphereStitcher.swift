@@ -583,7 +583,7 @@ enum SphereStitcher {
                 if #available(iOS 18.0, *), let ci = CIImage(data: data, options: [.expandToHDR: true]) {
                     hr = ci.contentHeadroom
                 }
-                return String(format: "isoGM=%@ appleGM=%@ hr=%.2fx", isoGM ? "Y" : "N", appleGM ? "Y" : "N", hr)
+                return String(format: "isoGM=%@ appleGM=%@ hr=%.2fx %@", isoGM ? "Y" : "N", appleGM ? "Y" : "N", hr, GPanoMetadataWriter.gainMapContainerStatus(data))
             }
             let preGM = inspectGainMap(bundle.gainMapJPEG)
             let kb = Double(bundle.gainMapJPEG.count) / 1024.0

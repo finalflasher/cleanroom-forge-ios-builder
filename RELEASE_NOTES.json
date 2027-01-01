@@ -1,8 +1,7 @@
 {
-  "version": "15.6.2",
-  "build": "81",
-  "notes": "v15.6.2 (Build 81): Blending memory crash fix.",
-  "title": "Orbis v15.6.2",
-  "description": "Orbis v15.6.2 (Build 81): Fixes app exit during multi-band blending at 8K (71%): full-res frames are now released per-frame during compositing, seam/feature buffers freed before blending, pyramid levels freed during reconstruction, and a memory-pressure guard shrinks the compose canvas to fit available headroom instead of being killed.",
-  "caption": "Blending crash fix: per-frame memory release + memory-pressure guard."
+  "version": "15.7.0",
+  "build": "82",
+  "notes": "v15.7.0 (Build 82): True HDR always-bracket + gain-map container fix.",
+  "title": "Orbis v15.7.0",
+  "description": "Orbis v15.7.0 (Build 82): True HDR on every dot - multi-exposure bracket [-3.5/-1.75/0 EV] now always captures and blends (previously only when highlights clipped, so some frames were single Apple-HDR), stronger highlight recovery and EDR expansion so bright points genuinely exceed 1.0, GPano merge now patches MPF/GContainer primary lengths so Apple Photos/Google correctly locate the ISO gain map, status/toast overlap fixed, sharper 6144 viewer texture."
 }

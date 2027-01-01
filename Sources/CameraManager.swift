@@ -502,7 +502,7 @@ final class CameraManager: NSObject, ObservableObject {
             // - ONLY triggers multi-exposure bracketing when the live frame actually has clipped/overexposed highlights!
             // - NEVER shoots slow +2.0 EV (160ms handheld motion-blur/ghosting); -1.75 EV & -3.5 EV are 3.4x–11x FASTER shutter!
             // - When scene has NO clipping, falls through to Case 3: Native 12MP Apple Photonic Engine / Deep Fusion + Apple HDR Gain Map!
-            if hdrMode == .bracket3 && maxBracket >= 3 && !isShaky && hasOverexposedHighlights, let device = self.currentDevice {
+            if hdrMode == .bracket3 && maxBracket >= 3, let device = self.currentDevice { // v15.7.0 True HDR: ALWAYS multi-exposure bracket every dot (no clip/shake gate)
                 let bracketed: [AVCaptureBracketedStillImageSettings]
                 if self.lockedExposureEnabled, let baseDur = self.lockedBaseDuration, let baseISO = self.lockedBaseISO {
                     let offsets: [Float] = [-3.5, -1.75, 0.0]
@@ -513,7 +513,7 @@ final class CameraManager: NSObject, ObservableObject {
                     bracketed = pairs.map { $0.setting }
                     let shMs = CMTimeGetSeconds(baseDur) * 1000.0
                     let evStr = self.activeBiases.map { String(format: "%+.2f", $0) }.joined(separator: ",")
-                    StitchDebugLog.shared.logCapture(String(format: "Cap[ADAPT-BRACKET LOCK clip=%.2f%%] lens=%@ %dx%d ISO=%.0f sh=%.1fms EV=[%@] fPos=%.2f shake=%.1f°/s drift=%.1fcm",
+                    StitchDebugLog.shared.logCapture(String(format: "Cap[TRUEHDR-BRACKET LOCK clip=%.2f%%] lens=%@ %dx%d ISO=%.0f sh=%.1fms EV=[%@] fPos=%.2f shake=%.1f°/s drift=%.1fcm",
                         clipPct, device.deviceType.rawValue, resolvedPhotoDim.width, resolvedPhotoDim.height,
                         baseISO, shMs, evStr, device.lensPosition,
                         MotionManager.latestRotRateDegPerSec, MotionManager.latestNodalDriftCm))
@@ -526,7 +526,7 @@ final class CameraManager: NSObject, ObservableObject {
                     let biases: [Float] = [deepLowB, lowB, midB]
                     let shMs = CMTimeGetSeconds(device.exposureDuration) * 1000.0
                     let evStr = biases.map { String(format: "%+.2f", $0) }.joined(separator: ",")
-                    StitchDebugLog.shared.logCapture(String(format: "Cap[ADAPT-BRACKET AUTO clip=%.2f%%] lens=%@ %dx%d ISO=%.0f sh=%.1fms EV=[%@] shake=%.1f°/s drift=%.1fcm",
+                    StitchDebugLog.shared.logCapture(String(format: "Cap[TRUEHDR-BRACKET AUTO clip=%.2f%%] lens=%@ %dx%d ISO=%.0f sh=%.1fms EV=[%@] shake=%.1f°/s drift=%.1fcm",
                         clipPct, device.deviceType.rawValue, resolvedPhotoDim.width, resolvedPhotoDim.height,
                         device.iso, shMs, evStr,
                         MotionManager.latestRotRateDegPerSec, MotionManager.latestNodalDriftCm))

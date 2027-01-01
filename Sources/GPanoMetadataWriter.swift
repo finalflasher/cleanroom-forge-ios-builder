@@ -105,7 +105,7 @@ enum GPanoMetadataWriter {
                         out.append(UInt8(newSegLen & 0xFF))
                         out.append(newPayload)
                         out.append(jpegData[xEnd..<jpegData.count])
-                        return out
+                        return patchContainerLengths(out, delta: out.count - jpegData.count)
                     }
                 }
             }
@@ -139,7 +139,113 @@ enum GPanoMetadataWriter {
         out.append(jpegData[0..<safeInsert])
         out.append(app1)
         out.append(jpegData[safeInsert..<jpegData.count])
-        return out
+        return patchContainerLengths(out, delta: out.count - jpegData.count)
+    }
+
+
+    /// v15.7.0: Growing the primary JPEG (GPano XMP) invalidates the MPF primary-length
+    /// and GContainer Primary Item:Length that locate the appended ISO gain map.
+    /// Patch both by the exact byte delta so Photos/Google find the gain map.
+    static func patchContainerLengths(_ data: Data, delta: Int) -> Data {
+        guard delta != 0 else { return data }
+        var out = [UInt8](data)
+        // Patch GContainer Item:Length (largest value = primary) inside XMP text region
+        if let text = String(bytes: out.prefix(min(out.count, 65536)), encoding: .isoLatin1),
+           let regex = try? NSRegularExpression(pattern: #"Item:Length="(\d+)""#) {
+            let ns = text as NSString
+            var best: (range: NSRange, value: Int)? = nil
+            for m in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                let r = m.range(at: 1); let v = Int(ns.substring(with: r)) ?? 0
+                if best == nil || v > best!.value { best = (r, v) }
+            }
+            if let b = best {
+                let newStr = String(b.value + delta)
+                let oldStr = ns.substring(with: b.range)
+                if newStr.count == oldStr.count {
+                    for (i, ch) in newStr.utf8.enumerated() { out[b.range.location + i] = ch }
+                }
+            }
+        }
+        // Patch MPF MPEntry[0] length (big/little endian per TIFF header)
+        var pos = 2
+        while pos + 4 <= out.count, out[pos] == 0xFF {
+            let marker = out[pos + 1]
+            if marker == 0xDA || marker == 0xD9 { break }
+            if marker == 0x01 || (0xD0...0xD7).contains(marker) { pos += 2; continue }
+            let segLen = (Int(out[pos + 2]) << 8) | Int(out[pos + 3])
+            guard segLen >= 2, pos + 2 + segLen <= out.count else { break }
+            if marker == 0xE2, segLen > 10, out[pos+4] == 0x4D, out[pos+5] == 0x50, out[pos+6] == 0x46, out[pos+7] == 0x00 {
+                let base = pos + 8 // TIFF header start (MPF offset base)
+                let bigEndian = out[base] == 0x4D
+                func u16(_ o: Int) -> Int { bigEndian ? (Int(out[o]) << 8) | Int(out[o+1]) : Int(out[o]) | (Int(out[o+1]) << 8) }
+                func u32(_ o: Int) -> Int { bigEndian ? (Int(out[o]) << 24) | (Int(out[o+1]) << 16) | (Int(out[o+2]) << 8) | Int(out[o+3]) : Int(out[o]) | (Int(out[o+1]) << 8) | (Int(out[o+2]) << 16) | (Int(out[o+3]) << 24) }
+                let ifdOff = u32(base + 4)
+                let ifd = base + ifdOff
+                if ifd + 2 <= out.count {
+                    let n = u16(ifd)
+                    for i in 0..<n {
+                        let e = ifd + 2 + i * 12
+                        guard e + 12 <= out.count else { break }
+                        if u16(e) == 0xB002 { // MPEntry array
+                            let arrOff = u32(e + 8)
+                            let arr = base + arrOff
+                            if arr + 16 <= out.count {
+                                let lenPos = arr + 4 // entry0: attributes(4) length(4) offset(4)
+                                let newLen = u32(lenPos) + delta
+                                if bigEndian {
+                                    out[lenPos] = UInt8((newLen >> 24) & 0xFF); out[lenPos+1] = UInt8((newLen >> 16) & 0xFF)
+                                    out[lenPos+2] = UInt8((newLen >> 8) & 0xFF); out[lenPos+3] = UInt8(newLen & 0xFF)
+                                } else {
+                                    out[lenPos] = UInt8(newLen & 0xFF); out[lenPos+1] = UInt8((newLen >> 8) & 0xFF)
+                                    out[lenPos+2] = UInt8((newLen >> 16) & 0xFF); out[lenPos+3] = UInt8((newLen >> 24) & 0xFF)
+                                }
+                            }
+                        }
+                    }
+                }
+                break
+            }
+            pos += 2 + segLen
+        }
+        return Data(out)
+    }
+
+    /// Verifies MPF gain-map entry points at a real JPEG SOI and primary length matches it.
+    static func gainMapContainerStatus(_ data: Data) -> String {
+        let b = [UInt8](data)
+        var pos = 2
+        while pos + 4 <= b.count, b[pos] == 0xFF {
+            let marker = b[pos + 1]
+            if marker == 0xDA || marker == 0xD9 { break }
+            if marker == 0x01 || (0xD0...0xD7).contains(marker) { pos += 2; continue }
+            let segLen = (Int(b[pos + 2]) << 8) | Int(b[pos + 3])
+            guard segLen >= 2, pos + 2 + segLen <= b.count else { break }
+            if marker == 0xE2, segLen > 10, b[pos+4] == 0x4D, b[pos+5] == 0x50, b[pos+6] == 0x46, b[pos+7] == 0x00 {
+                let base = pos + 8
+                let bigEndian = b[base] == 0x4D
+                func u16(_ o: Int) -> Int { bigEndian ? (Int(b[o]) << 8) | Int(b[o+1]) : Int(b[o]) | (Int(b[o+1]) << 8) }
+                func u32(_ o: Int) -> Int { bigEndian ? (Int(b[o]) << 24) | (Int(b[o+1]) << 16) | (Int(b[o+2]) << 8) | Int(b[o+3]) : Int(b[o]) | (Int(b[o+1]) << 8) | (Int(b[o+2]) << 16) | (Int(b[o+3]) << 24) }
+                let ifd = base + u32(base + 4)
+                guard ifd + 2 <= b.count else { return "gmMPF=badIFD" }
+                for i in 0..<u16(ifd) {
+                    let e = ifd + 2 + i * 12
+                    guard e + 12 <= b.count else { break }
+                    if u16(e) == 0xB002 {
+                        let arr = base + u32(e + 8)
+                        guard arr + 32 <= b.count else { return "gmMPF=badArr" }
+                        let primLen = u32(arr + 4)
+                        let gmLen = u32(arr + 16 + 4)
+                        let gmOff = base + u32(arr + 16 + 8)
+                        let soiOK = gmOff + 1 < b.count && b[gmOff] == 0xFF && b[gmOff + 1] == 0xD8
+                        let lenOK = primLen == gmOff
+                        return String(format: "gmMPF=%@ primLenOK=%@ gmKB=%d", soiOK ? "SOI-OK" : "SOI-BAD", lenOK ? "Y" : "N(\(primLen)vs\(gmOff))", gmLen / 1024)
+                    }
+                }
+                return "gmMPF=noEntry"
+            }
+            pos += 2 + segLen
+        }
+        return "gmMPF=none"
     }
 
     static var spheresDirectory: URL {
@@ -212,7 +318,7 @@ enum GPanoMetadataWriter {
     static func loadEDRUIImage(from url: URL) -> UIImage? {
         guard let data = try? Data(contentsOf: url) else { return nil }
         if let ci = CIImage(data: data, options: [.applyOrientationProperty: true, .expandToHDR: true]) {
-            let maxW: CGFloat = 4096.0
+            let maxW: CGFloat = 6144.0
             let scaledCI: CIImage
             if ci.extent.width > maxW {
                 let s = maxW / ci.extent.width

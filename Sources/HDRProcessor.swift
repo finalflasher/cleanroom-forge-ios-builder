@@ -401,16 +401,16 @@ enum HDRProcessor {
                             if ev <= -2.8 {
                                 // Fast deep-dark (-3.5 EV) highlight shot: recovers blown-out windows, sun & sky up to 12x+ linear!
                                 let mdPeak = midDarkPeakMap?[i] ?? basePeak
-                                let gate = smoothstep(0.74, 0.94, basePeak) * smoothstep(0.48, 0.86, mdPeak)
+                                let gate = smoothstep(0.62, 0.90, basePeak) * smoothstep(0.40, 0.80, mdPeak)
                                 let darkValid = smoothstep(0.03, 0.14, peak)
-                                wHat = gate * darkValid * ghostWeight * 3.5
+                                wHat = gate * darkValid * ghostWeight * 4.5
                                 if wHat > 0.15 { darkActiveCount += 1 }
                             } else if ev < -0.5 {
                                 // Fast mid-dark (-1.75 EV) highlight shot: bridges bright highlights smoothly; hands off to -3.5 EV when clipping
-                                let gate = smoothstep(0.55, 0.88, basePeak)
+                                let gate = smoothstep(0.45, 0.82, basePeak)
                                 let darkValid = smoothstep(0.04, 0.16, peak)
                                 let handoffToDeep: Float = hasDeepDark ? (1.0 - 0.92 * smoothstep(0.72, 0.95, peak)) : 1.0
-                                wHat = gate * darkValid * handoffToDeep * ghostWeight * 2.2
+                                wHat = gate * darkValid * handoffToDeep * ghostWeight * 3.0
                                 if wHat > 0.15 { darkActiveCount += 1 }
                             } else if ev > 0.5 {
                                 // Optional +EV fallback (rarely used in v15.6.0): strictly ghost-gated
@@ -419,7 +419,7 @@ enum HDRProcessor {
                                 wHat = 0.0005 + 0.85 * shadowGate * notClipped * ghostWeight
                             } else {
                                 // Base (0 EV) shot: rock-solid 12MP midtone & shadow anchor; hands off cleanly above 0.68
-                                let highlightRoll = 1.0 - 0.98 * smoothstep(0.68, 0.95, basePeak)
+                                let highlightRoll = 1.0 - 0.98 * smoothstep(0.58, 0.90, basePeak)
                                 wHat = 0.02 + 0.98 * highlightRoll
                             }
 
@@ -618,7 +618,7 @@ enum HDRProcessor {
                                     let shadowT = max(0.0, min(1.0, (-1.9 - localLog2) / 3.0))
                                     let shadowBoostEV = 0.36 * shadowT * shadowT * (3.0 - 2.0 * shadowT) * darkSafe
                                     let highT = max(0.0, min(1.0, (localLog2 + 0.30) / 3.4))
-                                    let highPullEV = -1.10 * highT * highT * (3.0 - 2.0 * highT)
+                                    let highPullEV = -1.45 * highT * highT * (3.0 - 2.0 * highT)
                                     let sdrLocalGain = powf(2.0, shadowBoostEV + highPullEV)
 
                                     // Subtle edge-safe micro-detail preservation (gated off in deep darks to avoid noise)
@@ -658,16 +658,16 @@ enum HDRProcessor {
                                         var hg = g0 * hdrShadowGain
                                         var hb = b0 * hdrShadowGain
                                         let hLum = 0.2126 * hr + 0.7152 * hg + 0.0722 * hb
-                                        if hLum > 0.72 {
-                                            let t = smoothstep(0.72, 1.85, hLum)
-                                            let edrBoost = 1.0 + 1.25 * t
+                                        if hLum > 0.62 {
+                                            let t = smoothstep(0.62, 1.60, hLum)
+                                            let edrBoost = 1.0 + 1.60 * t
                                             hr *= edrBoost
                                             hg *= edrBoost
                                             hb *= edrBoost
                                         }
-                                        hp[d]     = Float16(min(12.0, hr))
-                                        hp[d + 1] = Float16(min(12.0, hg))
-                                        hp[d + 2] = Float16(min(12.0, hb))
+                                        hp[d]     = Float16(min(10.0, hr))
+                                        hp[d + 1] = Float16(min(10.0, hg))
+                                        hp[d + 2] = Float16(min(10.0, hb))
                                         hp[d + 3] = Float16(1.0)
                                     }
                                 }
@@ -761,7 +761,7 @@ enum HDRProcessor {
         // Step 2: Render crisp 4K (4096×2048) on-screen preview UIImages (4x less RAM than 8K previews)
         // while the saved JPEG above preserves full 8K–16K native detail.
         let previews: (UIImage, UIImage)? = autoreleasepool {
-            let maxPreviewW: CGFloat = 4096.0
+            let maxPreviewW: CGFloat = 6144.0 // v15.7.0 sharper viewer (6144x3072 RGBA16F)
             let previewScale: CGFloat = (CGFloat(w) > maxPreviewW) ? (maxPreviewW / CGFloat(w)) : 1.0
             let pw = max(1, Int(round(CGFloat(w) * previewScale)))
             let ph = max(1, Int(round(CGFloat(h) * previewScale)))
