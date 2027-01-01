@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "15.7.4",
+          "buildVersion": "86",
+          "date": "2027-01-01T09:07:02Z",
+          "localizedDescription": "Orbis v15.7.4 (Build 86): Capture priority reversed per Nitin \u2014 capture is never paused for stitching. The stitch queue now defers while a capture session is active and resumes after it ends; a stitch already running when capture starts is cancelled back into the disk queue (frames kept) and restarts afterwards, so bracket capture and blending never share the 3.54GB Jetsam budget. Status/toast text overlap fixed (id-swap rendered both labels). Viewer preview is full 8192 wide when memory headroom allows (6144 fallback), sharper zoom.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v15.7.4/SphereHDR.ipa",
+          "size": 5775156,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "15.7.3",
           "buildVersion": "85",
           "date": "2027-01-01T08:54:06Z",
@@ -1171,6 +1180,16 @@
     }
   ],
   "news": [
+    {
+      "title": "Orbis v15.7.4",
+      "identifier": "orbis-v15-7-4",
+      "caption": "Orbis v15.7.4 (Build 86): Capture priority reversed per Nitin \u2014 capture is never paused for stitching. The stitch queue now defers while a capture session is active and resumes after it ends; a stitch already running when capture starts is cancelled back into the disk queue (frames kept) and restarts afterwards, so bracket capture and blending never share the 3.54GB Jetsam budget. Status/toast text overlap fixed (id-swap rendered both labels). Viewer preview is full 8192 wide when memory headroom allows (6144 fallback), sharper zoom.",
+      "date": "2027-01-01T09:07:02Z",
+      "tintColor": "#545458",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v15.7.3",
       "identifier": "orbis-v15-7-3",
