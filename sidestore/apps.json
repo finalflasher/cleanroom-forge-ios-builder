@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "15.7.2",
+          "buildVersion": "84",
+          "date": "2027-01-01T08:36:53Z",
+          "localizedDescription": "Orbis v15.7.2 (Build 84): Fixes app exit during SIFT feature extraction (20%) on 7-frame captures. Float32 frame buffers (~85MB/frame) are released right after RGBA16 conversion and the RGBA16 Data (~57MB/frame) is freed entry-by-entry as OpenCV converts it, instead of everything staying alive through SIFT/blending. Raw-session saving finishes before stitching starts instead of retaining original frames concurrently. SIFT runs max 3 frames at once with a smaller work image/keypoint cap on 7+ frames or low memory. Every stitch log line stamps available RAM for exact kill-stage diagnosis. Status/toast text hard-swaps at fixed size so labels never overlap.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v15.7.2/SphereHDR.ipa",
+          "size": 5772708,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "15.7.1",
           "buildVersion": "83",
           "date": "2027-01-01T08:33:26Z",
@@ -1153,6 +1162,16 @@
     }
   ],
   "news": [
+    {
+      "title": "Orbis v15.7.2",
+      "identifier": "orbis-v15-7-2",
+      "caption": "Orbis v15.7.2 (Build 84): Fixes app exit during SIFT feature extraction (20%) on 7-frame captures. Float32 frame buffers (~85MB/frame) are released right after RGBA16 conversion and the RGBA16 Data (~57MB/frame) is freed entry-by-entry as OpenCV converts it, instead of everything staying alive through SIFT/blending. Raw-session saving finishes before stitching starts instead of retaining original frames concurrently. SIFT runs max 3 frames at once with a smaller work image/keypoint cap on 7+ frames or low memory. Every stitch log line stamps available RAM for exact kill-stage diagnosis. Status/toast text hard-swaps at fixed size so labels never overlap.",
+      "date": "2027-01-01T08:36:53Z",
+      "tintColor": "#545458",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v15.7.1",
       "identifier": "orbis-v15-7-1",
