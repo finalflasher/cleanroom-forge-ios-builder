@@ -353,7 +353,14 @@ final class StitchJobManager: ObservableObject {
                 let remainingAfterThis = max(0, self.pendingQueue.count - 1)
                 self.syncPublishedQueueStack()
 
-                let resolution = OutputResolution(rawValue: item.resolutionRaw) ?? .res8K
+                // v15.6.1: cap output for partial captures — stitching 7/22 frames at 12K
+                // wastes memory and can get the app killed (video: stuck 20%, exit to home).
+                let requestedResolution = OutputResolution(rawValue: item.resolutionRaw) ?? .res8K
+                let resolution: OutputResolution = {
+                    if item.frameCount < 10, requestedResolution.width > 8192 { return .res8K }
+                    if item.frameCount < 16, requestedResolution.width > 10240 { return .res10K }
+                    return requestedResolution
+                }()
                 let resLabel = "\(resolution.width)×\(resolution.height)"
                 let initialStage = remainingAfterThis > 0
                     ? "Starting Gyro AutoStitch (+\(remainingAfterThis) queued)…"
@@ -391,8 +398,27 @@ final class StitchJobManager: ObservableObject {
                     )
                 }
 
-                // v15.3.0: Real stage-driven progress (removed blind +0.8% timer that raced ahead & froze at 88%)
-                let ticker = Task { @MainActor in }
+                // v15.6.1: heartbeat so long OpenCV stages never look frozen at e.g. 20%,
+                // plus a watchdog: no stage progress for 90s -> cancel gracefully, keep queue.
+                let ticker = Task { @MainActor in
+                    var lastProgress = self.currentJob?.progress ?? 0
+                    var lastChange = Date()
+                    while !Task.isCancelled {
+                        try? await Task.sleep(nanoseconds: 2_000_000_000)
+                        guard self.currentJob?.id == jobID, self.currentJob?.isCompleted != true else { break }
+                        let cur = self.currentJob?.progress ?? 0
+                        if cur > lastProgress + 0.001 {
+                            lastProgress = cur
+                            lastChange = Date()
+                        } else if Date().timeIntervalSince(lastChange) > 90 {
+                            SphereStitcher.requestCancel()
+                            self.currentJob?.stageText = "Stitch timed out · Saved frames kept, retry from queue"
+                            break
+                        } else if cur < 0.84 {
+                            self.currentJob?.progress = min(0.84, cur + 0.004)
+                        }
+                    }
+                }
 
                 let rootDir = self.queueRootURL
                 let shots: [CapturedShot] = await Task.detached(priority: .userInitiated) {

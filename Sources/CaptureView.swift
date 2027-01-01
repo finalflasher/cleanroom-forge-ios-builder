@@ -227,6 +227,8 @@ struct CaptureView: View {
 
                 if let toast = toastText {
                     Text(toast)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                         .font(.system(size: 12 * min(1.35, tScale), weight: .semibold))
                         .foregroundStyle(settings.primaryText)
                         .multilineTextAlignment(.center)
@@ -256,6 +258,10 @@ struct CaptureView: View {
                 Spacer()
 
                 Text(statusLine)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: 320)
                     .font(.system(size: 11.5 * min(1.25, tScale), weight: .medium))
                     .tracking(0.2)
                     .foregroundStyle(isTooShakyWarning ? warnAmber : Color.white.opacity(0.92))
@@ -1068,7 +1074,9 @@ struct CaptureView: View {
             if decision != liveBrainDecision {
                 liveBrainDecision = decision
             }
-            if settings.cameraBrainMode != .manual {
+            // v15.6.1: lock resolution once capture starts (no 8K/10K/12K flipping mid-session)
+            // and skip brain work while a stitch job runs (preview fps drop).
+            if settings.cameraBrainMode != .manual, shots.isEmpty, jobManager.currentJob == nil {
                 camera.applyAutonomousDecision(decision)
             }
         }
@@ -1267,6 +1275,7 @@ struct CaptureView: View {
         }
 
         if startMinimized {
+            showToast("Stitching in background · New session ready")
             shots.removeAll()
             motion.resetNodalAnchor()
             camera.setExposureAndWBLock(false)
