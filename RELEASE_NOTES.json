@@ -1,1 +1,7 @@
-{"build":"83","description":"Orbis v15.7.1 (Build 83): Fixes app exit during SIFT feature extraction (20%) on 7-frame captures. Float32 frame buffers (~85MB/frame) are now released right after RGBA16 conversion instead of staying alive through SIFT/blending, raw-session saving finishes before stitching starts instead of retaining original frames concurrently, SIFT runs max 3 frames at once with a smaller work image/keypoint cap on 7+ frames or low memory, every stitch log line now stamps available RAM for exact kill-stage diagnosis, and status/toast text hard-swaps with fixed size so labels never overlap.","notes":"v15.7.1 (Build 83): SIFT-stage exit fix - Float frame buffers released before OpenCV, raw save serialized, SIFT concurrency capped.","title":"Orbis v15.7.1","version":"15.7.1"}
+{
+  "build": "84",
+  "description": "Orbis v15.7.2 (Build 84): Fixes app exit during SIFT feature extraction (20%) on 7-frame captures. Float32 frame buffers (~85MB/frame) are released right after RGBA16 conversion and the RGBA16 Data (~57MB/frame) is freed entry-by-entry as OpenCV converts it, instead of everything staying alive through SIFT/blending. Raw-session saving finishes before stitching starts instead of retaining original frames concurrently. SIFT runs max 3 frames at once with a smaller work image/keypoint cap on 7+ frames or low memory. Every stitch log line stamps available RAM for exact kill-stage diagnosis. Status/toast text hard-swaps at fixed size so labels never overlap.",
+  "notes": "v15.7.2 (Build 84): SIFT-stage exit fix - Float + RGBA16 frame buffers released before/during OpenCV, raw save serialized, SIFT concurrency capped.",
+  "title": "Orbis v15.7.2",
+  "version": "15.7.2"
+}

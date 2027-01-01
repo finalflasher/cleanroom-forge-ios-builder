@@ -14,7 +14,9 @@ typedef void (^StitchProgressBlock)(double progress, NSString *stage);
 ///   stitchMode = 0: Classic Vision AI / OpenCV BundleAdjuster + APAP
 ///   stitchMode = 1: AI Gyro-Lock + Parallax (XFeat CoreML AI + Lie-Algebra SO(3) Gyro-Anchored Global Solver + DIS Optical-Flow Seam Parallax Warp)
 ///   stitchMode = 2: Hugin Core (libpano13 MINPACK lmdif LM Optimizer + radial distortion + libpano13 equirectangular spherical projection)
-+ (nullable NSData *)stitchAutoPanoramaWithRGBAFrames:(NSArray<NSData *> *)rgbaFrames
+/// v15.7.2: rgbaFrames is mutable — the bridge empties each entry after converting it to
+/// OpenCV Mats so the ~57MB/frame RGBA16 Data does not stay alive through the whole stitch.
++ (nullable NSData *)stitchAutoPanoramaWithRGBAFrames:(NSMutableArray<NSData *> *)rgbaFrames
                                                widths:(NSArray<NSNumber *> *)widths
                                               heights:(NSArray<NSNumber *> *)heights
                                       gyroBasisFloats:(nullable NSData *)gyroBasisFloats

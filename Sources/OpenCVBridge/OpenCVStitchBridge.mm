@@ -3008,7 +3008,7 @@ bool runGyroStabilizedDetailStitch(
     g_cancelStitch.store(false);
 }
 
-+ (nullable NSData *)stitchAutoPanoramaWithRGBAFrames:(NSArray<NSData *> *)rgbaFrames
++ (nullable NSData *)stitchAutoPanoramaWithRGBAFrames:(NSMutableArray<NSData *> *)rgbaFrames
                                                widths:(NSArray<NSNumber *> *)widths
                                               heights:(NSArray<NSNumber *> *)heights
                                       gyroBasisFloats:(nullable NSData *)gyroBasisFloats
@@ -3057,6 +3057,7 @@ bool runGyroStabilizedDetailStitch(
             int w = widths[i].intValue;
             int h = heights[i].intValue;
             NSData *d = rgbaFrames[i];
+            rgbaFrames[i] = [NSData data]; // v15.7.2: release RGBA16 Data after conversion
             if (w <= 0 || h <= 0) continue;
             if (d.length >= (size_t)w * (size_t)h * 8) {
                 cv::Mat rgba16(h, w, CV_16UC4, (void *)d.bytes);

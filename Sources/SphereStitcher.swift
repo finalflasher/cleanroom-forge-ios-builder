@@ -216,8 +216,12 @@ enum SphereStitcher {
             var roiY: Int32 = 0
             var statusCode: Int32 = -1
 
+            // v15.7.2: hand RGBA16 frames over in a mutable array the bridge empties
+            // entry-by-entry, and drop our Swift references before the long OpenCV run.
+            let rgbaHandoff = NSMutableArray(array: rgbaFrames)
+            rgbaFrames.removeAll(keepingCapacity: false)
             var panoRGBAOpt: Data? = OpenCVStitchBridge.stitchAutoPanorama(
-                withRGBAFrames: rgbaFrames,
+                withRGBAFrames: rgbaHandoff,
                 widths: widths,
                 heights: heights,
                 gyroBasisFloats: gyroData,
