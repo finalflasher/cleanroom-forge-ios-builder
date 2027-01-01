@@ -227,9 +227,13 @@ struct CaptureView: View {
 
                 if let toast = toastText {
                     Text(toast)
+                        .id(toast)
                         .contentTransition(.identity)
                         .transaction { $0.animation = nil }
+                        .animation(nil, value: toast)
+                        .frame(height: 16)
                         .lineLimit(1)
+                        .clipped()
                         .minimumScaleFactor(0.75)
                         .font(.system(size: 12 * min(1.35, tScale), weight: .semibold))
                         .foregroundStyle(settings.primaryText)
@@ -259,14 +263,18 @@ struct CaptureView: View {
 
                 Spacer()
 
+                // v15.7.1: fixed-size single-line status capsule, hard text swap (no
+                // crossfade) so "Hold steady" / counter never render overlapped.
                 Text(statusLine)
+                    .id(statusLine)
                     .contentTransition(.identity)
                     .transaction { $0.animation = nil }
-                    .frame(height: 16)
+                    .animation(nil, value: statusLine)
+                    .frame(width: 320, height: 16)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                     .truncationMode(.tail)
-                    .frame(maxWidth: 320)
+                    .clipped()
                     .font(.system(size: 11.5 * min(1.25, tScale), weight: .medium))
                     .tracking(0.2)
                     .foregroundStyle(isTooShakyWarning ? warnAmber : Color.white.opacity(0.92))

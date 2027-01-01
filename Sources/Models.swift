@@ -757,11 +757,28 @@ enum OutputResolution: String, CaseIterable, Identifiable, Codable {
 }
 
 /// Linear Display P3 Float32 HDR buffer (values > 1.0 represent real EDR luminance headroom).
-struct HDRBuffer {
+/// v15.7.1: reference type so the stitcher can explicitly release the ~85MB/frame Float32
+/// pixels once RGBA16 copies exist, no matter how many arrays still reference the shot
+/// (queue worker, raw-session saver). With a struct, every retained copy kept pixels alive
+/// through SIFT/blending and the app hit the per-process memory limit.
+final class HDRBuffer {
     let width: Int
     let height: Int
     var rgb: [Float]
     let isEDR: Bool
+
+    init(width: Int, height: Int, rgb: [Float], isEDR: Bool) {
+        self.width = width
+        self.height = height
+        self.rgb = rgb
+        self.isEDR = isEDR
+    }
+
+    /// Frees the pixel array. Callers must guarantee nothing still needs the pixels
+    /// (disk queue + raw session already written, RGBA16 conversion done).
+    func releasePixels() {
+        rgb.removeAll(keepingCapacity: false)
+    }
 }
 
 struct CaptureBounds {
@@ -1141,9 +1158,12 @@ final class StitchDebugLog {
     }
 
     func log(_ message: String) {
+        // v15.7.1: stamp available memory on every pipeline line (persisted immediately),
+        // so if the app is killed mid-stitch the last line shows stage + memory headroom.
+        let availMB = Double(os_proc_available_memory()) / (1024.0 * 1024.0)
         lock.lock()
         let ts = String(format: "%.1fs", Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 10000))
-        entries.append("[\(ts)] \(message)")
+        entries.append(String(format: "[%@ avail=%.0fMB] %@", ts, availMB, message))
         persistLocked()
         lock.unlock()
     }

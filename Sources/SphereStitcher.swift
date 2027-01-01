@@ -46,6 +46,7 @@ enum SphereStitcher {
         location: CLLocation? = nil,
         appendToLog: Bool = false,
         logRunLabel: String? = nil,
+        releaseShotPixels: Bool = true,
         progress: @escaping (Double, String) -> Void
     ) async -> StitchedResult? {
         guard !shots.isEmpty else {
@@ -93,6 +94,7 @@ enum SphereStitcher {
                 effectiveLocation: effectiveLocation,
                 appendToLog: appendToLog,
                 logRunLabel: logRunLabel,
+                releaseShotPixels: releaseShotPixels,
                 progress: progress
             )
         }.value
@@ -125,6 +127,7 @@ enum SphereStitcher {
         effectiveLocation: CLLocation?,
         appendToLog: Bool,
         logRunLabel: String?,
+        releaseShotPixels: Bool,
         progress: @escaping (Double, String) -> Void
     ) async -> StitchedResult? {
             resetCancel()
@@ -152,7 +155,6 @@ enum SphereStitcher {
 
             var shotSummaryParts: [String] = []
             for (idx, shot) in shots.enumerated() {
-                rgbaFrames.append(hdrBufferToRGBA16(shot.hdrBuffer))
                 widths.append(NSNumber(value: shot.hdrBuffer.width))
                 heights.append(NSNumber(value: shot.hdrBuffer.height))
                 hFovs.append(NSNumber(value: Double(shot.hFovRad)))
@@ -194,6 +196,18 @@ enum SphereStitcher {
                 if !computed.isEmpty { visionData = computed }
             }
             StitchDebugLog.shared.log("Alignment pairs bytes: \(visionData?.count ?? 0)")
+
+            // v15.7.1: convert to RGBA16 only AFTER XFeat/Vision (which need Float pixels),
+            // then release each frame's ~85MB Float32 buffer immediately. Previously Float
+            // buffers + RGBA16 Data + OpenCV 8/16-bit Mats were all alive through SIFT
+            // (~1.4GB for 7 frames before SIFT temporaries) and the app was killed at 20%.
+            for shot in shots {
+                rgbaFrames.append(hdrBufferToRGBA16(shot.hdrBuffer))
+                if releaseShotPixels {
+                    shot.hdrBuffer.releasePixels()
+                }
+            }
+            StitchDebugLog.shared.log("Frames converted to RGBA16\(releaseShotPixels ? ", Float pixels released" : "")")
 
             var panoW: Int32 = 0
             var panoH: Int32 = 0

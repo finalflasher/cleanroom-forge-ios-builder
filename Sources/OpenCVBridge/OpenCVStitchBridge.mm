@@ -882,8 +882,15 @@ bool runGyroStabilizedDetailStitch(
         }
     };
 
-    const double workMegapix = 0.90;
+    // v15.7.1: SIFT stage memory guard. 7+ frames (or low headroom) -> smaller SIFT
+    // work image + fewer keypoints; the app was killed during SIFT extraction at 20%.
+    const size_t availBeforeSiftMB = os_proc_available_memory() / (1024 * 1024);
+    const bool siftLowMem = (numImages >= 7) || (availBeforeSiftMB < 900);
+    const double workMegapix = siftLowMem ? 0.60 : 0.90;
+    const int siftKeypoints = siftLowMem ? 2200 : 3000;
     const double seamMegapix = (numImages > 24) ? 0.12 : 0.15;
+    diag([NSString stringWithFormat:@"MemGuard: avail=%zuMB frames=%d siftWork=%.2fMP kp=%d",
+          availBeforeSiftMB, numImages, workMegapix, siftKeypoints]);
 
     // 1. High-density rotation-invariant SIFT (3000 keypoints, 0.025 contrast) + CLAHE grayscale pre-pass
     report(0.16, @"1/6 Extracting SIFT features…");
@@ -902,8 +909,13 @@ bool runGyroStabilizedDetailStitch(
     auto *fullSizesPtr = &fullSizes;
     auto *featuresPtr = &features;
     auto *seamImgsPtr = &seamImgs;
+    // v15.7.1: cap SIFT concurrency at 3 frames — dispatch_apply ran all frames at once,
+    // each with its own Gaussian pyramid + CLAHE temporaries, spiking footprint at 20%.
+    dispatch_semaphore_t siftSem = dispatch_semaphore_create(3);
     dispatch_apply((size_t)numImages, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t idx) {
-        if (g_cancelStitch.load()) return;
+        dispatch_semaphore_wait(siftSem, DISPATCH_TIME_FOREVER);
+        @autoreleasepool {
+        if (g_cancelStitch.load()) { dispatch_semaphore_signal(siftSem); return; }
         int i = (int)idx;
         const cv::Mat &srcImg = (*fullImgsPtr)[i];
         (*fullSizesPtr)[i] = srcImg.size();
@@ -919,11 +931,13 @@ bool runGyroStabilizedDetailStitch(
         cv::Ptr<cv::CLAHE> localClahe = cv::createCLAHE(2.5, cv::Size(8, 8));
         localClahe->apply(grayWork, claheWork);
 
-        cv::Ptr<cv::Feature2D> localFinder = cv::SIFT::create(3000, 3, 0.025, 12.0, 1.6);
+        cv::Ptr<cv::Feature2D> localFinder = cv::SIFT::create(siftKeypoints, 3, 0.025, 12.0, 1.6);
         cv::detail::computeImageFeatures(localFinder, claheWork, (*featuresPtr)[i]);
         (*featuresPtr)[i].img_idx = i;
 
         cv::resize(srcImg, (*seamImgsPtr)[i], cv::Size(), seamScale, seamScale, cv::INTER_LINEAR_EXACT);
+        }
+        dispatch_semaphore_signal(siftSem);
     });
     if (g_cancelStitch.load()) { outStatusCode = -99; return false; }
     {

@@ -259,20 +259,13 @@ final class StitchJobManager: ObservableObject {
             )
         }
 
-        if saveRaw {
-            Task.detached(priority: .utility) {
-                RawSessionStore.saveSession(
-                    shots: shots,
-                    captureMode: captureMode,
-                    hdrMode: hdrMode,
-                    resolution: resolution
-                )
-            }
-        }
-
         Task {
+            // v15.7.1: raw-session save must FINISH before the worker reloads frames and
+            // starts stitching. Previously it ran concurrently at utility priority, keeping
+            // the original ~85MB/frame Float buffers alive through SIFT on top of the
+            // reloaded copies + RGBA16 + OpenCV Mats — app killed at SIFT 20% (7 frames).
             let savedItem: DiskQueuedStitchItem? = await Task.detached(priority: .userInitiated) {
-                return Self.writeShotsToQueueDisk(
+                let item = Self.writeShotsToQueueDisk(
                     jobID: jobID,
                     rootDir: rootDir,
                     shots: shots,
@@ -283,6 +276,15 @@ final class StitchJobManager: ObservableObject {
                     startMinimized: startMinimized,
                     location: location
                 )
+                if saveRaw {
+                    RawSessionStore.saveSession(
+                        shots: shots,
+                        captureMode: captureMode,
+                        hdrMode: hdrMode,
+                        resolution: resolution
+                    )
+                }
+                return item
             }.value
 
             guard let item = savedItem else {
@@ -455,7 +457,8 @@ final class StitchJobManager: ObservableObject {
                             saveToPhotos: true,
                             location: location,
                             appendToLog: engIdx > 0,
-                            logRunLabel: runLabel
+                            logRunLabel: runLabel,
+                            releaseShotPixels: totalEng == 1
                         ) { pct, stage in
                             Task { @MainActor in
                                 if self.currentJob?.id == jobID && !self.isPausedForBackgroundExpiration {
