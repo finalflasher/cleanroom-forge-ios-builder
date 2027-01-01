@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "15.7.3",
+          "buildVersion": "85",
+          "date": "2027-01-01T08:54:06Z",
+          "localizedDescription": "Orbis v15.7.3 (Build 85): Fixes app exit when starting a new capture while a background stitch was still running (Processing 72% + HOLD STILL, Jetsam per-process-limit 3.54GB). Capture (manual shutter and auto dot-lock) is now paused while any stitch job/queue is active, including a queue resumed from disk after relaunch, with status 'Stitching... Capture paused'. A memory guard also blocks capture when available RAM headroom is under 650MB. Camera luma/brain analysis pauses during stitching. Preview and alignment stay live; capture re-enables automatically when stitching finishes.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v15.7.3/SphereHDR.ipa",
+          "size": 5775313,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "15.7.2",
           "buildVersion": "84",
           "date": "2027-01-01T08:36:53Z",
@@ -1162,6 +1171,16 @@
     }
   ],
   "news": [
+    {
+      "title": "Orbis v15.7.3",
+      "identifier": "orbis-v15-7-3",
+      "caption": "Orbis v15.7.3 (Build 85): Fixes app exit when starting a new capture while a background stitch was still running (Processing 72% + HOLD STILL, Jetsam per-process-limit 3.54GB). Capture (manual shutter and auto dot-lock) is now paused while any stitch job/queue is active, including a queue resumed from disk after relaunch, with status 'Stitching... Capture paused'. A memory guard also blocks capture when available RAM headroom is under 650MB. Camera luma/brain analysis pauses during stitching. Preview and alignment stay live; capture re-enables automatically when stitching finishes.",
+      "date": "2027-01-01T08:54:06Z",
+      "tintColor": "#545458",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v15.7.2",
       "identifier": "orbis-v15-7-2",
