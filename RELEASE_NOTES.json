@@ -1,7 +1,7 @@
 {
-  "build": "84",
-  "description": "Orbis v15.7.2 (Build 84): Fixes app exit during SIFT feature extraction (20%) on 7-frame captures. Float32 frame buffers (~85MB/frame) are released right after RGBA16 conversion and the RGBA16 Data (~57MB/frame) is freed entry-by-entry as OpenCV converts it, instead of everything staying alive through SIFT/blending. Raw-session saving finishes before stitching starts instead of retaining original frames concurrently. SIFT runs max 3 frames at once with a smaller work image/keypoint cap on 7+ frames or low memory. Every stitch log line stamps available RAM for exact kill-stage diagnosis. Status/toast text hard-swaps at fixed size so labels never overlap.",
-  "notes": "v15.7.2 (Build 84): SIFT-stage exit fix - Float + RGBA16 frame buffers released before/during OpenCV, raw save serialized, SIFT concurrency capped.",
-  "title": "Orbis v15.7.2",
-  "version": "15.7.2"
+  "build": "85",
+  "description": "Orbis v15.7.3 (Build 85): Fixes app exit when starting a new capture while a background stitch was still running (Processing 72% + HOLD STILL, Jetsam per-process-limit 3.54GB). Capture (manual shutter and auto dot-lock) is now paused while any stitch job/queue is active, including a queue resumed from disk after relaunch, with status 'Stitching... Capture paused'. A memory guard also blocks capture when available RAM headroom is under 650MB. Camera luma/brain analysis pauses during stitching. Preview and alignment stay live; capture re-enables automatically when stitching finishes.",
+  "notes": "v15.7.3 (Build 85): capture gated during background stitch + 650MB memory guard, analysis paused while stitching.",
+  "title": "Orbis v15.7.3",
+  "version": "15.7.3"
 }

@@ -21,6 +21,8 @@ final class CameraManager: NSObject, ObservableObject {
 
     @Published var isAuthorized = false
     @Published var isCapturing = false
+    /// v15.7.3: pause per-frame luma/brain analysis while a stitch owns memory/CPU.
+    var analysisPaused = false
     @Published var currentLens: LensOption = .ultraWide
     @Published var fpsMode: FPSMode = .auto
     @Published var activeFPS: Int = 60
@@ -653,6 +655,7 @@ extension CameraManager: AVCapturePhotoCaptureDelegate {
 
 extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        if analysisPaused { return }
         let now = CACurrentMediaTime()
         if now - lastLumaAnalysisTime < 0.15 { return }
         lastLumaAnalysisTime = now

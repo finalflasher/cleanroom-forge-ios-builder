@@ -1,4 +1,5 @@
 import simd
+import os
 import Combine
 import SwiftUI
 import UIKit
@@ -60,6 +61,38 @@ struct CaptureView: View {
     private var isSessionActive: Bool { !shots.isEmpty }
     @State private var showQueueSheet = false
     @State private var toastText: String?
+    @State private var lastCaptureBlockToast = Date.distantPast
+
+    /// v15.7.3: a background stitch (incl. one resumed from disk after a kill)
+    /// owns almost the whole per-process memory budget (Jetsam limit measured
+    /// 3.54GB). Starting a bracket capture on top of it pushed the app over
+    /// that limit at ~72% blending. Capture is therefore gated while any
+    /// stitch job/queue exists; preview + alignment stay live.
+    private var isStitchActive: Bool {
+        jobManager.currentJob != nil || !jobManager.queueStack.isEmpty
+    }
+    private var availableMemoryMB: Double {
+        Double(os_proc_available_memory()) / (1024.0 * 1024.0)
+    }
+    /// Returns false (with a throttled toast) when capturing now risks a Jetsam kill.
+    private func captureAllowedByMemory() -> Bool {
+        if isStitchActive {
+            if Date().timeIntervalSince(lastCaptureBlockToast) > 4 {
+                lastCaptureBlockToast = Date()
+                showToast("Stitching chal raha hai · Capture uske baad")
+            }
+            return false
+        }
+        // Bracket merge needs several full-res buffers; require real headroom.
+        if availableMemoryMB < 650 {
+            if Date().timeIntervalSince(lastCaptureBlockToast) > 4 {
+                lastCaptureBlockToast = Date()
+                showToast("Memory kam hai · Thoda ruk kar capture karo")
+            }
+            return false
+        }
+        return true
+    }
 
     private let alignmentTimer = Timer.publish(every: 1.0 / 60.0, on: .main, in: .common).autoconnect()
     private let hapticLight = UIImpactFeedbackGenerator(style: .light)
@@ -349,6 +382,14 @@ struct CaptureView: View {
         .onChange(of: settings.targetDensityRaw) { _, _ in
             if shots.isEmpty {
                 regenerateTargets()
+            }
+        }
+        .onChange(of: isStitchActive) { _, stitching in
+            camera.analysisPaused = stitching
+            if stitching {
+                holdProgress = 0
+                lockedTargetID = nil
+                isAlignedOnFirstDot = false
             }
         }
         .onChange(of: isOverlayPresented) { _, paused in
@@ -719,6 +760,9 @@ struct CaptureView: View {
     }
 
     private var statusLine: String {
+        if isStitchActive && !camera.isCapturing {
+            return "Stitching… · Capture paused"
+        }
         if camera.isCapturing {
             return "HOLD STILL · CAPTURING"
         }
@@ -963,7 +1007,7 @@ struct CaptureView: View {
                                 }
                             }
                         }
-                        .disabled(camera.isCapturing || !camera.isAuthorized)
+                        .disabled(camera.isCapturing || !camera.isAuthorized || isStitchActive)
                         .transition(.scale(scale: 0.65).combined(with: .opacity))
                     }
                 }
@@ -1095,7 +1139,7 @@ struct CaptureView: View {
         }
         let resPlan = (burstFrames: liveBrainDecision.burstFrames, isShaky: liveBrainDecision.isShaky)
 
-        guard !camera.isCapturing, !isOverlayPresented, !targets.isEmpty else {
+        guard !camera.isCapturing, !isOverlayPresented, !isStitchActive, !targets.isEmpty else {
             holdProgress = 0
             isTooShakyWarning = false
             if isOverlayPresented {
@@ -1180,6 +1224,7 @@ struct CaptureView: View {
 
     private func captureManualFirstShot() {
         guard !camera.isCapturing, shots.isEmpty, isAlignedOnFirstDot, let tid = lockedTargetID else { return }
+        guard captureAllowedByMemory() else { return }
         let resPlan = activeResolution.capturePlan(angularSpeed: smoothedShake)
         isAlignedOnFirstDot = false
         captureCurrentFrame(
@@ -1190,7 +1235,7 @@ struct CaptureView: View {
     }
 
     private func captureCurrentFrame(targetID: Int, burstFrames: Int, isShaky: Bool) {
-        guard !camera.isCapturing else { return }
+        guard !camera.isCapturing, !isStitchActive, availableMemoryMB >= 650 else { return }
 
         let snapshotBasis = motion.basis
         let hFov = camera.hFovRad
@@ -1288,7 +1333,7 @@ struct CaptureView: View {
         }
 
         if startMinimized {
-            showToast("Stitching in background · New session ready")
+            showToast("Stitching in background · Capture uske baad ready")
             shots.removeAll()
             motion.resetNodalAnchor()
             camera.setExposureAndWBLock(false)
