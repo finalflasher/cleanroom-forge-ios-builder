@@ -1,8 +1,8 @@
 {
-  "version": "15.6.1",
-  "build": "80",
-  "notes": "v15.6.1 (Build 80): Processing stall/crash fix.",
-  "title": "Orbis v15.6.1",
-  "description": "Orbis v15.6.1 (Build 80): Fixes processing freezing at 20% and app exit during stitch (progress heartbeat + 90s watchdog with graceful failure, output resolution capped for partial captures to cut memory), locks resolution during a capture session (no 8K/10K/12K flipping), fixes overlapping status labels, and clarifies background-stitch session reset.",
-  "caption": "Processing freeze/crash fix, locked session resolution, no overlapping labels."
+  "version": "15.6.2",
+  "build": "81",
+  "notes": "v15.6.2 (Build 81): Blending memory crash fix.",
+  "title": "Orbis v15.6.2",
+  "description": "Orbis v15.6.2 (Build 81): Fixes app exit during multi-band blending at 8K (71%): full-res frames are now released per-frame during compositing, seam/feature buffers freed before blending, pyramid levels freed during reconstruction, and a memory-pressure guard shrinks the compose canvas to fit available headroom instead of being killed.",
+  "caption": "Blending crash fix: per-frame memory release + memory-pressure guard."
 }

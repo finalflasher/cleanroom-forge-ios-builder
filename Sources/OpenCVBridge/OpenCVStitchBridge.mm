@@ -41,6 +41,7 @@ static std::atomic<bool> g_cancelStitch{false};
 #import "OpenCVStitchBridge.h"
 #import <Vision/Vision.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import <os/proc.h>
 
 namespace {
 
@@ -845,8 +846,8 @@ static cv::Mat applyLibpanoRadialUndistort(const cv::Mat &src, double radialB) {
 #endif
 
 bool runGyroStabilizedDetailStitch(
-    const std::vector<cv::Mat> &fullImgs,
-    const std::vector<cv::Mat> &fullImgs16,
+    std::vector<cv::Mat> &fullImgs,
+    std::vector<cv::Mat> &fullImgs16,
     const std::vector<GyroBasis> &gyros,
     const std::vector<double> &hFovs,
     const std::vector<VisionPairH> &visionPairs,
@@ -2428,6 +2429,13 @@ bool runGyroStabilizedDetailStitch(
 
     imagesWarped.clear();
     imagesWarpedF.clear();
+    // v15.6.2: seam/feature buffers are dead after GraphCut; freeing them (and
+    // shrinking the vector storage) returns their pages before the Float32
+    // pyramid allocates ~21 bytes/canvas-pixel. Holding them through blending
+    // was part of the 8K jetsam kill at 71%.
+    seamImgs.clear(); seamImgs.shrink_to_fit();
+    usedSeamImgs.clear(); usedSeamImgs.shrink_to_fit();
+    features.clear(); features.shrink_to_fit();
 
     // 6. Full-Resolution Spherical Compositing + Crisp 2-Band MultiBand Blending (zero border-bleed!)
     report(0.84, @"6/6 Multi-band seamless blending…");
@@ -2446,6 +2454,25 @@ bool runGyroStabilizedDetailStitch(
         double shrink = maxCanvasCirc / estCanvasCirc;
         composeScale *= shrink;
         composeWorkAspect = composeScale / workScale;
+    }
+
+    // v15.6.2: memory-pressure guard. Peak blending footprint is ~36 B per
+    // canvas pixel (Float32 pyramid + weights + recon transient) on top of
+    // the frames still held. If the process headroom cannot cover the
+    // requested canvas, shrink composeScale to fit instead of being
+    // jetsam-killed mid-blend (video: exit at 71%, 8192x4096, 7 frames).
+    {
+        size_t avail = os_proc_available_memory();
+        double estPx = estCanvasCirc * estCanvasCirc * 0.5;
+        double budgetPx = (avail > 0) ? ((double)avail * 0.62 / 36.0) : 0.0;
+        if (budgetPx > 4.0e6 && estPx > budgetPx) {
+            double shrink = std::sqrt(budgetPx / estPx);
+            composeScale *= shrink;
+            composeWorkAspect = composeScale / workScale;
+            estCanvasCirc *= shrink;
+            diag([NSString stringWithFormat:@"MemGuard: avail=%zuMB canvas shrunk x%.2f to ~%.0fpx wide",
+                  avail / (1024 * 1024), shrink, estCanvasCirc]);
+        }
     }
 
     float composeWarpedScale = warpedImageScale * (float)composeWorkAspect;
@@ -2498,6 +2525,7 @@ bool runGyroStabilizedDetailStitch(
     cv::Mat dilatedMask, seamMask, maskWarped, imgWarped;
 
     for (int i = 0; i < nUsed; i++) {
+      @autoreleasepool {
         if (g_cancelStitch.load()) { outStatusCode = -99; return false; }
         // v15.4.0: True 16-bit -> Float32 full-precision warping & multi-band compositing (ZERO 8-bit sun banding!)
         cv::Mat srcFloat;
@@ -2507,6 +2535,12 @@ bool runGyroStabilizedDetailStitch(
         } else {
             usedFullImgs[i].convertTo(srcFloat, CV_32FC3);
         }
+        // v15.6.2: this frame's full-res 8/16-bit copies are dead once
+        // srcFloat exists. Releasing per frame frees ~110MB/frame
+        // progressively instead of holding all frames through blending.
+        if (origI >= 0 && origI < (int)fullImgs.size()) fullImgs[origI].release();
+        if (origI >= 0 && origI < (int)fullImgs16.size()) fullImgs16[origI].release();
+        usedFullImgs[i].release();
 
         cv::Mat img;
         if (std::abs(composeScale - 1.0) > 1e-3) {
@@ -2524,7 +2558,10 @@ bool runGyroStabilizedDetailStitch(
         cameras[i].K().convertTo(K, CV_32F);
         warper->warp(img, K, cameras[i].R, cv::INTER_LINEAR, cv::BORDER_REFLECT, imgWarped);
 
-        cv::Mat mask(img.size(), CV_8U, cv::Scalar::all(255));
+        cv::Size imgSize = img.size();
+        srcFloat.release();
+        img.release();
+        cv::Mat mask(imgSize, CV_8U, cv::Scalar::all(255));
         warper->warp(mask, K, cameras[i].R, cv::INTER_NEAREST, cv::BORDER_CONSTANT, maskWarped);
 
         if (meshActive[i] && !imgWarped.empty() && imgWarped.cols > 8 && imgWarped.rows > 8) {
@@ -2698,9 +2735,12 @@ bool runGyroStabilizedDetailStitch(
                 }
             }
         }
+      } // @autoreleasepool
     }
     usedFullImgs.clear();
     masksWarped.clear();
+    fullImgs.clear(); fullImgs.shrink_to_fit();
+    fullImgs16.clear(); fullImgs16.shrink_to_fit();
 
     // Normalize each pyramid level and reconstruct top-down in pure Float32!
     for (int l = 0; l < kLevels; l++) {
@@ -2720,14 +2760,22 @@ bool runGyroStabilizedDetailStitch(
         }
     }
 
+    // v15.6.2: only accW[0] is needed later (wrap heal + result mask);
+    // free the rest and each pyramid level as reconstruction consumes it,
+    // and view the crop instead of cloning another full-canvas Float32.
+    for (int l = 1; l < kLevels; l++) accW[l].release();
     cv::Mat recon = accPyr[kLevels - 1];
+    accPyr[kLevels - 1].release();
     for (int l = kLevels - 2; l >= 0; l--) {
         cv::Mat up;
         cv::pyrUp(recon, up, accPyr[l].size());
+        recon.release();
         recon = up + accPyr[l];
+        accPyr[l].release();
+        up.release();
     }
     cv::Rect cropRoi(0, 0, dstRoi.width, dstRoi.height);
-    cv::Mat finalF = recon(cropRoi).clone();
+    cv::Mat finalF = recon(cropRoi);
     cv::min(cv::max(finalF, 0.0f), 255.0f, finalF);
 
     // v15.1.2: True 360° Circular Wrap-Around Seam Heal (±180° x=0 <-> x=W-1 boundary)
@@ -2888,6 +2936,8 @@ bool runGyroStabilizedDetailStitch(
     }
 
     finalF.convertTo(outPanoBGR, CV_16U, 257.0);
+    finalF.release();
+    recon.release();
 
     cv::Mat resultMask(dstRoi.size(), CV_8U);
     cv::Mat w0Crop = accW[0](cropRoi);
