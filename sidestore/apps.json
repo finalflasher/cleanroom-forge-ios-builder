@@ -20,6 +20,15 @@
       "category": "photo-video",
       "versions": [
         {
+          "version": "15.7.0",
+          "buildVersion": "82",
+          "date": "2027-01-01T08:13:22Z",
+          "localizedDescription": "Orbis v15.7.0 (Build 82): True HDR on every dot - multi-exposure bracket [-3.5/-1.75/0 EV] now always captures and blends (previously only when highlights clipped, so some frames were single Apple-HDR), stronger highlight recovery and EDR expansion so bright points genuinely exceed 1.0, GPano merge now patches MPF/GContainer primary lengths so Apple Photos/Google correctly locate the ISO gain map, status/toast overlap fixed, sharper 6144 viewer texture.",
+          "downloadURL": "https://github.com/finalflasher/cleanroom-forge-ios-builder/releases/download/v15.7.0/SphereHDR.ipa",
+          "size": 5768897,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "15.6.2",
           "buildVersion": "81",
           "date": "2027-01-01T07:55:10Z",
@@ -1135,6 +1144,16 @@
     }
   ],
   "news": [
+    {
+      "title": "Orbis v15.7.0",
+      "identifier": "orbis-v15-7-0",
+      "caption": "Orbis v15.7.0 (Build 82): True HDR on every dot - multi-exposure bracket [-3.5/-1.75/0 EV] now always captures and blends (previously only when highlights clipped, so some frames were single Apple-HDR), stronger highlight recovery and EDR expansion so bright points genuinely exceed 1.0, GPano merge now patches MPF/GContainer primary lengths so Apple Photos/Google correctly locate the ISO gain map, status/toast overlap fixed, sharper 6144 viewer texture.",
+      "date": "2027-01-01T08:13:22Z",
+      "tintColor": "#545458",
+      "imageURL": "https://raw.githubusercontent.com/finalflasher/cleanroom-forge-ios-builder/photosphere-hdr-pro/sidestore/icon.png?v=131",
+      "notify": true,
+      "appID": "com.finalflasher.spherehdr"
+    },
     {
       "title": "Orbis v15.6.2",
       "identifier": "orbis-v15-6-2",
