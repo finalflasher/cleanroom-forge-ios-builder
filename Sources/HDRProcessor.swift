@@ -1,4 +1,5 @@
 import Foundation
+import os
 import UIKit
 import CoreImage
 import CoreLocation
@@ -761,7 +762,7 @@ enum HDRProcessor {
         // Step 2: Render crisp 4K (4096×2048) on-screen preview UIImages (4x less RAM than 8K previews)
         // while the saved JPEG above preserves full 8K–16K native detail.
         let previews: (UIImage, UIImage)? = autoreleasepool {
-            let maxPreviewW: CGFloat = 6144.0 // v15.7.0 sharper viewer (6144x3072 RGBA16F)
+            let maxPreviewW: CGFloat = Double(os_proc_available_memory()) > 1_200_000_000 ? 8192.0 : 6144.0 // v15.7.4 full-res viewer when headroom allows, else 6144
             let previewScale: CGFloat = (CGFloat(w) > maxPreviewW) ? (maxPreviewW / CGFloat(w)) : 1.0
             let pw = max(1, Int(round(CGFloat(w) * previewScale)))
             let ph = max(1, Int(round(CGFloat(h) * previewScale)))

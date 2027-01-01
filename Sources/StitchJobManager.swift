@@ -91,6 +91,27 @@ final class StitchJobManager: ObservableObject {
     private var pendingQueue: [DiskQueuedStitchItem] = []
     private var cancelledJobIDs: Set<UUID> = []
     private var isWorkerRunning: Bool = false
+    /// v15.7.4 capture priority: while a capture session is active the stitch
+    /// queue defers (never runs alongside bracket capture — Jetsam 3.54GB).
+    /// A stitch already running when capture starts is cancelled back into
+    /// the disk queue and restarts from scratch after capture ends.
+    private(set) var captureSessionActive: Bool = false
+    private var deferredForCapture: Bool = false
+
+    func setCaptureSessionActive(_ active: Bool) {
+        guard captureSessionActive != active else { return }
+        captureSessionActive = active
+        if active {
+            if isWorkerRunning {
+                deferredForCapture = true
+                SphereStitcher.requestCancel()
+                currentJob?.isPaused = true
+                currentJob?.stageText = "Queued · Capture pehle, stitch baad mein"
+            }
+        } else if !isWorkerRunning && !pendingQueue.isEmpty {
+            processNextInQueue()
+        }
+    }
     private var isPausedForBackgroundExpiration: Bool = false
     private var activeBgTaskID: UIBackgroundTaskIdentifier = .invalid
     private var liveActivity: Activity<StitchActivityAttributes>?
@@ -319,6 +340,11 @@ final class StitchJobManager: ObservableObject {
     // MARK: - Strict Sequential FIFO Worker Loop (1 Job at a Time -> Zero OOM Crashes!)
     private func processNextInQueue(firstJobOnComplete: ((StitchedResult) -> Void)? = nil) {
         guard !isWorkerRunning else { return }
+        if captureSessionActive {
+            // Capture first: leave jobs on disk, resume when session ends.
+            syncPublishedQueueStack()
+            return
+        }
         guard !pendingQueue.isEmpty else {
             syncPublishedQueueStack()
             endBackgroundTaskIfNeeded()
@@ -334,6 +360,11 @@ final class StitchJobManager: ObservableObject {
             var nextCallback = firstJobOnComplete
 
             while !self.pendingQueue.isEmpty {
+                if self.captureSessionActive {
+                    self.isWorkerRunning = false
+                    self.syncPublishedQueueStack()
+                    return
+                }
                 if self.isPausedForBackgroundExpiration {
                     self.isWorkerRunning = false
                     self.syncPublishedQueueStack()
@@ -494,6 +525,18 @@ final class StitchJobManager: ObservableObject {
                     self.syncPublishedQueueStack()
                     return
                 }
+
+                if self.deferredForCapture && res == nil {
+                    // Capture took priority mid-stitch: frames stay in the disk
+                    // queue untouched; stitch restarts after capture ends.
+                    self.deferredForCapture = false
+                    self.isWorkerRunning = false
+                    self.currentJob?.isPaused = true
+                    self.currentJob?.stageText = "Queued · Capture pehle, stitch baad mein"
+                    self.syncPublishedQueueStack()
+                    return
+                }
+                self.deferredForCapture = false
 
                 let wasCancelled = self.cancelledJobIDs.remove(jobID) != nil
                 if let idx = self.pendingQueue.firstIndex(where: { $0.id == jobID }) {

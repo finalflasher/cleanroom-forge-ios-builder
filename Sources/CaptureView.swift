@@ -63,28 +63,25 @@ struct CaptureView: View {
     @State private var toastText: String?
     @State private var lastCaptureBlockToast = Date.distantPast
 
-    /// v15.7.3: a background stitch (incl. one resumed from disk after a kill)
-    /// owns almost the whole per-process memory budget (Jetsam limit measured
-    /// 3.54GB). Starting a bracket capture on top of it pushed the app over
-    /// that limit at ~72% blending. Capture is therefore gated while any
-    /// stitch job/queue exists; preview + alignment stay live.
+    /// v15.7.4 capture priority (Nitin): capture is NEVER paused for stitch.
+    /// Stitch + bracket capture together crossed the 3.54GB Jetsam limit, so
+    /// the stitch queue defers while a capture session is active and resumes
+    /// after it ends (see StitchJobManager.setCaptureSessionActive).
     private var isStitchActive: Bool {
         jobManager.currentJob != nil || !jobManager.queueStack.isEmpty
     }
+    private var captureSessionActive: Bool { !shots.isEmpty || camera.isCapturing }
     private var availableMemoryMB: Double {
         Double(os_proc_available_memory()) / (1024.0 * 1024.0)
     }
     /// Returns false (with a throttled toast) when capturing now risks a Jetsam kill.
     private func captureAllowedByMemory() -> Bool {
-        if isStitchActive {
-            if Date().timeIntervalSince(lastCaptureBlockToast) > 4 {
-                lastCaptureBlockToast = Date()
-                showToast("Stitching chal raha hai · Capture uske baad")
-            }
-            return false
-        }
+        // Capture wins: starting capture defers any running stitch first.
+        jobManager.setCaptureSessionActive(true)
         // Bracket merge needs several full-res buffers; require real headroom.
-        if availableMemoryMB < 650 {
+        // A stitch cancelled for capture frees its buffers asynchronously, so
+        // only enforce the floor when no stitch was running.
+        if !isStitchActive && availableMemoryMB < 650 {
             if Date().timeIntervalSince(lastCaptureBlockToast) > 4 {
                 lastCaptureBlockToast = Date()
                 showToast("Memory kam hai · Thoda ruk kar capture karo")
@@ -260,7 +257,6 @@ struct CaptureView: View {
 
                 if let toast = toastText {
                     Text(toast)
-                        .id(toast)
                         .contentTransition(.identity)
                         .transaction { $0.animation = nil }
                         .animation(nil, value: toast)
@@ -299,7 +295,6 @@ struct CaptureView: View {
                 // v15.7.1: fixed-size single-line status capsule, hard text swap (no
                 // crossfade) so "Hold steady" / counter never render overlapped.
                 Text(statusLine)
-                    .id(statusLine)
                     .contentTransition(.identity)
                     .transaction { $0.animation = nil }
                     .animation(nil, value: statusLine)
@@ -385,12 +380,13 @@ struct CaptureView: View {
             }
         }
         .onChange(of: isStitchActive) { _, stitching in
-            camera.analysisPaused = stitching
-            if stitching {
-                holdProgress = 0
-                lockedTargetID = nil
-                isAlignedOnFirstDot = false
-            }
+            // Analysis pauses only while stitching AND not capturing;
+            // capture session itself defers the stitch (capture priority).
+            camera.analysisPaused = stitching && shots.isEmpty
+        }
+        .onChange(of: captureSessionActive) { _, active in
+            jobManager.setCaptureSessionActive(active)
+            if active { camera.analysisPaused = false }
         }
         .onChange(of: isOverlayPresented) { _, paused in
             camera.setPaused(paused)
@@ -760,8 +756,8 @@ struct CaptureView: View {
     }
 
     private var statusLine: String {
-        if isStitchActive && !camera.isCapturing {
-            return "Stitching… · Capture paused"
+        if isStitchActive && shots.isEmpty && !camera.isCapturing {
+            return "Stitching… · Capture kabhi bhi start karo"
         }
         if camera.isCapturing {
             return "HOLD STILL · CAPTURING"
@@ -1007,7 +1003,7 @@ struct CaptureView: View {
                                 }
                             }
                         }
-                        .disabled(camera.isCapturing || !camera.isAuthorized || isStitchActive)
+                        .disabled(camera.isCapturing || !camera.isAuthorized)
                         .transition(.scale(scale: 0.65).combined(with: .opacity))
                     }
                 }
@@ -1139,7 +1135,7 @@ struct CaptureView: View {
         }
         let resPlan = (burstFrames: liveBrainDecision.burstFrames, isShaky: liveBrainDecision.isShaky)
 
-        guard !camera.isCapturing, !isOverlayPresented, !isStitchActive, !targets.isEmpty else {
+        guard !camera.isCapturing, !isOverlayPresented, !targets.isEmpty else {
             holdProgress = 0
             isTooShakyWarning = false
             if isOverlayPresented {
@@ -1235,7 +1231,8 @@ struct CaptureView: View {
     }
 
     private func captureCurrentFrame(targetID: Int, burstFrames: Int, isShaky: Bool) {
-        guard !camera.isCapturing, !isStitchActive, availableMemoryMB >= 650 else { return }
+        guard !camera.isCapturing else { return }
+        jobManager.setCaptureSessionActive(true)
 
         let snapshotBasis = motion.basis
         let hFov = camera.hFovRad
@@ -1320,6 +1317,8 @@ struct CaptureView: View {
         let startMinimized = settings.backgroundProcessing
         let loc = settings.tagGPSLocation ? locationManager.lastLocation : nil
 
+        // Capture session over: stitch may run now (capture priority ends).
+        jobManager.setCaptureSessionActive(false)
         jobManager.enqueue(
             shots: captured,
             captureMode: captureMode,
@@ -1333,7 +1332,7 @@ struct CaptureView: View {
         }
 
         if startMinimized {
-            showToast("Stitching in background · Capture uske baad ready")
+            showToast("Stitching background mein · Naya capture kabhi bhi")
             shots.removeAll()
             motion.resetNodalAnchor()
             camera.setExposureAndWBLock(false)
@@ -1342,10 +1341,10 @@ struct CaptureView: View {
     }
 
     private func showToast(_ text: String) {
-        withAnimation(.easeInOut(duration: 0.18)) { toastText = text }
+        toastText = text
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
             if toastText == text {
-                withAnimation(.easeInOut(duration: 0.2)) { toastText = nil }
+                toastText = nil
             }
         }
     }

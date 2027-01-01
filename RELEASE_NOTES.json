@@ -1,7 +1,7 @@
 {
-  "build": "85",
-  "description": "Orbis v15.7.3 (Build 85): Fixes app exit when starting a new capture while a background stitch was still running (Processing 72% + HOLD STILL, Jetsam per-process-limit 3.54GB). Capture (manual shutter and auto dot-lock) is now paused while any stitch job/queue is active, including a queue resumed from disk after relaunch, with status 'Stitching... Capture paused'. A memory guard also blocks capture when available RAM headroom is under 650MB. Camera luma/brain analysis pauses during stitching. Preview and alignment stay live; capture re-enables automatically when stitching finishes.",
-  "notes": "v15.7.3 (Build 85): capture gated during background stitch + 650MB memory guard, analysis paused while stitching.",
-  "title": "Orbis v15.7.3",
-  "version": "15.7.3"
+  "build": "86",
+  "description": "Orbis v15.7.4 (Build 86): Capture priority reversed per Nitin — capture is never paused for stitching. The stitch queue now defers while a capture session is active and resumes after it ends; a stitch already running when capture starts is cancelled back into the disk queue (frames kept) and restarts afterwards, so bracket capture and blending never share the 3.54GB Jetsam budget. Status/toast text overlap fixed (id-swap rendered both labels). Viewer preview is full 8192 wide when memory headroom allows (6144 fallback), sharper zoom.",
+  "notes": "v15.7.4 (Build 86): capture priority over stitch, status overlap fix, sharper viewer.",
+  "title": "Orbis v15.7.4",
+  "version": "15.7.4"
 }
